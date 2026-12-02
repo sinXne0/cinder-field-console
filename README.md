@@ -3,8 +3,8 @@
 This branch is the release feed for CINDER.
 
 - `version.json` — current version, artifact name and SHA-256
-- `cinder-0.6.27-source.tar.gz` — source archive for CINDER 0.6.27
-- `cinder-0.6.27-source.tar.gz.sha256` — checksum
+- `cinder-0.6.28-source.tar.gz` — source archive for CINDER 0.6.28
+- `cinder-0.6.28-source.tar.gz.sha256` — checksum
 
 On the device:
 
