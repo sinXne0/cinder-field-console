@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.30.1 — 2026-12-04
+
+### Added
+
+- Merged the **Hackazillarex** payload batch: **ZillaScan**, **SMB Spy**,
+  **NetHunter**, **Net Worm** and **Responder**, with author metadata and
+  upstream credit.
+- README **Credits** section and a dedicated Hackazillarex section in
+  `docs/ported-payloads.md`.
+- Updated the payload-group test for the additional Recon/OSINT entry.
+
+### Notes
+
+- The Hackazillarex payloads are active, authorized-testing tools. Check the
+  upstream repository for their licensing terms before redistribution.
+
 ## 0.30.0 — 2026-12-04
 
 ### Added

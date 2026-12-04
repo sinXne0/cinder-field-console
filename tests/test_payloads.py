@@ -108,7 +108,7 @@ def test_payloads_screen_groups_by_workflow(tmp_path):
         assert "Recon / OSINT" in labels
         assert "IoT / Devices" in labels
         group = next(item for item in screen.all_items if item.label == "Recon / OSINT")
-        assert group.detail.startswith("2 ")
+        assert group.detail.startswith("3 ")
         screen.on_activate(group)
         assert isinstance(app.screen, PayloadGroupScreen)
         names = [item.label for item in app.screen.all_items]

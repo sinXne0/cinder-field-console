@@ -62,6 +62,10 @@ At boot, an animated ARASAKA-themed rain splash plays before the dashboard.
   **SHARD** (both need a monitor adapter), with loot kept in the payload's
   private data directory. SHARD is a separate GPLv3 payload; CINDER itself
   remains MIT. See [docs/ported-payloads.md](docs/ported-payloads.md).
+- New payload batch from **[Hackazillarex](https://github.com/Hackazillarex)**:
+  **ZillaScan**, **SMB Spy**, **NetHunter**, **Net Worm** and **Responder**,
+  adapted to Cinder's payload runtime. Credit and upstream links are in
+  [Credits](#credits).
 - **System → Loot** browses the local loot tree, previews text/hex, deletes
   files with confirmation and shows the on-device path. The web UI can export
   the whole tree as a ZIP. See [docs/loot.md](docs/loot.md).
@@ -435,6 +439,32 @@ token, and should be used only for authorized phishing-awareness or wireless
 security testing with written consent from the network owner and the people
 involved. Target-aware payloads inherit the same active, scope and dry-run
 rules. See [docs/payload-api.md](docs/payload-api.md).
+
+## Credits
+
+Cinder is built on a lot of other people's work. Thank you to:
+
+- **Hackazillarex** — author of **ZillaScan**, **SMB Spy**, **NetHunter**,
+  **Net Worm** and **Responder**, ported into Cinder's payload runtime.
+  Upstream: <https://github.com/Hackazillarex/Hak5-Pineapple-Pager-Payloads>.
+- **sinXne0** — Cinder, SCALPEL, and the ported Pager payloads **GITGREP**,
+  **PHONEPHREAK**, **IoTJACK Recon**, **MIRRORCAST**, **PWRLVL9000**,
+  **FTKRACK** and **SHARD**. Upstream:
+  <https://github.com/sinXne0/pineapple-pager-unleashed>.
+- **Mathy Vanhoef and Frank Piessens** — FragAttacks research behind the
+  SHARD CVE-2020-24588 payload.
+- **Simon Peter and irdb contributors** — the bundled infrared remote
+  database. <https://github.com/probonopd/irdb>.
+- **Bruce firmware** — the optional AGPL-3.0 captive-portal templates in
+  `assets/portals/bruce/`. <https://github.com/pr3y/Bruce>.
+- The DejaVu font authors, KTOX / KTOx_Pi by wickednull, and the other
+  upstream projects named in the docs.
+
+The Hackazillarex payloads are credited to their author; check the upstream
+repository for their licensing terms before redistribution.
+
+If a payload or asset is missing from this list, open an issue with the
+upstream link so it can be corrected.
 
 ## Licensing
 

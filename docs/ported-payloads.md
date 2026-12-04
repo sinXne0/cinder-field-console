@@ -21,6 +21,25 @@ LED/display calls with the CINDER payload API.
 | FTKRACK | `user/interception/ftkrack` 1.0.0 | Wireless | Active | `main.py` wrapper around the 802.11r capture/replay engine; monitor auto-detect, target BSSID, sniff window and replay count; loot redirected |
 | SHARD | `user/reconnaissance/shard` 1.0.0 | Wireless | Active | GPLv3 payload; `main.py` wrapper around the A-MSDU engine; monitor auto-detect, target AP/client/channel, canary mode and optional tcpdump verification; loot redirected |
 
+## Hackazillarex payloads
+
+The following payloads were authored by
+**[Hackazillarex](https://github.com/Hackazillarex)** and adapted to the
+Cinder payload runtime. Upstream:
+<https://github.com/Hackazillarex/Hak5-Pineapple-Pager-Payloads>.
+
+| Cinder payload | Capability | Mode |
+|---|---|---|
+| ZillaScan | Multi-mode recon/discovery scanner | Active |
+| SMB Spy | SMB host discovery on port 445 | Active |
+| NetHunter | FTP/SSH/SMB/HTTP enumeration | Active |
+| Net Worm | SSH credential test and callback payload | Active |
+| Responder | LLMNR/NBT-NS/mDNS poisoning and hash capture | Active |
+
+These are active, authorized-testing payloads. They inherit Cinder's manifest,
+dry-run, timeout, confirmation and logging model. Review the upstream source
+and use them only on systems you own or have written permission to test.
+
 ### GITGREP
 
 Read-only secret hunter for GitHub users, organisations, single repositories,
