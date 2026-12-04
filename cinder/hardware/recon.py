@@ -28,6 +28,17 @@ from .capability import run, tool
 # channel plans
 
 
+def clients_for_bssid(snapshot: dict | None, bssid: str) -> list:
+    """Return client rows associated with one AP from a Recon snapshot."""
+    if not snapshot:
+        return []
+    target = (bssid or "").lower()
+    if not target:
+        return []
+    return [row for row in snapshot.get("clients") or []
+            if str(getattr(row, "bssid", "")).lower() == target]
+
+
 def channels_for(bands: set[str]) -> list[int]:
     out: list[int] = []
     if "2.4" in bands:

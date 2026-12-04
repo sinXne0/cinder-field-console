@@ -300,6 +300,11 @@ appears as `wlan0`; interface names can swap across boots.
   probes, so it is still behind the active confirmation, and it sees access
   points only — clients and probe requests need monitor mode.
 
+Opening an AP shows its **connected clients inline** — MAC, RSSI and vendor —
+and **Connected Clients** opens the full list. The Wi-Fi target menu also has
+a **Connected clients** entry when Recon has monitor client data; without a
+monitor adapter it explains that only the AP's BSS Load count is available.
+
 Either way it records SSID, BSSID, vendor, channel, signal, security and
 first/last seen. **Cached AP snapshot** remains available and loads the existing
 NetworkManager scan. **Start live recon** creates a monitor interface with

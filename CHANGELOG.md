@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.31.0 — 2026-12-04
+
+### Added
+
+- **Connected clients in the AP view.** Opening an AP in Recon now shows its
+  client MACs, RSSI and vendor inline, in addition to the full **Connected
+  Clients** action.
+- **Connected clients in Wi-Fi target menus.** The target screen now has a
+  **Connected clients** entry that reads the live Recon snapshot.
+- When no monitor data is available, the Wi-Fi screen explains that only the
+  AP's BSS Load count is known; it does not invent client identities.
+- Added per-AP client filtering and target-screen tests.
+
 ## 0.30.3 — 2026-12-04
 
 ### Added

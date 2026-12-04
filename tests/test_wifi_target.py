@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from cinder.app import App
-from cinder.hardware import wifi
+from cinder.hardware import recon, wifi
 from cinder.input.keys import KeyEvent
 from cinder.payloads.store import PayloadStore
 from cinder.screens.home import HomeScreen
@@ -108,3 +108,21 @@ def test_payload_target_context_propagates_to_sdk(tmp_path, monkeypatch):
     assert cinder_api.target()["ssid"] == "FIELD-LAB"
     assert cinder_api.target_value("bssid") == "02:11:22:33:44:55"
     assert cinder_api.target_value("missing", "fallback") == "fallback"
+
+
+def test_target_screen_shows_connected_clients(tmp_path):
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.replace_root(HomeScreen(app))
+        app.recon_scanner = recon.sim_scanner()
+        target = target_from_scan(wifi.sim_scan_entries()[0])
+        screen = WifiTargetScreen(app, target)
+        app.push(screen)
+        item = next(item for item in screen.all_items
+                    if item.label == "Connected clients")
+        assert item.detail.endswith("MACs")
+        screen.on_activate(item)
+        assert app.screen.title == "Clients"
+        assert app.screen.bssid == target["bssid"]
+    finally:
+        app.shutdown()

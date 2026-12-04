@@ -313,3 +313,14 @@ def test_managed_scanner_merges_nmcli_results(monkeypatch):
     )
     assert scanner.scan_once() == 3
     assert "Cafe" in {ap.ssid for ap in scanner.snapshot()["aps"]}
+
+
+def test_clients_for_bssid_filters_snapshot():
+    scanner = recon.ReconScanner("wlan1mon")
+    for payload in (beacon(), data()):
+        scanner._ingest(recon.parse_frame(payload))
+    snap = scanner.snapshot()
+    rows = recon.clients_for_bssid(snap, "02:11:22:33:44:55")
+    assert [row.mac for row in rows] == ["aa:bb:cc:dd:ee:01"]
+    assert recon.clients_for_bssid(snap, "02:00:00:00:00:00") == []
+    assert recon.clients_for_bssid(None, "02:11:22:33:44:55") == []

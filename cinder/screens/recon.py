@@ -854,6 +854,33 @@ class ReconAPDetailScreen(Screen):
                        bold=True)
             c.text((divider + 16, y), c.fit(action, WIDTH - divider - 22, 10),
                    10, colour, anchor="lm", bold=selected)
+
+        snap = _snapshot(self.app)
+        clients = recon.clients_for_bssid(snap, ap.bssid)
+        if not clients and ap.clients:
+            clients = [recon.Client(mac=mac, bssid=ap.bssid)
+                       for mac in sorted(ap.clients)]
+        c.line((divider, 86, WIDTH - theme.PAD, 86), fill=theme.LINE_SOFT)
+        c.text((divider + 6, 94), f"Clients ({len(ap.clients)})", 9,
+               theme.TEXT_DIM, bold=True, anchor="lm")
+        if clients:
+            for offset, row in enumerate(clients[:3]):
+                y = 108 + offset * 13
+                c.text((divider + 6, y), row.mac, 8, theme.TEXT, anchor="lm")
+                c.text((WIDTH - theme.PAD, y),
+                       f"{row.dbm if row.dbm is not None else '?'} dBm",
+                       8, theme.TEXT_FAINT, anchor="rm")
+            if len(clients) > 3:
+                c.text((divider + 6, 145), f"+{len(clients) - 3} more", 8,
+                       theme.TEXT_FAINT, anchor="lm")
+        elif snap and snap.get("mode") in ("managed", "cached"):
+            c.text((divider + 6, 110), "no client MACs", 8,
+                   theme.TEXT_FAINT, anchor="lm")
+            c.text((divider + 6, 122), "monitor mode needed", 8,
+                   theme.TEXT_FAINT, anchor="lm")
+        else:
+            c.text((divider + 6, 110), "none seen yet", 8,
+                   theme.TEXT_FAINT, anchor="lm")
         _bottom_bar(c, self.app, [("up/dn", "Move"), ("enter", "Select"),
                                   ("esc", "Back")])
 
