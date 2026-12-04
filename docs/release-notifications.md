@@ -51,13 +51,20 @@ tools/notify_release.py --test
 `.github/workflows/discord-update.yml` runs on:
 
 - every push to `master`
+- a pull request **opened**, **reopened** or **closed/merged**
 - a published GitHub release
 - manual **Run workflow**
 
+Pull requests use `pull_request_target` so fork PRs can see the webhook
+secrets. The workflow only checks out and runs the base-branch notifier; it
+never checks out or executes the PR head.
+
 It runs `tools/notify_github.py`, which reads the push/release event, the
 current `cinder/version.py` and the matching `CHANGELOG.md` section. The
-message includes commit messages, changed files, version and compare URL. The
-same payload is posted to every configured webhook.
+message includes commit messages, changed files, version and compare URL. PR
+messages include the **PR author**, action, branches, changes, labels and the
+merge commit when merged. The same payload is posted to every configured
+webhook.
 
 The local `tools/publish-ota.sh` no longer posts, so a release push does not
 double-post. The manual notifier remains available for testing the webhook:

@@ -186,6 +186,80 @@ def build_release_payload(event: dict) -> dict:
     }
 
 
+
+def build_pr_payload(event: dict) -> dict:
+    """Build a PR opened/reopened/closed/merged embed with the PR author."""
+    pr = event.get("pull_request") or {}
+    action = str(event.get("action") or "opened")
+    number = pr.get("number") or event.get("number") or "?"
+    title = str(pr.get("title") or f"PR #{number}")
+    author = str((pr.get("user") or {}).get("login") or "unknown")
+    merged_by = str((pr.get("merged_by") or {}).get("login") or "")
+    merged = bool(pr.get("merged")) or bool(pr.get("merged_at"))
+    url = str(pr.get("html_url") or event.get("compare") or FEED)
+    body = str(pr.get("body") or "").strip()
+    base = str((pr.get("base") or {}).get("ref") or "")
+    head = str((pr.get("head") or {}).get("label")
+               or (pr.get("head") or {}).get("ref") or "")
+    labels = ", ".join(str(label.get("name")) for label in pr.get("labels") or []
+                       if isinstance(label, dict) and label.get("name"))
+    additions = int(pr.get("additions") or 0)
+    deletions = int(pr.get("deletions") or 0)
+    changed = int(pr.get("changed_files") or 0)
+    draft = bool(pr.get("draft"))
+    version = _version()
+
+    if merged:
+        verb = "merged"
+    elif action == "closed":
+        verb = "closed"
+    elif action == "reopened":
+        verb = "reopened"
+    else:
+        verb = "opened"
+    if draft and not merged:
+        verb = "draft opened"
+    content = f"**Cinder PR #{number} {verb} by {author}**"
+    colour = 0x36C9B2 if verb in ("opened", "reopened", "merged") else 0xE8B254
+    description = body[:3000] if body else f"Pull request #{number} {verb}."
+    fields = [
+        {"name": "Author", "value": author, "inline": True},
+        {"name": "Action", "value": verb, "inline": True},
+        {"name": "Version", "value": version or "unreleased", "inline": True},
+    ]
+    if base or head:
+        fields.append({"name": "Branch", "value": f"`{head or '?'}` → `{base or '?'}`",
+                       "inline": False})
+    if changed or additions or deletions:
+        fields.append({
+            "name": "Changes",
+            "value": f"{changed} files · +{additions} / −{deletions}",
+            "inline": True,
+        })
+    if labels:
+        fields.append({"name": "Labels", "value": labels[:900], "inline": False})
+    if merged and merged_by:
+        fields.append({"name": "Merged by", "value": merged_by, "inline": True})
+    if merged and pr.get("merge_commit_sha"):
+        fields.append({"name": "Merge commit",
+                       "value": f"`{str(pr.get('merge_commit_sha'))[:7]}`",
+                       "inline": True})
+    fields.append({"name": "Pull request", "value": url, "inline": False})
+    return {
+        "username": "Cinder Field Console",
+        "content": content,
+        "allowed_mentions": {"parse": []},
+        "embeds": [{
+            "title": f"CINDER PR #{number} — {title}",
+            "url": url,
+            "description": description,
+            "color": colour,
+            "fields": fields,
+            "footer": {"text": "GitHub pull request · Cinder Field Console"},
+            "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+        }],
+    }
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true",
@@ -205,7 +279,9 @@ def main(argv: list[str] | None = None) -> int:
     if not isinstance(event, dict):
         event = {}
     event_name = os.environ.get("GITHUB_EVENT_NAME", "push")
-    if event_name == "release" or "release" in event:
+    if event_name.startswith("pull_request") or "pull_request" in event:
+        payload = build_pr_payload(event)
+    elif event_name == "release" or "release" in event:
         payload = build_release_payload(event)
     else:
         payload = build_push_payload(event)

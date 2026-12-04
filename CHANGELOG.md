@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.30.3 — 2026-12-04
+
+### Added
+
+- **Discord PR notifications** for pull requests **opened**, **reopened** and
+  **closed/merged**.
+- PR embeds include the **author**, action, source/target branches, changed
+  files/lines, labels, PR link and, when merged, the merger and merge commit.
+- PR workflows use `pull_request_target` so fork PRs can access the webhook
+  secrets. The workflow checks out the **base** branch only and never executes
+  PR head code.
+- Added PR payload and routing tests; docs updated.
+
+### Notes
+
+- A merged PR can still produce the normal push notification as well, because
+  the merge is also a push to `master`.
+
 ## 0.30.2 — 2026-12-04
 
 ### Added

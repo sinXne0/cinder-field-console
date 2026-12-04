@@ -3,6 +3,11 @@ name: Discord update
 on:
   push:
     branches: [master]
+  # pull_request_target is required so fork PRs can see the webhook secrets.
+  # This workflow only checks out and runs the base branch notifier; it never
+  # checks out or executes the PR head.
+  pull_request_target:
+    types: [opened, reopened, closed]
   release:
     types: [published]
   workflow_dispatch:
@@ -22,6 +27,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 2
+          ref: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.base.sha || github.sha }}
 
       - name: Post update to Discord
         env:

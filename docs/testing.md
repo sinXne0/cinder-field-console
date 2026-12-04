@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | not installed on the host; the image provides it |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **293 passed, 0 failed**.
+Result: **296 passed, 0 failed**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 293 tests cover
+### What the 296 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -243,7 +243,7 @@ Static check:
 | `tests/test_loot.py` | 7 | Loot listing/summary scoping, text/binary preview, outside/symlink refusal, guarded delete, loot screen and System entry |
 | `tests/test_spectrum.py` | 15 | Wi-Fi channel aggregation, survey/BSS Load merge, best-channel/interference flags, channel detail, cached preview, RTL-SDR CSV parsing, session source/band switching, CSV+JSON export and waterfall rendering |
 | `tests/test_gpio_analyzer.py` | 11 | GPIO v1/v2 `gpioinfo` parsing, auto-pin most-active/quiet/no-pin selection, picker/auto screens, edge/frequency/duty math, start/stop, trace window and I2C output parsing |
-| `tests/test_notify_github.py` | 8 | Push/release Discord embeds, commit de-duplication, multi-webhook collection/posting, missing-secret skip and dry-run |
+| `tests/test_notify_github.py` | 11 | Push/release Discord embeds, commit de-duplication, multi-webhook collection/posting, PR opened/merged author fields, missing-secret skip and dry-run |
 | `tests/test_release_notify.py` | 3 | Changelog section extraction, Discord embed fields, webhook validation |
 | `tests/test_payloads.py` | 9 | Built-in manifest validation, create/delete, duplicate names, read-only built-ins, ZIP path traversal, valid import, ported-payload manifests, workflow grouping, remote-shell dry-run/confirmation |
 | `tests/test_runner.py` | 6 | Dry-run self-test, active denial in dry-run, unconfirmed active payload refusal, missing entry reporting, target context propagation, stdlib import isolation |
