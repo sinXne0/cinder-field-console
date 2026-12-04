@@ -2,8 +2,7 @@
 
 A keyboard-first, target-aware security-testing console for the **M5Stack
 CardputerZero**. CINDER is an independent project: it is not an extension of
-any earlier firmware and shares no code, branding or assets with the Hak5
-WiFi Pineapple Pager or with any prior DarkCard build.
+any earlier firmware 
 
 > **Hardware status:** CINDER 0.3.0 has been booted on a physical
 > **M5Stack CardputerZero** (CM0 Rev 1.0). Cold boot to the dashboard, the
