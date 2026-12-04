@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.30.2 — 2026-12-04
+
+### Added
+
+- GitHub push/release updates can post to **two Discord webhooks**. The
+  workflow reads `DISCORD_WEBHOOK` and `DISCORD_WEBHOOK_2`, and the notifier
+  de-duplicates them.
+- `CINDER_DISCORD_WEBHOOKS` accepts a comma- or space-separated list for
+  one-off multi-channel runs.
+- Both webhook URLs stay in GitHub Actions secrets; neither is committed or
+  printed.
+- Updated release-notification docs and tests.
+
+### Notes
+
+- A partial delivery failure is reported in the workflow log and exits
+  non-zero; a missing secret still skips cleanly.
+
 ## 0.30.1 — 2026-12-04
 
 ### Added

@@ -6,20 +6,31 @@ changed files, version and release notes.
 
 ## Setup
 
-The webhook lives in the GitHub repository secret **`DISCORD_WEBHOOK`**. It is
-not in the repository, source tarball or workflow file.
+The webhooks live in GitHub repository secrets:
 
-Set or rotate it with the GitHub CLI:
+- **`DISCORD_WEBHOOK`** — primary channel
+- **`DISCORD_WEBHOOK_2`** — optional second channel
+
+They are not in the repository, source tarball or workflow file. The updater
+posts the same payload to both. Set or rotate them with the GitHub CLI:
 
 ```sh
 gh secret set DISCORD_WEBHOOK \
   --repo sinXne0/cinder-field-console \
   --body "$(cat secrets/discord-webhook)"
+
+gh secret set DISCORD_WEBHOOK_2 \
+  --repo sinXne0/cinder-field-console \
+  --body "$(cat secrets/discord-webhook-2)"
 ```
 
 Or use **GitHub → Settings → Secrets and variables → Actions → New repository
-secret**. The local `secrets/discord-webhook` file is only a convenience for
-setting the secret and for the manual notifier; it is gitignored.
+secret**. The local `secrets/discord-webhook` and
+`secrets/discord-webhook-2` files are only conveniences for setting the
+secrets; they are gitignored.
+
+For a one-off list, `CINDER_DISCORD_WEBHOOKS` accepts comma- or space-separated
+webhooks. The notifier de-duplicates them.
 
 ## Test it
 
@@ -45,7 +56,8 @@ tools/notify_release.py --test
 
 It runs `tools/notify_github.py`, which reads the push/release event, the
 current `cinder/version.py` and the matching `CHANGELOG.md` section. The
-message includes commit messages, changed files, version and compare URL.
+message includes commit messages, changed files, version and compare URL. The
+same payload is posted to every configured webhook.
 
 The local `tools/publish-ota.sh` no longer posts, so a release push does not
 double-post. The manual notifier remains available for testing the webhook:
@@ -65,7 +77,8 @@ Write release notes under:
 
 ## Security
 
-The webhook URL is equivalent to a posting credential for that channel. It is
-stored only as the GitHub Actions secret, never in the repository or OTA
-tarball. Workflow logs do not print the secret. If the secret is missing, the
-workflow exits successfully and skips the post.
+A webhook URL is equivalent to a posting credential for that channel. Both are
+stored only as GitHub Actions secrets, never in the repository or OTA tarball.
+Workflow logs do not print the URLs. If no secret is configured, the workflow
+exits successfully and skips the post. A partial delivery failure is reported
+in the log and exits non-zero so the run is visible.

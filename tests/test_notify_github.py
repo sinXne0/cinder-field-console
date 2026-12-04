@@ -96,8 +96,44 @@ def test_release_payload_uses_tag_body_and_feed():
     assert fields["Update feed"].endswith("/version.json")
 
 
+def test_find_webhooks_reads_both_envs(monkeypatch):
+    monkeypatch.setenv("CINDER_DISCORD_WEBHOOK",
+                       "https://discord.com/api/webhooks/1/token")
+    monkeypatch.setenv("CINDER_DISCORD_WEBHOOK_2",
+                       "https://discord.com/api/webhooks/2/token")
+    monkeypatch.delenv("CINDER_DISCORD_WEBHOOKS", raising=False)
+    assert notify.find_webhooks() == [
+        "https://discord.com/api/webhooks/1/token",
+        "https://discord.com/api/webhooks/2/token",
+    ]
+
+
+def test_find_webhooks_dedupes_and_skips_invalid(monkeypatch):
+    one = "https://discord.com/api/webhooks/1/token"
+    two = "https://discord.com/api/webhooks/2/token"
+    monkeypatch.setenv("CINDER_DISCORD_WEBHOOK", one)
+    monkeypatch.setenv("CINDER_DISCORD_WEBHOOK_2", "https://example.com/hook")
+    monkeypatch.setenv("CINDER_DISCORD_WEBHOOKS", f"{one} {two}")
+    assert notify.find_webhooks() == [one, two]
+
+
+def test_main_posts_to_every_webhook(monkeypatch, tmp_path):
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(push_event()), encoding="utf-8")
+    urls = ["https://discord.com/api/webhooks/1/token",
+            "https://discord.com/api/webhooks/2/token"]
+    posted = []
+    monkeypatch.setattr(notify, "find_webhooks", lambda: urls)
+    monkeypatch.setattr(notify, "post",
+                        lambda url, _payload: posted.append(url) or 204)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
+    assert notify.main([]) == 0
+    assert posted == urls
+
+
 def test_main_skips_without_a_webhook(monkeypatch, capsys):
-    monkeypatch.setattr(notify, "find_webhook", lambda: "")
+    monkeypatch.setattr(notify, "find_webhooks", lambda: [])
     assert notify.main([]) == 0
     assert "skipping" in capsys.readouterr().out
 
@@ -105,8 +141,8 @@ def test_main_skips_without_a_webhook(monkeypatch, capsys):
 def test_main_dry_run_does_not_post(monkeypatch, capsys, tmp_path):
     event_path = tmp_path / "event.json"
     event_path.write_text(json.dumps(push_event()), encoding="utf-8")
-    monkeypatch.setattr(notify, "find_webhook",
-                        lambda: "https://discord.com/api/webhooks/1/token")
+    monkeypatch.setattr(notify, "find_webhooks",
+                        lambda: ["https://discord.com/api/webhooks/1/token"])
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
     monkeypatch.setenv("GITHUB_EVENT_NAME", "push")
     monkeypatch.setattr(notify, "post", lambda *_args, **_kwargs: 500)

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Post GitHub push/release updates to the Cinder Discord webhook.
 
-Runs inside GitHub Actions. The webhook is supplied through the
-DISCORD_WEBHOOK repository secret as CINDER_DISCORD_WEBHOOK; it is never
-committed or printed.
+Runs inside GitHub Actions. Webhooks are supplied through repository secrets
+as CINDER_DISCORD_WEBHOOK and CINDER_DISCORD_WEBHOOK_2 (or a comma/space list
+in CINDER_DISCORD_WEBHOOKS). They are never committed or printed.
 """
 
 from __future__ import annotations
@@ -26,6 +26,33 @@ from notify_release import (  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 FEED = "https://sinXne0.github.io/cinder-field-console"
+WEBHOOK_ENVS = ("CINDER_DISCORD_WEBHOOK", "CINDER_DISCORD_WEBHOOK_2")
+
+
+def find_webhooks() -> list[str]:
+    """Collect every configured webhook, preserving order and de-duplicating."""
+    values: list[str] = []
+    for name in WEBHOOK_ENVS:
+        value = os.environ.get(name, "").strip()
+        if value:
+            values.append(value)
+    bulk = os.environ.get("CINDER_DISCORD_WEBHOOKS", "").strip()
+    if bulk:
+        values.extend(re.split(r"[\s,]+", bulk))
+    if not values:
+        local = find_webhook()
+        if local:
+            values.append(local)
+    out: list[str] = []
+    for value in values:
+        value = value.strip()
+        if valid_webhook(value) and value not in out:
+            out.append(value)
+    if not out:
+        local = find_webhook()
+        if valid_webhook(local) and local not in out:
+            out.append(local)
+    return out
 
 
 def _version() -> str:
@@ -165,9 +192,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="print the JSON instead of posting")
     args = parser.parse_args(argv)
 
-    webhook = find_webhook()
-    if not webhook or not valid_webhook(webhook):
-        print("notify_github: no valid CINDER_DISCORD_WEBHOOK configured; skipping")
+    webhooks = find_webhooks()
+    if not webhooks:
+        print("notify_github: no valid Discord webhook configured; skipping")
         return 0
 
     event_path = os.environ.get("GITHUB_EVENT_PATH", "")
@@ -186,11 +213,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(json.dumps(payload, indent=2))
         return 0
-    status = post(webhook, payload)
-    if status in (200, 204):
-        print("notify_github: Discord notification sent")
-        return 0
-    return 1
+    sent = 0
+    failed = 0
+    for webhook in webhooks:
+        status = post(webhook, payload)
+        if status in (200, 204):
+            sent += 1
+        else:
+            failed += 1
+            print(f"notify_github: a webhook failed with status {status}",
+                  file=sys.stderr)
+    print(f"notify_github: Discord notification sent to {sent}/{len(webhooks)} webhook(s)")
+    return 0 if failed == 0 else 1
 
 
 if __name__ == "__main__":
