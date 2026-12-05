@@ -86,6 +86,12 @@ class Settings:
     theme: str = "cinder-default"
     reduced_motion: bool = False
     arasa_background: bool = True
+    # Dashboard rain cadence.  It drops to the idle rate after a few seconds
+    # without input and freezes on low battery.
+    arasa_fps: int = 5
+    arasa_idle_fps: int = 2
+    arasa_idle_seconds: float = 8.0
+    arasa_low_battery: int = 20
     show_clock: bool = True
     start_screen: str = "home"  # "home" | "wifi"
     webui_autostart: bool = False

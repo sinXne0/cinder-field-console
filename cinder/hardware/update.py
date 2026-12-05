@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import subprocess
 import tarfile
 import time
 from pathlib import Path
@@ -117,3 +118,79 @@ def _restore(backup: Path, root: Path) -> None:
     if root.exists():
         shutil.rmtree(root)
     shutil.move(str(backup), str(root))
+
+
+def restore(backup: Path, root: Path) -> None:
+    """Restore a previous install (used by the Updates rollback action)."""
+    _restore(backup, root)
+
+
+def latest_backup(root: Path) -> Path | None:
+    """Newest ``<root>-backup-*`` directory beside the install, if any."""
+    backups = sorted(root.parent.glob(f"{root.name}-backup-*"),
+                     key=lambda path: path.stat().st_mtime)
+    return backups[-1] if backups else None
+
+
+def prune_downloads(dest_dir: Path, keep: int = 2) -> list[Path]:
+    """Keep only the newest ``keep`` downloaded source archives."""
+    keep = max(1, keep)
+    tarballs = sorted(dest_dir.glob("cinder-*-source.tar.gz"),
+                      key=lambda path: path.stat().st_mtime, reverse=True)
+    removed: list[Path] = []
+    for old in tarballs[keep:]:
+        for candidate in (old, Path(str(old) + ".sha256")):
+            try:
+                candidate.unlink()
+                removed.append(candidate)
+            except OSError:
+                pass
+    return removed
+
+
+def prune_backups(root: Path, keep: int = 1) -> list[Path]:
+    """Keep only the newest ``keep`` install backups."""
+    keep = max(1, keep)
+    backups = sorted(root.parent.glob(f"{root.name}-backup-*"),
+                     key=lambda path: path.stat().st_mtime)
+    removed: list[Path] = []
+    for old in backups[:-keep]:
+        try:
+            shutil.rmtree(old)
+            removed.append(old)
+        except OSError:
+            pass
+    return removed
+
+
+def post_apply(root: Path) -> list[str]:
+    """Refresh system units that live outside the extracted tree.
+
+    OTA extraction only replaces ``root``.  Without this step a future
+    ``cinder.service`` change would stay in ``/opt/cinder/packaging`` and
+    never reach systemd.
+    """
+    messages: list[str] = []
+    pairs = (
+        (root / "packaging" / "cinder.service",
+         Path("/etc/systemd/system/cinder.service")),
+        (root / "packaging" / "cinder-boot.service",
+         Path("/etc/systemd/system/cinder-boot.service")),
+        (root / "packaging" / "journald" / "cinder.conf",
+         Path("/etc/systemd/journald.conf.d/cinder.conf")),
+    )
+    for source, target in pairs:
+        if not source.is_file() or not target.parent.is_dir():
+            continue
+        try:
+            shutil.copy2(source, target)
+            messages.append(f"refreshed {target}")
+        except OSError as exc:
+            messages.append(f"could not refresh {target}: {exc}")
+    if messages and Path("/run/systemd/system").is_dir():
+        try:
+            subprocess.run(["systemctl", "daemon-reload"], check=False,
+                           timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return messages

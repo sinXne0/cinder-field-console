@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..config import save_settings
-from ..hardware import loot, power, system
+from ..hardware import loot, power, system, update
 from ..ui.widgets import MenuItem
 from ..version import __version__
 from .base import ListScreen, TextScreen
@@ -109,6 +109,12 @@ class UpdatesScreen(ListScreen):
             items.append(MenuItem(f"Apply {version}",
                                   self.latest.get("notes", "") or "download + install",
                                   status="available", icon="code", meta={"active": True}))
+        backup = update.latest_backup(Path("/opt/cinder"))
+        if backup is not None:
+            items.append(MenuItem("Rollback last update",
+                                  f"restore {backup.name}",
+                                  status="available", icon="power",
+                                  meta={"active": True}))
         items.append(MenuItem("Check for updates", "network fetch",
                               status="available" if url else "unavailable",
                               enabled=bool(url), reason="set the Update URL first",
@@ -126,6 +132,8 @@ class UpdatesScreen(ListScreen):
             self._check()
         elif item.label.startswith("Apply "):
             self._apply()
+        elif item.label == "Rollback last update":
+            self._rollback()
         elif item.label == "Update feed":
             self.app.prompt("Update URL", "HTTPS base URL of the release feed",
                             self.app.settings.update_url, self._set_url, max_len=200)
@@ -197,6 +205,12 @@ class UpdatesScreen(ListScreen):
                 job.log("!" + str(exc))
                 return False
             job.log(f"+ previous install backed up: {backup}")
+            for line in update.post_apply(Path("/opt/cinder")):
+                job.log("+ " + line)
+            for removed in update.prune_downloads(dest, keep=2):
+                job.log(f"+ pruned {removed.name}")
+            for removed in update.prune_backups(Path("/opt/cinder"), keep=1):
+                job.log(f"+ pruned backup {removed.name}")
             job.log("+ applied; restart CINDER to complete")
             job.progress(1.0, "applied")
             return True
@@ -205,6 +219,31 @@ class UpdatesScreen(ListScreen):
                          f"Download and install {manifest['version']} from\n{base}\n\n"
                          "The current install is backed up first.",
                          "Apply", lambda: self._start("Apply update", work, self._on_applied),
+                         danger=True)
+
+    def _rollback(self) -> None:
+        backup = update.latest_backup(Path("/opt/cinder"))
+        if backup is None:
+            self.app.toast("no update backup found")
+            return
+
+        def work(job):
+            job.log(f"$ restore {backup.name}")
+            try:
+                update.restore(backup, Path("/opt/cinder"))
+            except Exception as exc:
+                job.log("!" + str(exc))
+                return False
+            for line in update.post_apply(Path("/opt/cinder")):
+                job.log("+ " + line)
+            job.log("+ restored; restart CINDER to complete")
+            return True
+
+        self.app.confirm("Rollback update",
+                         f"Restore\n{backup.name}\n\n"
+                         "The current /opt/cinder is replaced by the backup.",
+                         "Rollback",
+                         lambda: self._start("Rollback", work, self._on_applied),
                          danger=True)
 
     def _on_applied(self, ok) -> None:

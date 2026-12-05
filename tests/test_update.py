@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 
 import pytest
 
@@ -50,3 +51,43 @@ def test_manifest_validation(monkeypatch):
 def test_download_rejects_path_in_artifact_name():
     with pytest.raises(ValueError):
         update.download("https://example.test/cinder", "../evil.tar.gz", "a" * 64, __import__("pathlib").Path("/tmp"))
+
+
+def test_prune_downloads_keeps_newest(tmp_path):
+    names = ["cinder-0.1.0-source.tar.gz", "cinder-0.2.0-source.tar.gz",
+             "cinder-0.3.0-source.tar.gz"]
+    for index, name in enumerate(names):
+        path = tmp_path / name
+        path.write_bytes(b"x")
+        (tmp_path / (name + ".sha256")).write_text("x")
+        path.touch()
+        os.utime(path, (index, index))
+    removed = update.prune_downloads(tmp_path, keep=2)
+    assert len(removed) == 2
+    assert not (tmp_path / names[0]).exists()
+    assert (tmp_path / names[2]).exists()
+
+
+def test_prune_backups_keeps_newest(tmp_path):
+    root = tmp_path / "cinder"
+    root.mkdir()
+    for index, name in enumerate(("cinder-backup-a", "cinder-backup-b",
+                                  "cinder-backup-c")):
+        path = tmp_path / name
+        path.mkdir()
+        os.utime(path, (index, index))
+    removed = update.prune_backups(root, keep=1)
+    assert len(removed) == 2
+    assert update.latest_backup(root).name == "cinder-backup-c"
+
+
+def test_restore_replaces_tree(tmp_path):
+    root = tmp_path / "cinder"
+    root.mkdir()
+    (root / "version").write_text("new")
+    backup = tmp_path / "cinder-backup-old"
+    backup.mkdir()
+    (backup / "version").write_text("old")
+    update.restore(backup, root)
+    assert (root / "version").read_text() == "old"
+    assert not backup.exists()

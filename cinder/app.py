@@ -63,6 +63,7 @@ class App:
         self.tx_count = 0
         self._last_rf = 0.0
         self._last_clock = 0.0
+        self.last_input = time.monotonic()
         self.caps: dict[str, Capability] = {}
         self.recon_scanner = None
         self.recon_bands = {"2.4", "5"}
@@ -384,6 +385,7 @@ class App:
 
     def handle_key(self, event) -> bool:
         """Deliver one key event and redraw immediately when handled."""
+        self.last_input = time.monotonic()
         screen = self.screen
         if screen is None:
             return False

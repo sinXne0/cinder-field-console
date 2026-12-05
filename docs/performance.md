@@ -59,9 +59,41 @@ Faster next start, less repeated compilation.
 ## 6. ARASAKA background and shared Wi-Fi scanner
 
 - The dashboard caches the static ARASAKA grid/wordmark and redraws only rain,
-  ripples and the scanline. The animation is 10 fps instead of 12.
+  ripples and the scanline.
+- Rain runs at **5 fps** while active, drops to **2 fps** after 8 seconds
+  without input, and freezes on low battery or when **Reduced motion** is on.
+  Tune with `arasa_fps`, `arasa_idle_fps`, `arasa_idle_seconds` and
+  `arasa_low_battery`.
 - Live Scan and Spectrum share one ref-counted `iw scan` loop per interface,
   instead of starting separate scanners.
+
+## Update housekeeping
+
+An OTA extraction only replaces `/opt/cinder`. Cinder now also refreshes
+`cinder.service`, `cinder-boot.service` and the journald drop-in, then runs
+`systemctl daemon-reload`. For a manual extract:
+
+```sh
+sudo /opt/cinder/packaging/post-update.sh
+```
+
+The updater keeps the two newest downloads and one install backup, deleting
+older copies automatically. The Updates screen also offers **Rollback last
+update** using that backup.
+
+## SD swap
+
+The board uses zram for swap. A multi-gigabyte swap file on the SD card adds
+wear and consumes space. If `/var/swap.raspyjack` exists and zram is active,
+remove the file swap and its `/etc/fstab` entry:
+
+```sh
+sudo swapoff /var/swap.raspyjack
+sudo rm /var/swap.raspyjack
+sudo sed -i '/swap.raspyjack/d' /etc/fstab
+sudo systemctl daemon-reload
+swapon --show
+```
 
 ## Image and install integration
 

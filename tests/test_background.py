@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from cinder.app import App
+from cinder.hardware import power
 from cinder.screens.home import HomeScreen
 from cinder.ui.arasa_bg import ArasaBackground
 
@@ -38,14 +39,47 @@ def test_home_draws_background_and_toggles(tmp_path):
         app.shutdown()
 
 
-def test_background_tick_is_limited_to_about_ten_fps(tmp_path):
+def test_background_tick_is_limited_to_five_fps(tmp_path):
     app = App(sim=True, data_dir=tmp_path)
     try:
         home = HomeScreen(app)
         app.replace_root(home)
         assert home.on_tick(100.0)
-        assert not home.on_tick(100.01)
-        assert home.on_tick(100.11)
+        assert not home.on_tick(100.19)
+        assert home.on_tick(100.21)
+    finally:
+        app.shutdown()
+
+
+def test_background_slows_down_after_idle(tmp_path):
+    app = App(sim=True, data_dir=tmp_path)
+    try:
+        home = HomeScreen(app)
+        app.replace_root(home)
+        app.last_input = 100.0 - 10.0
+        assert home.on_tick(100.0)
+        assert not home.on_tick(100.2)
+        assert home.on_tick(100.5)
+    finally:
+        app.shutdown()
+
+
+def test_reduced_motion_and_low_battery_freeze_background(tmp_path, monkeypatch):
+    app = App(sim=True, data_dir=tmp_path)
+    try:
+        home = HomeScreen(app)
+        app.replace_root(home)
+        app.settings.reduced_motion = True
+        assert not home.on_tick(100.0)
+
+        app.settings.reduced_motion = False
+        monkeypatch.setattr(
+            "cinder.screens.home.power.batteries",
+            lambda: [power.Battery("battery", True, "Discharging", 10,
+                                   None, None, None)],
+        )
+        home._last_power = 0.0
+        assert not home.on_tick(101.0)
     finally:
         app.shutdown()
 

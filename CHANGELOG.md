@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.33.1 — 2026-12-05
+
+### Changed
+
+- **Dashboard rain is cheaper:** 5 fps while active, 2 fps after 8 seconds
+  without input, and frozen on low battery or with Reduced motion. Adds
+  `arasa_fps`, `arasa_idle_fps`, `arasa_idle_seconds` and `arasa_low_battery`
+  settings.
+- **OTA now refreshes system units** (`cinder.service`, `cinder-boot.service`
+  and the journald drop-in) and runs `systemctl daemon-reload` after extraction.
+- **OTA housekeeping:** keeps the two newest downloads and one install backup,
+  deleting older copies automatically.
+- **Updates screen gains “Rollback last update”** using the newest backup.
+- `packaging/post-update.sh` for manual extracts outside the UI.
+
+### Notes
+
+- No CPU governor or overclock changes.
+- A reboot is still required for bootloader/kernel changes.
+
 ## 0.33.0 — 2026-12-05
 
 ### Added

@@ -29,3 +29,9 @@ def test_tuning_does_not_change_cpu_governors():
     text = (ROOT / "packaging" / "tune.sh").read_text(encoding="utf-8")
     assert "scaling_governor" not in text
     assert "cpufreq" not in text
+
+
+def test_post_update_script_is_executable():
+    path = ROOT / "packaging" / "post-update.sh"
+    assert path.is_file()
+    assert os.access(path, os.X_OK)
