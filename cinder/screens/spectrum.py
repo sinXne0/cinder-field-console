@@ -274,6 +274,14 @@ class SpectrumScreen(Screen):
                    "waiting for a scan" if stats["running"] else "press S to start",
                    theme.BODY_FONT, theme.TEXT_FAINT, anchor="mm")
         else:
+            if (latest.meta.get("kind") == "wifi"
+                    and latest.meta.get("aps", 0) == 0 and not cached_only):
+                message = ("monitor warming up · managed fallback follows"
+                           if stats["running"] and stats["mode"] == "monitor"
+                           else "no APs seen · press S for a live scan")
+                c.text(((x0 + x1) // 2, y0 + image_h // 2),
+                       c.fit(message, x1 - x0 - 10, theme.SMALL_FONT),
+                       theme.SMALL_FONT, theme.TEXT_FAINT, anchor="mm")
             bins = latest.bins or (0.0,)
             if len(bins) > 1:
                 peak_x = x0 + int((latest.peak_index / (len(bins) - 1)) *

@@ -237,3 +237,31 @@ def test_cycle_dwell_and_ap_lines():
     text = "\n".join(_ap_lines(row))
     assert "access points" in text
     assert "FIELD-LAB" in text
+
+
+def test_spectrum_falls_back_when_monitor_sees_no_aps(monkeypatch):
+    from types import SimpleNamespace
+
+    session = spectrum.WifiSpectrum(sim=True)
+    session.sim = False
+    session.mode = "monitor"
+    session.iface = "mon0"
+    session.bands = {"2.4"}
+    session.monitor = SimpleNamespace(
+        running=True,
+        mode="monitor",
+        snapshot=lambda: {"aps": [], "errors": []},
+        stop=lambda: None,
+    )
+    session._monitor_empty_since = 1.0
+    monkeypatch.setattr(spectrum.time, "monotonic", lambda: 20.0)
+    monkeypatch.setattr(session, "_start_managed", lambda: (True, "managed wlan0"))
+    row = spectrum.SpectrumRow(
+        ts=0.0, band="WI-FI 2.4G", bins=(0.5,), values=(-50.0,),
+        ticks=((0.0, "1"),), peak_index=0, peak_dbm=-50.0,
+        meta={"kind": "wifi", "mode": "managed", "iface": "wlan0"})
+    monkeypatch.setattr(session, "_managed_sample", lambda _band: row)
+    result = session.sample("2.4")
+    assert session.prefer_managed is True
+    assert result is row
+    assert result.meta["mode"] == "managed"

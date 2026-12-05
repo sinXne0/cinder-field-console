@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.31.1 — 2026-12-04
+
+### Fixed
+
+- **Wi-Fi Spectrum no longer stays empty when the monitor path starts but sees
+  no APs.** After 8 seconds it stops the monitor capture and falls back to the
+  managed scan on the working interface, then remembers that choice for the
+  session, and keeps the cached AP row on screen while the monitor warms up
+  instead of blanking the view.
+- Spectrum now surfaces the active mode/interface and clears the stale monitor
+  error after a successful managed fallback.
+- Documented the empty-cached state and the monitor fallback.
+- Added a monitor-empty fallback test.
+
 ## 0.31.0 — 2026-12-04
 
 ### Added

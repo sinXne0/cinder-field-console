@@ -52,6 +52,11 @@ channel therefore still stands out, which is the point of a spectrum view.
 Press **S** to start a live scan. That performs probe requests, so it is an
 active action and asks for confirmation. Nothing is uploaded.
 
+If a monitor adapter starts but sees no APs for 8 seconds, Spectrum
+automatically falls back to the managed scan on the working interface and
+remembers that choice for the session. The subtitle and footer show the active
+mode and interface.
+
 ### Channel detail
 
 Press **L** or **Enter** for a scrollable channel/AP table with:

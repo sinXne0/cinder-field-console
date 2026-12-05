@@ -339,6 +339,8 @@ class WifiSpectrum:
         self._survey: list = []
         self._survey_at = 0.0
         self._cancel = threading.Event()
+        self._monitor_empty_since = 0.0
+        self.prefer_managed = False
         if sim:
             self.bands = {"2.4", "5"}
         else:
@@ -366,34 +368,48 @@ class WifiSpectrum:
             return True, "already running"
         self.error = ""
         self._cancel.clear()
-        monitor, created, monitor_error = recon.ensure_monitor()
-        if self._cancel.is_set():
-            if created:
-                recon.restore_monitor_to_managed()
-            return False, "cancelled"
-        if monitor:
-            bands = wifi.bands_for(monitor) or {"2.4", "5"}
-            try:
-                scanner = recon.ReconScanner(
-                    monitor, created_from=created, bands=bands,
-                    dwell=self.dwell)
-                scanner.start()
-                if self._cancel.is_set():
-                    scanner.stop()
-                    return False, "cancelled"
-                self.monitor = scanner
-                self.iface = monitor
-                self.bands = bands
-                self.mode = "monitor"
-                self._started = time.monotonic()
-                return True, (f"monitor {monitor} · hopping "
-                              f"{len(scanner.channels)} channels")
-            except Exception as exc:  # noqa: BLE001 - fall back to managed
-                self.error = str(exc)
+        self._monitor_empty_since = 0.0
+        monitor_error = ""
+        if not self.prefer_managed:
+            monitor, created, monitor_error = recon.ensure_monitor()
+            if self._cancel.is_set():
+                if created:
+                    recon.restore_monitor_to_managed()
+                return False, "cancelled"
+            if monitor:
+                bands = wifi.bands_for(monitor) or {"2.4", "5"}
+                try:
+                    scanner = recon.ReconScanner(
+                        monitor, created_from=created, bands=bands,
+                        dwell=self.dwell)
+                    scanner.start()
+                    if self._cancel.is_set():
+                        scanner.stop()
+                        return False, "cancelled"
+                    self.monitor = scanner
+                    self.iface = monitor
+                    self.bands = bands
+                    self.mode = "monitor"
+                    self._started = time.monotonic()
+                    return True, (f"monitor {monitor} · hopping "
+                                  f"{len(scanner.channels)} channels")
+                except Exception as exc:  # noqa: BLE001 - fall back to managed
+                    self.error = str(exc)
+        ok, detail = self._start_managed()
+        if not ok:
+            self.error = monitor_error or detail
+            return False, self.error
+        if monitor_error:
+            detail += " · no monitor adapter"
+        return True, detail
+
+    def _start_managed(self) -> tuple[bool, str]:
+        if self.monitor is not None:
+            self.monitor.stop()
+            self.monitor = None
         managed = recon.managed_iface() or self.iface
         if not managed:
-            self.error = monitor_error or "no managed Wi-Fi interface"
-            return False, self.error
+            return False, "no managed Wi-Fi interface"
         self.scanner = wifi.WifiScanner(iface=managed, dwell=0.5,
                                         scan_timeout=8.0)
         self.scanner.start()
@@ -405,10 +421,7 @@ class WifiSpectrum:
         self.bands = wifi.bands_for(managed) or {"2.4"}
         self.mode = "managed"
         self._started = time.monotonic()
-        detail = f"managed {managed} · {'/'.join(sorted(self.bands))}"
-        if monitor_error:
-            detail += " · no monitor adapter"
-        return True, detail
+        return True, f"managed {managed} · {'/'.join(sorted(self.bands))}"
 
     def stop(self) -> None:
         self._cancel.set()
@@ -444,13 +457,33 @@ class WifiSpectrum:
             return row
         if self.monitor is not None:
             snapshot = self.monitor.snapshot()
-            row = wifi_row(recon_entries(snapshot), band,
-                           self.survey(band=band))
+            entries = recon_entries(snapshot)
+            if entries:
+                self._monitor_empty_since = 0.0
+            else:
+                now = time.monotonic()
+                if not self._monitor_empty_since:
+                    self._monitor_empty_since = now
+                elif now - self._monitor_empty_since >= 8.0:
+                    self.prefer_managed = True
+                    ok, _detail = self._start_managed()
+                    if ok:
+                        self.error = ""
+                        return self._managed_sample(band)
+                # Keep the cached AP row on screen while the monitor warms up
+                # or while we wait to fall back; do not append a blank row.
+                return None
+            row = wifi_row(entries, band, self.survey(band=band))
             row.meta["mode"] = self.monitor.mode
             row.meta["iface"] = self.iface
             if snapshot.get("errors"):
                 row.meta["error"] = snapshot["errors"][-1]
+            if self.error:
+                row.meta["error"] = self.error
             return row
+        return self._managed_sample(band)
+
+    def _managed_sample(self, band: str) -> SpectrumRow | None:
         if self.scanner is None:
             return None
         _revision, _cycles, entries = self.scanner.snapshot()
@@ -459,6 +492,8 @@ class WifiSpectrum:
         row.meta["iface"] = self.iface
         if self.scanner.last_error:
             row.meta["error"] = self.scanner.last_error
+        if self.error:
+            row.meta["error"] = self.error
         return row
 
     def _sim_surveys(self, band: str) -> list:
@@ -771,8 +806,9 @@ class SpectrumSession:
                           if latest is not None else []),
             "metric": (latest.meta.get("metric", "signal")
                        if latest is not None else "signal"),
-            "error": self.error or (latest.meta.get("error", "")
-                                    if latest is not None else ""),
+            "error": (self.error or self.wifi.error
+                      or (latest.meta.get("error", "")
+                          if latest is not None else "")),
             "sdr": self.sdr.available(),
         }
 
