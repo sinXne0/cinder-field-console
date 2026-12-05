@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from .. import theme
 from ..hardware import store, zerodesk
 from ..ui.widgets import MenuItem
@@ -12,6 +14,21 @@ from .run import run_output
 COLS = 4
 ROWS = 2
 PAGE = COLS * ROWS
+APPSTORE = Path("/usr/share/APPLaunch/bin/M5CardputerZero-AppStore")
+
+
+def launch_app_store(app) -> bool:
+    """Launch the original CardputerZero AppStore on the device framebuffer."""
+    if app.sim:
+        app.toast("simulator: would launch the App Store")
+        return True
+    if not APPSTORE.is_file():
+        app.toast("CardputerZero App Store is not installed")
+        return False
+    if app.launch_fullscreen([str(APPSTORE)], "CardputerZero Store"):
+        return True
+    app.toast("App Store did not start")
+    return False
 
 
 class StoreCatalogScreen(ListScreen):

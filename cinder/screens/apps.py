@@ -87,8 +87,8 @@ class AppDetailScreen(ListScreen):
                 "the device's own screen.",
             ], "Apps / ZeroDesk"))
         elif item.label == "Open App Store":
-            from .store import StoreCatalogScreen
-            self.app.push(StoreCatalogScreen(self.app))
+            from .store import launch_app_store
+            launch_app_store(self.app)
         elif item.label == "Launch log":
             path = self.app.paths.logs / "apps.log"
             try:
@@ -169,17 +169,8 @@ class StoreScreen(ListScreen):
 
     def on_activate(self, item: MenuItem) -> None:
         if item.label == "Open Store":
-            self.app.push(TextScreen(self.app, "CardputerZero Store", [
-                "# Store",
-                f"address   {zerodesk.address()}/store",
-                "local     http://zerodesk.local/store",
-                "",
-                "Open that address in a phone or computer",
-                "browser, sign in, then install apps.",
-                "",
-                "The App Store UI is a browser app. CINDER",
-                "keeps the device's own 320x170 screen.",
-            ], "Store / Address"))
+            from .store import launch_app_store
+            launch_app_store(self.app)
         elif item.label == "Scan sign-in QR":
             from .zerodesk import ZeroDeskScreen
             self.app.push(ZeroDeskScreen(self.app))

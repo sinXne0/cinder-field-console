@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.34.2 — 2026-12-05
+
+### Changed
+
+- The **Store** tile now launches the original CardputerZero AppStore on the
+  device framebuffer, the same native app the stock firmware opens.
+- **Apps → Open App Store** and **Store tools → Open Store** do the same.
+- QR sign-in, cache permissions, package repair, background installs and
+  service controls moved to **System → Store tools**.
+
+### Notes
+
+- The first AppStore launch downloads/prepares its artwork; later opens are
+  faster. Install/update still uses the Store's own package checks and apt.
+
 ## 0.34.1 — 2026-12-05
 
 ### Changed

@@ -321,6 +321,10 @@ class HomeScreen(Screen):
 
     def open(self, index: int) -> None:
         key = MODULES[index][0]
+        if key == "store":
+            from .store import launch_app_store
+            launch_app_store(self.app)
+            return
         if key == "planes":
             from ..hardware import apps
             entry = apps.find_app("planes")
@@ -621,8 +625,8 @@ def _make_screen(app, key: str):
         from .apps import AppsScreen
         return AppsScreen(app)
     if key == "store":
-        from .store import StoreCatalogScreen
-        return StoreCatalogScreen(app)
+        from .apps import StoreScreen
+        return StoreScreen(app)
     if key == "planes":
         from ..hardware import apps as app_store
         from .apps import AppDetailScreen

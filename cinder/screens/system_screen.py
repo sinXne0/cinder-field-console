@@ -24,6 +24,8 @@ class SystemScreen(ListScreen):
                      icon="media"),
             MenuItem("Status", "host + power", status="available", icon="shield"),
             MenuItem("Loot", self._loot_detail(), status="available", icon="logs"),
+            MenuItem("Store tools", "QR, repair, service", status="available",
+                     icon="settings"),
             MenuItem("Capabilities", "module matrix", status="available", icon="settings"),
             MenuItem("Power / thermal", "battery + temp", status="available", icon="power"),
             MenuItem("Storage", self.app.storage_text(), status="available", icon="logs"),
@@ -64,6 +66,9 @@ class SystemScreen(ListScreen):
         elif item.label == "Loot":
             from .loot import LootScreen
             self.app.push(LootScreen(self.app))
+        elif item.label == "Store tools":
+            from .apps import StoreScreen
+            self.app.push(StoreScreen(self.app))
         elif item.label == "Network addresses":
             run_output(self.app, "Addresses",
                        lambda job: _lines(job, _address_lines()), "System / Network", timeout=6)

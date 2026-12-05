@@ -38,3 +38,20 @@ def test_sim_catalog_has_expected_fields():
         assert app["id"]
         assert app["title"]
         assert app["package"]
+
+
+def test_launch_app_store_in_simulator():
+    from cinder.screens.store import launch_app_store
+
+    class FakeApp:
+        sim = True
+
+        def __init__(self):
+            self.messages = []
+
+        def toast(self, text):
+            self.messages.append(text)
+
+    app = FakeApp()
+    assert launch_app_store(app) is True
+    assert "App Store" in app.messages[-1]
