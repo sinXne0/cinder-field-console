@@ -53,6 +53,11 @@ live dashboard background behind the carousel.
 - **ZeroDesk** module: starts/stops/updates the `zerodesk-cp0` browser
   desktop and shows its local address. ZeroDesk opens on a phone or computer
   at `http://<device-ip>:8686` or `http://zerodesk.local`.
+- **LAN Ops** module for the USB Ethernet adapter: link/IP/gateway status,
+  `arp-scan` host discovery, top-port `nmap` scans, `enum4linux` SMB/NetBIOS
+  enumeration, Responder LLMNR/NBT-NS/mDNS poisoning or passive analysis, and
+  `tcpdump` captures. All active actions stay on the wired interface, require
+  scope confirmation, and write to `/var/lib/cinder/loot/lanops`.
 - **Apps** module: installed launcher apps, categories, desktop/exec details,
   **Launch on device** for native apps (CINDER pauses while the app owns the
   panel) and an Open in ZeroDesk action. **Store** module: Store address,

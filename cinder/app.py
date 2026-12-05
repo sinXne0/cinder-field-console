@@ -601,6 +601,23 @@ class App:
             self.shutdown()
         return 0
 
+    @staticmethod
+    def _fb_fd_writes(pid: int, fd: str) -> bool:
+        """True when this fd can write the framebuffer, not just read it."""
+        try:
+            info = Path(f"/proc/{pid}/fdinfo/{fd}").read_text()
+        except OSError:
+            return True
+        for line in info.splitlines():
+            if not line.startswith("flags:"):
+                continue
+            try:
+                flags = int(line.split()[1], 8)
+            except (IndexError, ValueError):
+                return True
+            return (flags & os.O_ACCMODE) != os.O_RDONLY
+        return True
+
     def _external_fb_pid(self) -> int | None:
         """A native app (not CINDER or ZeroDesk) currently owns /dev/fb0."""
         me = os.getpid()
@@ -630,14 +647,15 @@ class App:
                     target = os.readlink(f"/proc/{pid}/fd/{fd}")
                 except OSError:
                     continue
-                if target in ("/dev/fb0", "/dev/fb_lcd"):
+                owns_fb = target in ("/dev/fb0", "/dev/fb_lcd")
+                if not owns_fb:
+                    try:
+                        owns_fb = (os.path.realpath(target)
+                                   == os.path.realpath("/dev/fb0"))
+                    except OSError:
+                        owns_fb = False
+                if owns_fb and self._fb_fd_writes(pid, fd):
                     return pid
-                try:
-                    if (os.path.realpath(target)
-                            == os.path.realpath("/dev/fb0")):
-                        return pid
-                except OSError:
-                    pass
         return None
 
     def launch_fullscreen(self, argv: list[str], name: str = "",

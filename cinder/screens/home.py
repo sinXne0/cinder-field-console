@@ -45,6 +45,7 @@ MODULES = [
     ("planes", "Planes", "net", "aircraft", "field"),
     # Network
     ("net", "Network", "net", "tools", "network"),
+    ("lanops", "LAN Ops", "net", "ethernet", "network"),
     ("zerodesk", "ZeroDesk", "code", "browser", "network"),
     ("apps", "Apps", "code", "installed", "network"),
     ("store", "Store", "net", "install", "network"),
@@ -518,6 +519,9 @@ class HomeScreen(Screen):
             if survey is not None and survey.running:
                 return "surveying"
             return "2 tools"
+        if key == "lanops":
+            from ..hardware import lanops
+            return lanops.short_status()
         if key == "zerodesk":
             from ..hardware import zerodesk
             if self.app.sim:
@@ -634,6 +638,9 @@ def _make_screen(app, key: str):
     if key == "net":
         from .network import NetworkScreen
         return NetworkScreen(app)
+    if key == "lanops":
+        from .lanops import LanOpsScreen
+        return LanOpsScreen(app)
     if key == "terminal":
         from .terminal import TerminalScreen
         return TerminalScreen(app)

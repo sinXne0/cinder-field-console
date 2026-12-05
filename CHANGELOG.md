@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.33.8 — 2026-12-05
+
+### Added
+
+- **LAN Ops** module for the wired Ethernet port:
+  - Ethernet link, MAC, IPv4/CIDR, gateway and driver status
+  - `arp-scan` local-subnet host discovery
+  - `nmap` top-200 SYN scan
+  - `enum4linux` SMB/NetBIOS enumeration
+  - Responder in LLMNR/NBT-NS/mDNS poison or passive analyze mode
+  - `tcpdump` packet capture to local loot
+- All active LAN actions use the existing scope allowlist and explicit
+  confirmation. Responder poisoning also requires typing `POISON`.
+- LAN output and captures are stored under `/var/lib/cinder/loot/lanops`.
+
+### Fixed
+
+- Cinder no longer pauses when another process only **reads** `/dev/fb0`.
+  This fixes the keyboard/input freeze caused by the CYD screen mirror.
+
 ## 0.33.7 — 2026-12-05
 
 ### Added
