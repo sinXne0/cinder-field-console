@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.33.7 — 2026-12-05
+
+### Added
+
+- **Real Kali XFCE desktop in ZeroDesk on the phone.** ZeroDesk's **Linux
+  Desktop** window now streams a headless Kali XFCE Wayland session through
+  `wayvnc`, instead of staying on “Starting”.
+- The update installs `labwc`, `wayvnc`, `xwayland`, `wlr-randr` and `grim`
+  only when ZeroDesk is present, installs `kali-desktop.service`, enables
+  linger for `kali`, and starts the session.
+- Cinder bootstraps the same setup after every update and on service restart,
+  so a device updating from an older release still receives it without a
+  manual shell step.
+
+### Notes
+
+- The Kali desktop is headless and independent of Cinder on tty1; it does not
+  touch `/dev/fb0` or re-enable LightDM.
+- Cinder remains fullscreen on the device. No CPU governor or overclock
+  changes.
+
 ## 0.33.6 — 2026-12-05
 
 ### Fixed

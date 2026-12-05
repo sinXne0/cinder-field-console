@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tarfile
@@ -173,6 +174,32 @@ def _module_available(name: str) -> bool:
         return False
 
 
+def _start_kali_desktop_setup(root: Path) -> str:
+    """Prepare ZeroDesk's headless Kali XFCE session after an update.
+
+    Run the idempotent helper as a transient unit so a package install cannot
+    hold up the update job or the Cinder service cgroup.  The cinder.service
+    ExecStartPost hook retries the same helper on the next restart.
+    """
+    script = root / "packaging" / "kali-desktop.sh"
+    if not script.is_file() or os.geteuid() != 0:
+        return ""
+    if not Path("/run/systemd/system").is_dir():
+        return "Kali desktop setup needs systemd; skipped"
+    try:
+        result = subprocess.run(
+            ["systemd-run", "--unit=cinder-kali-desktop-setup", "--collect",
+             "--no-block", str(script)],
+            capture_output=True, text=True, timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return f"could not start Kali desktop setup: {exc}"
+    if result.returncode == 0:
+        return "started Kali desktop setup"
+    detail = (result.stderr or result.stdout).strip()
+    return f"could not start Kali desktop setup: {detail or result.returncode}"
+
+
 def post_apply(root: Path) -> list[str]:
     """Refresh system units that live outside the extracted tree.
 
@@ -186,6 +213,8 @@ def post_apply(root: Path) -> list[str]:
          Path("/etc/systemd/system/cinder.service")),
         (root / "packaging" / "cinder-boot.service",
          Path("/etc/systemd/system/cinder-boot.service")),
+        (root / "packaging" / "kali-desktop.service",
+         Path("/etc/systemd/system/kali-desktop.service")),
         (root / "packaging" / "journald" / "cinder.conf",
          Path("/etc/systemd/journald.conf.d/cinder.conf")),
         (root / "packaging" / "networkmanager" / "99-cinder-wifi.conf",
@@ -218,4 +247,7 @@ def post_apply(root: Path) -> list[str]:
                                check=False, timeout=30)
             except (OSError, subprocess.SubprocessError):
                 pass
+    setup = _start_kali_desktop_setup(root)
+    if setup:
+        messages.append(setup)
     return messages

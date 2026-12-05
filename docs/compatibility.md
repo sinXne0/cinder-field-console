@@ -46,7 +46,7 @@ hardware evidence behind each **VERIFIED** row is in
 | PWRLVL9000 | ported web console + token gate | VERIFIED | Console served, API rejected without token, accepted with token, shell-disabled response confirmed on the device |
 | FTKRACK | ported 802.11r capture/replay engine | READY | Hardware-free engine suite passes; dry-run and monitor detection verified. monitor adapter detected; live capture/replay not exercised in this pass |
 | SHARD | ported A-MSDU injection engine (GPLv3) | READY | Simulated engine flow and dry-run verified; monitor adapter detected; live injection not exercised in this pass |
-| ZeroDesk | `zerodesk-cp0` service | VERIFIED | Installed 0.4.3 on the device, serves HTTP on ports 80 and 8686, and CINDER reports/controls the unit |
+| ZeroDesk | `zerodesk-cp0` service | VERIFIED | Installed 0.4.3 on the device, serves HTTP on ports 80 and 8686; CINDER reports/controls the unit and prepares the headless Kali XFCE Wayland session used by its Linux Desktop window |
 | ZeroDesk Store install | browser Store → apt/dpkg | VERIFIED | Cache ownership repaired; installed the `2048` Store package end to end on the device |
 | Apps / Store modules | `.desktop` inventory + ZeroDesk URLs | VERIFIED | Installed launcher apps parsed on the device; Store address/QR/permission actions wired |
 | Planes Overhead | static APPLaunch app + adsb.lol | VERIFIED | Installed 0.1.1; CINDER hands `/dev/fb0` to it and resumes on exit; live feed reachable. Launch output/exit code is logged to `/var/log/cinder/apps.log` and shown in Apps → Planes → Launch log |

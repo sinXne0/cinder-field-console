@@ -103,6 +103,13 @@ if [ "${CINDER_SKIP_TUNE:-0}" != "1" ] && [ -x "$ROOT/packaging/tune.sh" ]; then
     "$ROOT/packaging/tune.sh"
 fi
 
+# ZeroDesk's Linux Desktop window needs the real Kali XFCE Wayland session.
+# This is a no-op when ZeroDesk is not installed.
+if [ -x "$ROOT/packaging/kali-desktop.sh" ]; then
+    "$ROOT/packaging/kali-desktop.sh" || \
+        echo "install.sh: Kali desktop setup skipped or failed" >&2
+fi
+
 cat <<EOF
 ==> installed CINDER $(python3 -c 'import sys; sys.path.insert(0,"'"$DEST"'"); from cinder.version import __version__; print(__version__)')
 

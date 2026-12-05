@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 329 tests cover
+### What the 331 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -243,7 +243,7 @@ Static check:
 | `tests/test_loot.py` | 7 | Loot listing/summary scoping, text/binary preview, outside/symlink refusal, guarded delete, loot screen and System entry |
 | `tests/test_background.py` | 6 | ARASAKA rain pixels, background toggle, 5 fps active, idle slowdown, low-battery/reduced-motion freeze and static caching |
 | `tests/test_wifiscan.py` | 2 | Shared scanner per interface and owner reference counting |
-| `tests/test_packaging.py` | 6 | Tune/post-update scripts executable, bytecode enabled, log-retention cap, no CPU-governor changes and 88XXau driver preference |
+| `tests/test_packaging.py` | 8 | Tune/post-update scripts executable, bytecode enabled, log-retention cap, no CPU-governor changes, 88XXau driver preference, and the packaged Kali XFCE/ZeroDesk desktop setup |
 | `tests/test_spectrum.py` | 22 | Wi-Fi channel aggregation, survey/BSS Load merge, best-channel/interference flags, channel detail, cached preview, monitor-empty managed fallback, managed default/mode toggle, monitor silence recovery, benign-error filtering, channel cursor, interactive AP list, managed warmup, RTL-SDR CSV parsing, session source/band switching, CSV+JSON export and waterfall rendering |
 | `tests/test_gpio_analyzer.py` | 11 | GPIO v1/v2 `gpioinfo` parsing, auto-pin most-active/quiet/no-pin selection, picker/auto screens, edge/frequency/duty math, start/stop, trace window and I2C output parsing |
 | `tests/test_notify_github.py` | 11 | Push/release Discord embeds, commit de-duplication, multi-webhook collection/posting, PR opened/merged author fields, missing-secret skip and dry-run |

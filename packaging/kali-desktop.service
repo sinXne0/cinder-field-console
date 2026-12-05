@@ -1,0 +1,28 @@
+[Unit]
+Description=Kali XFCE Wayland desktop for ZeroDesk
+After=systemd-user-sessions.service
+Wants=systemd-user-sessions.service
+
+[Service]
+Type=simple
+User=kali
+Group=kali
+Environment=HOME=/home/kali
+Environment=USER=kali
+Environment=LOGNAME=kali
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+Environment=XDG_SESSION_TYPE=wayland
+Environment=WLR_BACKENDS=headless
+Environment=WLR_LIBINPUT_NO_DEVICES=1
+Environment=WLR_RENDERER=pixman
+Environment=WLR_HEADLESS_OUTPUTS=1
+Environment=WLR_HEADLESS_OUTPUT_MODE=1280x720
+WorkingDirectory=/home/kali
+ExecStart=/usr/bin/dbus-run-session -- /usr/bin/startxfce4 --wayland
+Restart=on-failure
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=10
+
+[Install]
+WantedBy=multi-user.target

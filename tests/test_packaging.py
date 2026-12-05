@@ -45,3 +45,26 @@ def test_wifi_driver_prefers_88xxau():
     assert "blacklist rtw88_8821au" in modprobe
     assert "blacklist 88XXau" not in modprobe
     assert "88XXau" in modules
+
+
+def test_kali_desktop_setup_is_packaged():
+    script = ROOT / "packaging" / "kali-desktop.sh"
+    service = ROOT / "packaging" / "kali-desktop.service"
+    assert script.is_file()
+    assert os.access(script, os.X_OK)
+    assert service.is_file()
+    text = service.read_text(encoding="utf-8")
+    assert "User=kali" in text
+    assert "WLR_BACKENDS=headless" in text
+    assert "startxfce4 --wayland" in text
+
+
+def test_update_refreshes_kali_desktop_and_bootstraps_it():
+    service = (ROOT / "packaging" / "cinder.service").read_text(encoding="utf-8")
+    post_update = (ROOT / "packaging" / "post-update.sh").read_text(encoding="utf-8")
+    updater = (ROOT / "cinder" / "hardware" / "update.py").read_text(encoding="utf-8")
+    assert "kali-desktop.sh" in service
+    assert "kali-desktop.service" in post_update
+    assert "kali-desktop.sh" in post_update
+    assert "kali-desktop.service" in updater
+    assert "kali-desktop.sh" in updater

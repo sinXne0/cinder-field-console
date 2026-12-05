@@ -18,6 +18,7 @@ fi
 for pair in \
     "packaging/cinder.service:/etc/systemd/system/cinder.service" \
     "packaging/cinder-boot.service:/etc/systemd/system/cinder-boot.service" \
+    "packaging/kali-desktop.service:/etc/systemd/system/kali-desktop.service" \
     "packaging/journald/cinder.conf:/etc/systemd/journald.conf.d/cinder.conf" \
     "packaging/networkmanager/99-cinder-wifi.conf:/etc/NetworkManager/conf.d/99-cinder-wifi.conf"
 do
@@ -45,6 +46,13 @@ if command -v modinfo >/dev/null 2>&1 && modinfo 88XXau >/dev/null 2>&1; then
             echo "    refreshed $dst"
         fi
     done
+fi
+
+# ZeroDesk's Linux Desktop window needs the real Kali XFCE Wayland session.
+# The helper is idempotent and a no-op when ZeroDesk is absent.
+if [ -x "$ROOT/packaging/kali-desktop.sh" ]; then
+    "$ROOT/packaging/kali-desktop.sh" || \
+        echo "post-update: Kali desktop setup skipped or failed" >&2
 fi
 
 systemctl daemon-reload

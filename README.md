@@ -388,6 +388,11 @@ The first browser connection is confirmed on the CardputerZero screen or with
 a sign-in code from zerodesk.cc. CINDER itself stays on the device's own
 screen; ZeroDesk is the browser view.
 
+ZeroDesk's **Linux Desktop** window shows the real Kali XFCE desktop. It runs
+as a headless Wayland session through `labwc` and `wayvnc`, independent of
+CINDER's tty1 framebuffer. CINDER installs that session when ZeroDesk is
+present; see `packaging/kali-desktop.sh` and `packaging/kali-desktop.service`.
+
 ## SCALPEL
 
 **Wi-Fi → Live scan → select an AP → SCALPEL handshake** is a native port of
