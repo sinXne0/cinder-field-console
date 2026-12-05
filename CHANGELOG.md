@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.32.4 — 2026-12-05
+
+### Fixed
+
+- **Alfa AWUS036ACS / RTL8811AU now uses the in-kernel `rtw88_8821au`
+  driver.** The legacy `88XXau` DKMS module bound the adapter but could not
+  scan, change channel or receive frames.
+- Added `packaging/modprobe.d/cinder-rtw88.conf` to blacklist `88XXau` and
+  `packaging/modules-load.d/cinder-rtw88.conf` to load `rtw88_8821au`.
+  `install.sh` and the image build apply both and remove the old override.
+- Fixed monitor cleanup when `airmon-ng` changes the same interface type:
+  Recon/SCALPEL now restore it to managed mode on stop.
+- Verified on the device: managed scan, monitor mode, channel 11 and 5 GHz
+  channels 36/149, 11 APs, 807 captured frames, clean restore to managed.
+- Added a restore-to-managed regression test.
+
 ## 0.32.3 — 2026-12-05
 
 ### Changed

@@ -43,6 +43,22 @@ chmod 0755 "$DEST/bin/cinder"
 echo "==> creating runtime directories"
 install -d -m 0755 /var/lib/cinder /var/lib/cinder/payloads /var/log/cinder /var/log/cinder/cache
 
+# The in-kernel rtw88 driver is the working path for RTL8811AU/8821AU
+# adapters (including the Alfa AWUS036ACS) on this kernel. The legacy 88XXau
+# DKMS module binds but cannot scan, change channel or receive frames.
+if command -v modinfo >/dev/null 2>&1 && modinfo rtw88_8821au >/dev/null 2>&1; then
+    echo "==> selecting in-kernel rtw88_8821au Wi-Fi driver"
+    install -d -m 0755 /etc/modprobe.d /etc/modules-load.d
+    rm -f /etc/modprobe.d/rtw88-dkms-override.conf
+    rm -f /etc/modules-load.d/rtw88xxau.conf
+    install -m 0644 "$ROOT/packaging/modprobe.d/cinder-rtw88.conf" \
+        /etc/modprobe.d/cinder-rtw88.conf
+    install -m 0644 "$ROOT/packaging/modules-load.d/cinder-rtw88.conf" \
+        /etc/modules-load.d/cinder-rtw88.conf
+    modprobe -r 88XXau 2>/dev/null || true
+    modprobe rtw88_8821au 2>/dev/null || true
+fi
+
 echo "==> installing systemd unit"
 install -m 0644 "$ROOT/packaging/cinder.service" /etc/systemd/system/cinder.service
 

@@ -26,6 +26,8 @@ CLEAN_UNIT="$ROOT/packaging/cinder-clean.service"
 RASPY_GUARD_UNIT="$ROOT/packaging/cinder-raspyjack-guard.service"
 RASPY_GUARD_PATH="$ROOT/packaging/cinder-raspyjack-guard.path"
 BOOT_UNIT="$ROOT/packaging/cinder-boot.service"
+RTW88_MODPROBE="$ROOT/packaging/modprobe.d/cinder-rtw88.conf"
+RTW88_MODULES="$ROOT/packaging/modules-load.d/cinder-rtw88.conf"
 MAKE_XZ=0
 KEEP_OVERLAY=0
 
@@ -50,6 +52,8 @@ done
 [ -f "$RASPY_GUARD_UNIT" ] || { echo "service unit not found: $RASPY_GUARD_UNIT" >&2; exit 1; }
 [ -f "$RASPY_GUARD_PATH" ] || { echo "path unit not found: $RASPY_GUARD_PATH" >&2; exit 1; }
 [ -f "$BOOT_UNIT" ] || { echo "service unit not found: $BOOT_UNIT" >&2; exit 1; }
+[ -f "$RTW88_MODPROBE" ] || { echo "Wi-Fi modprobe config not found: $RTW88_MODPROBE" >&2; exit 1; }
+[ -f "$RTW88_MODULES" ] || { echo "Wi-Fi modules-load config not found: $RTW88_MODULES" >&2; exit 1; }
 
 mkdir -p "$BUILD"
 echo "==> base    $BASE"
@@ -82,6 +86,12 @@ upload $CLEAN_UNIT /etc/systemd/system/cinder-clean.service
 upload $RASPY_GUARD_UNIT /etc/systemd/system/cinder-raspyjack-guard.service
 upload $RASPY_GUARD_PATH /etc/systemd/system/cinder-raspyjack-guard.path
 upload $BOOT_UNIT /etc/systemd/system/cinder-boot.service
+mkdir-p /etc/modprobe.d
+mkdir-p /etc/modules-load.d
+rm-f /etc/modprobe.d/rtw88-dkms-override.conf
+rm-f /etc/modules-load.d/rtw88xxau.conf
+upload $RTW88_MODPROBE /etc/modprobe.d/cinder-rtw88.conf
+upload $RTW88_MODULES /etc/modules-load.d/cinder-rtw88.conf
 mkdir-p /var/lib/cinder/payloads
 mkdir-p /var/log/cinder
 chmod 0755 /opt/cinder/bin/cinder
@@ -157,6 +167,8 @@ stat /etc/systemd/system/cinder-zerodesk-install.service
 stat /etc/systemd/system/cinder-clean.service
 stat /etc/systemd/system/cinder-raspyjack-guard.service
 stat /etc/systemd/system/cinder-boot.service
+stat /etc/modprobe.d/cinder-rtw88.conf
+stat /etc/modules-load.d/cinder-rtw88.conf
 stat /opt/cinder/bin/boot-splash
 stat /opt/cinder/bin/panic-stop
 stat /etc/systemd/system/cinder-raspyjack-guard.path

@@ -337,3 +337,17 @@ def test_managed_iface_can_prefer_default_interface(monkeypatch):
     monkeypatch.setattr(recon.radio, "default_iface", lambda: "wlan1")
     assert recon.managed_iface() == "wlan0"
     assert recon.managed_iface(prefer_default=True) == "wlan1"
+
+
+def test_scanner_restores_same_interface_to_managed(monkeypatch):
+    calls = []
+
+    def fake_run(argv, timeout=0):
+        calls.append(argv)
+        return 0, "", ""
+
+    monkeypatch.setattr(recon, "run", fake_run)
+    scanner = recon.ReconScanner("wlan1", created_from="wlan1")
+    scanner.stop()
+    assert ["iw", "dev", "wlan1", "set", "type", "managed"] in calls
+    assert ["ip", "link", "set", "wlan1", "up"] in calls

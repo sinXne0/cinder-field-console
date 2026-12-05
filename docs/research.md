@@ -158,9 +158,15 @@ Checked again in December 2026 before changing Spectrum:
   Monitor/injection requires a patched firmware (Nexmon) or a different
   adapter. Nexmon support for BCM43439 was not found in this pass, so CINDER
   does not claim it.
-- A USB monitor adapter (for example Realtek 8812AU/8821AU) is required for
-  passive monitor capture, channel hopping and, if the adapter supports it,
-  5 GHz. The internal radio can still do a managed `iw scan` on 2.4 GHz.
+- A USB monitor adapter (for example Alfa AWUS036ACS, RTL8811AU `0bda:0811`)
+  is required for passive monitor capture, channel hopping and, if the adapter
+  supports it, 5 GHz. The internal radio can still do a managed `iw scan` on
+  2.4 GHz.
+- The AWUS036ACS must use the **in-kernel `rtw88_8821au`** driver on this
+  kernel. The legacy `88XXau` DKMS module binds but cannot scan, change
+  channel or receive frames. Cinder ships a modprobe blacklist and a
+  modules-load file for `rtw88_8821au`; verified with 2.4/5 GHz APs,
+  monitor channel change and a real `tcpdump` capture.
 
 Consequences for Cinder:
 

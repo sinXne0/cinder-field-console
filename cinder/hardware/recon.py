@@ -697,8 +697,13 @@ class ReconScanner:
         if self.created_from:
             try:
                 run(["airmon-ng", "stop", self.iface], timeout=25)
-                if (self.iface != self.created_from
-                        and Path(f"/sys/class/net/{self.iface}").exists()):
+                if self.iface == self.created_from:
+                    # airmon-ng may enter monitor mode by changing the same
+                    # interface type instead of creating a VIF.  Explicitly
+                    # put it back, otherwise NetworkManager/scanning stays dead.
+                    run(["ip", "link", "set", self.iface, "down"], timeout=5)
+                    run(["iw", "dev", self.iface, "set", "type", "managed"], timeout=8)
+                elif Path(f"/sys/class/net/{self.iface}").exists():
                     run(["iw", "dev", self.iface, "del"], timeout=8)
                 run(["ip", "link", "set", self.created_from, "up"], timeout=8)
             except Exception:  # noqa: BLE001 - best effort restore
