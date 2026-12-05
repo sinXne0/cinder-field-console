@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.33.5 — 2026-12-05
+
+### Fixed
+
+- Warm the radio with one managed scan after the once-per-boot driver reload.
+  The first monitor attempt after boot now captures frames instead of falling
+  back to managed scan. Verified on the device: 13 APs, 929 packets and 1,736
+  raw monitor frames, with no scanner errors.
+
 ## 0.33.4 — 2026-12-05
 
 ### Fixed

@@ -513,6 +513,8 @@ def ensure_driver_ready() -> bool:
     with _driver_lock:
         if DRIVER_READY.exists():
             return True
+        if _find_monitor():
+            return True
         try:
             rows = radio.interface_rows()
         except Exception:  # noqa: BLE001 - caller will report the real error
@@ -527,6 +529,25 @@ def ensure_driver_ready() -> bool:
         if not module:
             return False
         if not reload_driver(target["name"], module):
+            return False
+        # Exercise the radio with one managed scan.  The monitor path can
+        # stay deaf if the first operation after a reload is a mode switch.
+        iface = target["name"]
+        try:
+            rows = radio.interface_rows()
+        except Exception:  # noqa: BLE001 - keep the original name
+            rows = []
+        for row in rows:
+            if row.get("usb") and row.get("monitor"):
+                iface = row["name"]
+                break
+        run(["nmcli", "dev", "set", iface, "managed", "no"], timeout=8)
+        run(["ip", "link", "set", iface, "up"], timeout=5)
+        rc, _, _ = run(["iw", "dev", iface, "scan"], timeout=15)
+        if rc != 0:
+            time.sleep(1.0)
+            rc, _, _ = run(["iw", "dev", iface, "scan"], timeout=15)
+        if rc != 0:
             return False
         try:
             DRIVER_READY.write_text("ok\n", encoding="utf-8")
