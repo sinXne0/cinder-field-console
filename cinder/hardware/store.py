@@ -7,12 +7,19 @@ device's own 320x170 screen.
 
 from __future__ import annotations
 
+import concurrent.futures
+import hashlib
 import http.cookiejar
+import io
 import json
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from pathlib import Path
+
+from PIL import Image
 
 from ..jobs import stream_command
 from . import zerodesk
@@ -77,19 +84,23 @@ class Client:
         self.opener: urllib.request.OpenerDirector | None = None
         self.apps: list[dict] = []
         self.fetched = 0.0
+        self._login_lock = threading.Lock()
 
     def _login(self) -> None:
-        url, _expires = zerodesk.new_qr(120)
-        path = urllib.parse.urlparse(url).path
-        jar = http.cookiejar.CookieJar()
-        opener = urllib.request.build_opener(
-            urllib.request.HTTPCookieProcessor(jar))
-        try:
-            with opener.open(BASE + path, timeout=15) as response:
-                response.read()
-        except (urllib.error.URLError, OSError) as exc:
-            raise StoreError(f"ZeroDesk sign-in failed: {exc}") from exc
-        self.opener = opener
+        with self._login_lock:
+            if self.opener is not None:
+                return
+            url, _expires = zerodesk.new_qr(120)
+            path = urllib.parse.urlparse(url).path
+            jar = http.cookiejar.CookieJar()
+            opener = urllib.request.build_opener(
+                urllib.request.HTTPCookieProcessor(jar))
+            try:
+                with opener.open(BASE + path, timeout=15) as response:
+                    response.read()
+            except (urllib.error.URLError, OSError) as exc:
+                raise StoreError(f"ZeroDesk sign-in failed: {exc}") from exc
+            self.opener = opener
 
     def _open(self, path: str, data: bytes | None = None,
               timeout: float = 120):
@@ -156,8 +167,84 @@ class Client:
         self.fetched = 0.0
         return code
 
+    def icon(self, url: str, size: int = 40) -> Image.Image | None:
+        if not url:
+            return None
+        path = url if url.startswith("/") else "/api/store/asset?u=" + urllib.parse.quote(url, safe="")
+        try:
+            with self._open(path, timeout=30) as response:
+                data = response.read(4 << 20)
+            image = Image.open(io.BytesIO(data)).convert("RGB")
+        except (StoreError, OSError, ValueError):
+            return None
+        image.thumbnail((size, size), Image.LANCZOS)
+        canvas = Image.new("RGB", (size, size), (0, 0, 0))
+        canvas.paste(image, ((size - image.width) // 2,
+                             (size - image.height) // 2))
+        return canvas
+
 
 CLIENT = Client()
+ICON_DIR = Path("/var/lib/cinder/cache/store-icons")
+
+
+class IconCache:
+    """Fetch Store icons off the UI thread, one page at a time."""
+
+    def __init__(self):
+        self._mem: dict[str, Image.Image] = {}
+        self._pending: set[str] = set()
+        self._lock = threading.Lock()
+        self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+
+    def get(self, app: dict, size: int = 40, notify=None):
+        url = str(app.get("icon") or "")
+        if not url:
+            return None
+        key = hashlib.sha1(f"{url}|{size}".encode()).hexdigest() + ".png"
+        path = ICON_DIR / key
+        with self._lock:
+            if key in self._mem:
+                return self._mem[key]
+            if key in self._pending:
+                return None
+            self._pending.add(key)
+        if path.exists():
+            try:
+                image = Image.open(path).convert("RGB")
+            except OSError:
+                image = None
+            if image is not None:
+                with self._lock:
+                    self._mem[key] = image
+                    self._pending.discard(key)
+                return image
+
+        def work():
+            image = None
+            try:
+                ICON_DIR.mkdir(parents=True, exist_ok=True)
+                image = CLIENT.icon(url, size)
+                if image is not None:
+                    image.save(path)
+            except OSError:
+                image = None
+            finally:
+                with self._lock:
+                    if image is not None:
+                        self._mem[key] = image
+                    self._pending.discard(key)
+                if notify is not None:
+                    try:
+                        notify()
+                    except Exception:
+                        pass
+
+        self._pool.submit(work)
+        return None
+
+
+ICONS = IconCache()
 
 
 def sim_catalog() -> list[dict]:

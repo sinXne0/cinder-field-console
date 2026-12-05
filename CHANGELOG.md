@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.34.1 — 2026-12-05
+
+### Changed
+
+- The native Store is now a real icon grid instead of a text list:
+  - real app icons fetched from the ZeroDesk asset cache
+  - 4×2 cards per page, arrow/page navigation
+  - installed apps in acid, updates in amber
+  - `s` search, `t` Store tools, `enter` app detail
+  - install / update / reinstall / uninstall unchanged
+
 ## 0.34.0 — 2026-12-05
 
 ### Added
