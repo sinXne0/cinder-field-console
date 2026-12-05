@@ -54,6 +54,8 @@ Each column is a 2.4 GHz or 5 GHz channel. The view combines:
 
 The colour is a blend of signal strength and real airtime. A weak AP on a busy
 channel therefore still stands out, which is the point of a spectrum view.
+Left/right moves the bright channel cursor; the footer shows that channel's AP
+count and strongest signal. Enter opens its AP list.
 
 Press **S** to start a live scan. Managed scan is the default because it is the
 reliable path on the internal radio. Press **I** to switch to monitor mode,
@@ -120,7 +122,9 @@ release. The SDR path is passive.
 | `S` | Start / stop live Wi-Fi scan |
 | `M` | Switch Wi-Fi / RTL-SDR source |
 | `B` | Cycle band or SDR preset |
-| `L` / `Enter` | Channel detail table |
+| `←` / `→` | Select a channel |
+| `Enter` | Open the selected channel |
+| `L` | Full channel detail table |
 | `A` | Access-point list |
 | `I` | Managed / monitor mode |
 | `H` | Monitor channel-hop dwell |

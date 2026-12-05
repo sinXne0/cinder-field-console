@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.32.6 — 2026-12-05
+
+### Fixed
+
+- Spectrum no longer shows a red error for benign monitor channel-plan noise
+  such as `channel is disabled` / `Invalid argument (-22)` while hopping.
+  Real monitor failures are still shown.
+
+### Added
+
+- **Left/right channel cursor** in Spectrum. The footer shows the selected
+  channel's AP count and strongest signal.
+- **Enter** opens the selected channel with APs, noise, busy %, BSS Load,
+  clients and width.
+- The cursor is drawn as a bright vertical marker; hints/help updated.
+- Added benign-error filtering and cursor navigation tests.
+
 ## 0.32.5 — 2026-12-05
 
 ### Fixed

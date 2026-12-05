@@ -100,6 +100,23 @@ def _ticks(channels: tuple[int, ...]) -> tuple[tuple[float, str], ...]:
                  for index in sorted(wanted))
 
 
+_BENIGN_MONITOR_ERRORS = (
+    "channel is disabled",
+    "Invalid argument (-22)",
+    "kernel reports: (extension)",
+)
+
+
+def monitor_error(errors: list[str]) -> str:
+    """Ignore channel-plan noise while hopping; keep real monitor failures."""
+    for error in reversed(errors or []):
+        text = str(error)
+        if any(marker in text for marker in _BENIGN_MONITOR_ERRORS):
+            continue
+        return text
+    return ""
+
+
 def _entry_dbm(entry) -> float:
     dbm = getattr(entry, "dbm", None)
     if dbm is None:
@@ -496,8 +513,9 @@ class WifiSpectrum:
             row = wifi_row(entries, band, self.survey(band=band))
             row.meta["mode"] = self.monitor.mode
             row.meta["iface"] = self.iface
-            if snapshot.get("errors"):
-                row.meta["error"] = snapshot["errors"][-1]
+            error = monitor_error(snapshot.get("errors") or [])
+            if error:
+                row.meta["error"] = error
             if self.error:
                 row.meta["error"] = self.error
             return row

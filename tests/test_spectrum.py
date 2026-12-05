@@ -313,3 +313,32 @@ def test_monitor_silence_starts_one_background_recovery(monkeypatch):
     assert session.sample("2.4") is None
     assert calls == [True]
     assert session._monitor_reset_tried is True
+
+
+def test_monitor_error_filter_ignores_channel_plan_noise():
+    assert spectrum.monitor_error([
+        "kernel reports: (extension) channel is disabled\ncommand failed: Invalid argument (-22)",
+    ]) == ""
+    assert spectrum.monitor_error(["permission denied"]) == "permission denied"
+    assert spectrum.monitor_error([]) == ""
+
+
+def test_spectrum_screen_channel_cursor_moves(tmp_path):
+    from cinder.app import App
+    from cinder.input.keys import KeyEvent
+    from cinder.screens.home import HomeScreen
+    from cinder.screens.spectrum import SpectrumScreen
+
+    app = App(sim=True, data_dir=tmp_path)
+    try:
+        app.replace_root(HomeScreen(app))
+        screen = SpectrumScreen(app)
+        app.push(screen)
+        app.draw()
+        start = screen.cursor
+        assert screen.on_key(KeyEvent("right"))
+        assert screen.cursor == start + 1
+        assert screen.on_key(KeyEvent("left"))
+        assert screen.cursor == start
+    finally:
+        app.shutdown()

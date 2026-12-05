@@ -78,6 +78,7 @@ class SpectrumScreen(Screen):
         self._last_tick = 0.0
         self._child = False
         self._start_job = None
+        self.cursor = 0
         self._sync_subtitle()
 
     def _sync_subtitle(self) -> None:
@@ -96,8 +97,8 @@ class SpectrumScreen(Screen):
         self.subtitle = f"{source} {self.session.band} · {state} · {mode}"
 
     def hints(self):
-        return [("s", "Live"), ("i", "Mode"), ("a", "APs"),
-                ("b", "Band"), ("?", "More")]
+        return [("s", "Live"), ("←/→", "Channel"),
+                ("a", "APs"), ("?", "More")]
 
     def on_enter(self) -> None:
         if self.session.source == "wifi" and not self.session.running():
@@ -148,7 +149,27 @@ class SpectrumScreen(Screen):
             self._push_child(TextScreen(
                 self.app, "Spectrum", _help_lines(), "Spectrum / Help"))
             return True
-        if key in ("l", "enter"):
+        if key in ("left", "right"):
+            latest = self.session.latest()
+            channels = list((latest.meta.get("channels") if latest else []) or [])
+            if channels:
+                step = -1 if key == "left" else 1
+                self.cursor = max(0, min(len(channels) - 1, self.cursor + step))
+                self.app.invalidate()
+            return True
+        if key == "enter":
+            latest = self.session.latest()
+            channels = list((latest.meta.get("channels") if latest else []) or [])
+            if latest is None or not channels:
+                self.app.toast("no Wi-Fi channel data yet")
+                return True
+            channel = channels[min(self.cursor, len(channels) - 1)]
+            self._push_child(TextScreen(
+                self.app, f"Channel {channel}",
+                _selected_lines(latest, self.cursor),
+                "Spectrum / Channel"))
+            return True
+        if key == "l":
             latest = self.session.latest()
             if latest is None or latest.meta.get("kind") != "wifi":
                 self.app.toast("no Wi-Fi channel data yet")
@@ -200,12 +221,14 @@ class SpectrumScreen(Screen):
                 self.app.toast(f"SDR unavailable: {why}" if not ok else "no other source")
             else:
                 self.app.toast(f"source: {after}")
+            self.cursor = 0
             if after == "wifi" and not self.session.running():
                 self.session.preview()
             self._sync_subtitle()
             self.app.invalidate()
             return True
         if key == "b":
+            self.cursor = 0
             band = self.session.cycle_band()
             if self.session.source == "wifi" and not self.session.running():
                 self.session.preview()
@@ -301,14 +324,37 @@ class SpectrumScreen(Screen):
                 tx = x0 + int(fraction * max(1, x1 - x0))
                 c.text((tx, tick_y), label, theme.SMALL_FONT,
                        theme.TEXT_FAINT, anchor="ma" if fraction > 0.05 else "la")
+            channels = list(latest.meta.get("channels") or [])
+            if channels:
+                self.cursor = max(0, min(self.cursor, len(channels) - 1))
+                if len(channels) > 1:
+                    cx = x0 + int(self.cursor / (len(channels) - 1)
+                                  * max(1, x1 - x0))
+                else:
+                    cx = x0
+                c.line((cx, y0, cx, y0 + image_h - 1),
+                       fill=theme.ACID, width=1)
+                c.rect((cx - 1, y0, cx + 1, y0 + 2), fill=theme.ACID)
 
         stat_y = y1 - 6
         if latest is not None:
-            left = f"peak {latest.peak_label}  {latest.peak_dbm:.0f} dBm"
-            c.text((x0, stat_y), left, theme.SMALL_FONT, theme.AMBER, anchor="lm")
+            channels = list(latest.meta.get("channels") or [])
+            if channels:
+                self.cursor = max(0, min(self.cursor, len(channels) - 1))
+                index = self.cursor
+                counts = list(latest.meta.get("counts") or [])
+                values = list(latest.values)
+                left = (f"ch {channels[index]} · "
+                        f"{counts[index] if index < len(counts) else 0} APs · "
+                        f"{values[index]:.0f} dBm")
+                colour = theme.ACID
+            else:
+                left = f"peak {latest.peak_label}  {latest.peak_dbm:.0f} dBm"
+                colour = theme.AMBER
+            c.text((x0, stat_y), left, theme.SMALL_FONT, colour, anchor="lm")
             if latest.meta.get("kind") == "wifi":
-                right = (f"{latest.meta.get('aps', 0)} APs · "
-                         f"{latest.meta.get('clients_total', 0)} clients")
+                right = (f"{latest.meta.get('aps', 0)} APs · best ch "
+                         f"{latest.meta.get('best_channel', '-')}")
             else:
                 right = f"{len(latest.values)} bins · {latest.band}"
             c.text((x1, stat_y), right, theme.SMALL_FONT,
@@ -389,6 +435,45 @@ class SpectrumScreen(Screen):
             c.rect((bx, base - bar_h, bx + bar_w - 1, base),
                    fill=_ramp(value))
         c.line((x0, base, x1, base), fill=theme.LINE)
+
+
+def _selected_lines(row: spectrum.SpectrumRow, index: int) -> list[str]:
+    meta = row.meta
+    channels = list(meta.get("channels") or [])
+    if not channels:
+        return ["# no channel data"]
+    index = max(0, min(index, len(channels) - 1))
+    channel = channels[index]
+    counts = list(meta.get("counts") or [])
+    noise = list(meta.get("noise") or [])
+    busy = list(meta.get("busy") or [])
+    bss_load = list(meta.get("bss_load") or [])
+    clients = list(meta.get("clients") or [])
+    widths = list(meta.get("widths") or [])
+    width = "/".join(str(value) for value in
+                     (widths[index] if index < len(widths) else []) if value)
+    lines = [
+        f"# channel {channel}",
+        f"APs       {counts[index] if index < len(counts) else 0}",
+        f"strongest {row.values[index]:.0f} dBm",
+        f"noise     {noise[index] if index < len(noise) else '?'} dBm",
+        f"busy      {busy[index]:.0f}%" if index < len(busy) else "busy      ?",
+        f"BSS load  {bss_load[index]:.0f}%" if index < len(bss_load) else "BSS load  ?",
+        f"clients   {clients[index] if index < len(clients) else 0}",
+        f"width     {width or '-'}",
+        "",
+        "# APs on this channel",
+    ]
+    rows = [ap for ap in meta.get("ap_rows") or []
+            if int(ap.get("channel") or -1) == int(channel)]
+    if not rows:
+        lines.append("none")
+    for ap in rows[:16]:
+        lines.append(f"{ap.get('dbm', 0):>5.0f}  {ap.get('bssid', '')}  "
+                     f"{str(ap.get('security', 'open')):<8}  "
+                     f"{str(ap.get('ssid', ''))[:18]}")
+    lines += ["", "Left/right changes channels; Enter opens", "the selected one."]
+    return lines
 
 
 def _ap_lines(row: spectrum.SpectrumRow) -> list[str]:
@@ -502,10 +587,12 @@ def _help_lines() -> list[str]:
         "to start again. A monitor adapter that sees no",
         "APs falls back to managed mode automatically.",
         "",
-        "The footer shows noise, busy %, the best",
-        "channel and any interference candidates.",
-        "L opens channel detail; A opens the AP list;",
-        "H changes the monitor hop dwell.",
+        "Left/right selects a channel; Enter opens",
+        "that channel. L opens the full channel table;",
+        "A opens the AP list; H changes hop dwell.",
+        "The footer shows the selected channel's APs",
+        "and signal; the metric line shows noise, busy",
+        "and the best channel.",
         "",
         "# RTL-SDR source",
         "If rtl_power is installed and a compatible",
