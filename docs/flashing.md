@@ -60,8 +60,14 @@ Cinder then joins that network and the setup AP turns off. The setup service
 runs only until the device is provisioned (or for 15 minutes), and the normal
 Cinder OTA feed is unchanged.
 
-The same image is on GitHub Releases as
-`cinder-cardputerzero-<version>.img.xz` with a `.sha256` file.
+The image is hosted on Cloudflare R2 at:
+
+```text
+https://dl.darkseclabs.com/cinder/cinder-cardputerzero-<version>.img.xz
+```
+
+with a `.sha256` file. The Imager manifest is on GitHub Pages; GitHub still
+hosts the source and OTA feed.
 
 ## 1. Build or obtain the image
 
@@ -105,8 +111,9 @@ and the Raspberry Pi Imager manifest with:
 ./tools/publish-image.sh
 ```
 
-It writes `build/cinder-cardputerzero-<version>.img.xz`, creates the GitHub
-Release and publishes the manifest to:
+It writes `build/cinder-cardputerzero-<version>.img.xz`, uploads it to the
+Cloudflare R2 bucket, creates the GitHub Release metadata and publishes the
+manifest to:
 
 ```text
 https://sinXne0.github.io/cinder-field-console/imager/os_list.json

@@ -123,9 +123,14 @@ Use **Raspberry Pi Imager** on Windows, macOS or Linux:
    password and device name. Cinder switches to that network and the setup AP
    shuts off.
 
-The same image is available directly from
-[GitHub Releases](https://github.com/sinXne0/cinder-field-console/releases)
-as `cinder-cardputerzero-<version>.img.xz` with a `.sha256` file.
+The image itself is hosted at:
+
+```text
+https://dl.darkseclabs.com/cinder/cinder-cardputerzero-<version>.img.xz
+```
+
+with a matching `.sha256` file. The Imager manifest stays on GitHub Pages,
+and GitHub still hosts the source, changelog and OTA feed.
 
 The image boots straight into Cinder. The first boot runs the Wi-Fi portal; it
 does not require SSH or a config file. OTA updates are unchanged: after the

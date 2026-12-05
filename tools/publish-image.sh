@@ -15,6 +15,9 @@ VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' cinder/version.py)
 OUT="$ROOT/build/cinder-cardputerzero-${VERSION}.img"
 MANIFEST="$ROOT/build/release/os_list.json"
 TAG="v${VERSION}"
+R2_BUCKET="${R2_BUCKET:-cinder-downloads}"
+R2_BASE="${R2_BASE:-https://dl.darkseclabs.com/cinder}"
+BASE="cinder-cardputerzero-${VERSION}.img.xz"
 
 echo "==> building Cinder $VERSION image"
 OUT_IMAGE="$OUT" "$ROOT/tools/build-image.sh" --xz
@@ -24,16 +27,25 @@ echo "==> building Raspberry Pi Imager manifest"
     --image "$OUT" \
     --xz "$OUT.xz" \
     --version "$VERSION" \
+    --url "$R2_BASE/$BASE" \
     --out "$MANIFEST"
 
+echo "==> uploading image to Cloudflare R2 ($R2_BUCKET)"
+npx --yes wrangler r2 object put "$R2_BUCKET/cinder/$BASE" \
+    --file="$OUT.xz" --content-type application/x-xz \
+    --content-disposition attachment --remote -y
+npx --yes wrangler r2 object put "$R2_BUCKET/cinder/$BASE.sha256" \
+    --file="$OUT.xz.sha256" --content-type text/plain \
+    --content-disposition attachment --remote -y
+
 if gh release view "$TAG" >/dev/null 2>&1; then
-    echo "==> release $TAG exists; uploading assets"
+    echo "==> release $TAG exists; uploading manifest"
 else
     echo "==> creating release $TAG"
     gh release create "$TAG" --title "Cinder $VERSION" \
-        --notes "Cinder $VERSION image and source release."
+        --notes "Cinder $VERSION image, manifest and source release."
 fi
-gh release upload "$TAG" "$OUT.xz" "$OUT.xz.sha256" "$MANIFEST" --clobber
+gh release upload "$TAG" "$OUT.xz.sha256" "$MANIFEST" --clobber
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cinder-pages.XXXXXX")
 cleanup() {
@@ -57,6 +69,6 @@ else
     git -C "$TMP" push origin HEAD:gh-pages
 fi
 
-echo "==> image   $OUT.xz"
+echo "==> image   $R2_BASE/$BASE"
 echo "==> release $TAG"
 echo "==> imager  https://sinXne0.github.io/cinder-field-console/imager/os_list.json"
