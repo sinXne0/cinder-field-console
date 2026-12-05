@@ -782,6 +782,11 @@ class App:
             except Exception:
                 pass
         try:
+            from .hardware import wifiscan
+            wifiscan.reset()
+        except Exception:
+            pass
+        try:
             from .hardware import ducky_upload
             ducky_upload.stop()
         except Exception:

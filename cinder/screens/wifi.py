@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .. import theme
-from ..hardware import evilportal, wifi
+from ..hardware import evilportal, wifiscan, wifi
 from ..ui.canvas import Canvas
 from ..ui.widgets import MenuItem
 from .base import ListScreen, Screen, TextScreen
@@ -212,19 +212,19 @@ class WifiLiveScanScreen(Screen):
         self.top = 0
         self._entries: list[wifi.ScanEntry] = []
         self._revision = -1
-        self.scanner: wifi.WifiScanner | None = None
+        self.scanner: wifiscan.SharedWifiScanner | None = None
         if not app.sim:
-            self.scanner = wifi.WifiScanner()
+            self.scanner = wifiscan.shared()
         else:
             self._entries = wifi.sim_scan_entries()
 
     def on_enter(self) -> None:
         if self.scanner is not None:
-            self.scanner.start()
+            self.scanner.acquire("wifi-live")
 
     def on_exit(self) -> None:
         if self.scanner is not None:
-            self.scanner.stop()
+            self.scanner.release("wifi-live")
 
     def hints(self):
         return [("up/down", "Scroll"), ("enter", "Payloads"), ("r", "Restart"), ("esc", "Stop")]
@@ -240,8 +240,7 @@ class WifiLiveScanScreen(Screen):
             return True
         if event.key == "r":
             if self.scanner is not None:
-                self.scanner.stop()
-                self.scanner.start()
+                self.scanner.restart()
             self.app.toast("scan restarted")
             return True
         if event.key == "up":

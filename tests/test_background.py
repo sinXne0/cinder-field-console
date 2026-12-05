@@ -38,13 +38,26 @@ def test_home_draws_background_and_toggles(tmp_path):
         app.shutdown()
 
 
-def test_background_tick_is_limited_to_about_twelve_fps(tmp_path):
+def test_background_tick_is_limited_to_about_ten_fps(tmp_path):
     app = App(sim=True, data_dir=tmp_path)
     try:
         home = HomeScreen(app)
         app.replace_root(home)
         assert home.on_tick(100.0)
         assert not home.on_tick(100.01)
-        assert home.on_tick(100.10)
+        assert home.on_tick(100.11)
+    finally:
+        app.shutdown()
+
+
+def test_static_background_is_cached(tmp_path):
+    app = App(sim=True, data_dir=tmp_path)
+    try:
+        background = ArasaBackground()
+        background.draw(app.canvas, 10.0)
+        first = background._base
+        assert first is not None
+        background.draw(app.canvas, 10.2)
+        assert background._base is first
     finally:
         app.shutdown()

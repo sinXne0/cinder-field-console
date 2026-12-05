@@ -269,7 +269,7 @@ class HomeScreen(Screen):
     def on_tick(self, now: float) -> bool:
         changed = False
         if (getattr(self.app.settings, "arasa_background", True)
-                and now - self._last_bg >= 1.0 / 12.0):
+                and now - self._last_bg >= 1.0 / 10.0):
             self._last_bg = now
             changed = True
         count = len(self.current_deck())

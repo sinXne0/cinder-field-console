@@ -5,18 +5,24 @@
 ### Added
 
 - **Safe OS tuning** via `packaging/tune.sh`, also run by `install.sh`:
-  `gpu_mem=64`, Python bytecode compilation, journald/Cinder log caps,
-  `noatime,commit=30`, disable `NetworkManager-wait-online`, and prune unused
-  services/timers.
-- Image build applies the GPU/fstab/journald settings and removes the unused
-  service/timer symlinks directly.
-- **Settings default log retention is now 14 days.**
-- `docs/performance.md` with the changes, rollback notes and measurement
-  commands.
-- Packaging guardrail tests, including “no CPU governor changes”.
+  1. `gpu_mem=64` (reboot required)
+  2. journald `SystemMaxUse=64M` and Cinder log retention capped at 14 days
+  3. `noatime,commit=30` on the root filesystem
+  4. disable `NetworkManager-wait-online`, `apt-daily`/`apt-daily-upgrade`,
+     `e2scrub_all` and `man-db` timers
+  5. remove `PYTHONDONTWRITEBYTECODE` and precompile Cinder/payload/tool bytecode
+- **ARASAKA background optimization:** the static grid/wordmark is cached and
+  only rain/ripples/scanline are redrawn; animation is 10 fps instead of 12.
+- **Shared Wi-Fi scanner:** Live Scan and Spectrum share one ref-counted
+  `iw scan` loop per interface instead of running separate scanners.
+- Image build applies the GPU/fstab/journald settings and the requested timer
+  removals directly.
+- `docs/performance.md`, packaging guardrails, shared-scanner and background
+  cache tests.
 
 ### Notes
 
+- No CPU governor or overclock changes.
 - A reboot is required for `gpu_mem=64` and full `noatime` effect.
 - Automatic apt timers are disabled; run package updates manually.
 - Revert files are left as `*.cinder-bak`.

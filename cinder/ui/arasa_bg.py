@@ -12,6 +12,8 @@ import math
 import random
 import time
 
+from .canvas import Canvas
+
 W, H = 320, 170
 GROUND = 146
 BLACK = (4, 2, 5)
@@ -53,6 +55,7 @@ class ArasaBackground:
         self.ripples: list[_Ripple] = []
         self.last = 0.0
         self.elapsed = 0.0
+        self._base = None
 
     def draw(self, c, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
@@ -61,12 +64,19 @@ class ArasaBackground:
         self.elapsed += dt
         d = c.draw
 
-        d.rectangle((0, 0, W, H), fill=BLACK)
-        for x in range(0, W, 32):
-            d.line((x, 0, x, GROUND), fill=GRID)
-        for y in range(20, GROUND, 24):
-            d.line((0, y, W, y), fill=GRID)
-        d.line((0, GROUND, W, GROUND), fill=RED_DEEP)
+        if self._base is None:
+            base = Canvas(c.fonts)
+            bd = base.draw
+            bd.rectangle((0, 0, W, H), fill=BLACK)
+            for x in range(0, W, 32):
+                bd.line((x, 0, x, GROUND), fill=GRID)
+            for y in range(20, GROUND, 24):
+                bd.line((0, y, W, y), fill=GRID)
+            bd.line((0, GROUND, W, GROUND), fill=RED_DEEP)
+            base.text((W // 2, 145), "A R A S A K A", 9, (63, 5, 13),
+                      anchor="mm", bold=True)
+            self._base = base.image.copy()
+        c.image.paste(self._base, (0, 0))
 
         for drop in self.drops:
             drop.y += drop.speed * dt
@@ -104,6 +114,3 @@ class ArasaBackground:
         # A slow red scanline, like the splash, but very low contrast.
         sweep = 24 + int((math.sin(self.elapsed * 1.6) + 1) * 42)
         d.line((0, sweep, W, sweep), fill=(24, 4, 9))
-
-        c.text((W // 2, 145), "A R A S A K A", 9, (63, 5, 13),
-               anchor="mm", bold=True)

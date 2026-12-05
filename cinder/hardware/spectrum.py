@@ -22,7 +22,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import recon, wifi
+from . import recon, wifiscan, wifi
 from .capability import tool
 
 NOISE_FLOOR = -100.0
@@ -435,11 +435,10 @@ class WifiSpectrum:
                    or self.iface)
         if not managed:
             return False, "no managed Wi-Fi interface"
-        self.scanner = wifi.WifiScanner(iface=managed, dwell=0.5,
-                                        scan_timeout=8.0)
-        self.scanner.start()
+        self.scanner = wifiscan.shared(managed)
+        self.scanner.acquire("spectrum")
         if self._cancel.is_set():
-            self.scanner.stop()
+            self.scanner.release("spectrum")
             self.scanner = None
             return False, "cancelled"
         self.iface = managed
@@ -454,15 +453,20 @@ class WifiSpectrum:
             self.monitor.stop()
             self.monitor = None
         if self.scanner is not None:
-            self.scanner.stop()
+            if hasattr(self.scanner, "release"):
+                self.scanner.release("spectrum")
+            else:
+                self.scanner.stop()
             self.scanner = None
         self._started = 0.0
 
     def running(self) -> bool:
         if self.sim:
             return self._started > 0
-        return bool((self.monitor is not None and self.monitor.running)
-                    or (self.scanner is not None and self.scanner.elapsed() > 0))
+        if self.monitor is not None:
+            return self.monitor.running
+        return bool(self.scanner is not None
+                    and getattr(self.scanner, "running", False))
 
     def survey(self, force: bool = False, band: str = "2.4") -> list:
         """Refresh ``iw survey dump`` at most every few seconds."""

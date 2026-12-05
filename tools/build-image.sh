@@ -139,11 +139,6 @@ upload $BOOT_CONFIG /boot/firmware/config.txt
 upload $FSTAB /etc/fstab
 rm-f /etc/systemd/system/network-online.target.wants/NetworkManager-wait-online.service
 rm-f /etc/systemd/system/multi-user.target.wants/NetworkManager-wait-online.service
-rm-f /etc/systemd/system/multi-user.target.wants/ModemManager.service
-rm-f /etc/systemd/system/multi-user.target.wants/packagekit.service
-rm-f /etc/systemd/system/multi-user.target.wants/cups.service
-rm-f /etc/systemd/system/multi-user.target.wants/cups-browsed.service
-rm-f /etc/systemd/system/multi-user.target.wants/darkcard-web.service
 rm-f /etc/systemd/system/timers.target.wants/apt-daily.timer
 rm-f /etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer
 rm-f /etc/systemd/system/timers.target.wants/e2scrub_all.timer
@@ -208,6 +203,7 @@ stat /opt/cinder/payloads/remote-shell/manifest.json
 stat /opt/cinder/docs/remote-shell.md
 stat /opt/cinder/tools/notify_release.py
 stat /opt/cinder/tools/notify_github.py
+stat /opt/cinder/cinder/hardware/wifiscan.py
 stat /opt/cinder/cinder/hardware/spectrum.py
 stat /opt/cinder/cinder/screens/spectrum.py
 stat /opt/cinder/docs/spectrum.md
