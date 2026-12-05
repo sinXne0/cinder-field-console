@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.32.1 — 2026-12-05
+
+### Fixed
+
+- **Wi-Fi Spectrum AP discovery when `iw scan` returns EBUSY.** The managed
+  scanner now falls back to `nmcli dev wifi list --rescan yes` for APs, which
+  is the common path on a connected brcmfmac interface.
+- The fallback runs in the scanner thread, not the UI thread, and keeps the
+  normal scan cadence.
+- The on-screen error now shows the actual `iw` failure if both paths fail.
+- The first managed sample keeps the cached AP row until the first scan
+  completes, instead of briefly replacing it with an empty spectrum.
+- Added busy-`iw`/nmcli fallback and managed-warmup tests.
+
 ## 0.32.0 — 2026-12-05
 
 ### Added

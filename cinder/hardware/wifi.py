@@ -455,6 +455,7 @@ class WifiScanner:
         self.total_seen = 0
         self.started_at = 0.0
         self.last_error = ""
+        self._fallback_at = 0.0
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -487,8 +488,25 @@ class WifiScanner:
                 continue
             rc, out, err = run(["iw", "dev", self.iface, "scan"], timeout=self.scan_timeout)
             now = time.monotonic()
-            if rc == 0:
-                entries = parse_iw_scan(out)
+            entries = parse_iw_scan(out) if rc == 0 else []
+            if (rc != 0 or not entries) and now - self._fallback_at >= 10.0:
+                # brcmfmac often returns EBUSY for iw scan on a managed,
+                # connected interface. NetworkManager can still list APs.
+                self._fallback_at = now
+                fallback = scan_networks(self.iface)
+                entries = [
+                    ScanEntry(
+                        bssid=net.bssid,
+                        ssid=net.ssid,
+                        dbm=-95 + int(net.signal * 0.6),
+                        channel=net.channel,
+                        security=net.security,
+                    )
+                    for net in fallback
+                ]
+                if entries:
+                    self.last_error = ""
+            if rc == 0 or entries:
                 with self._lock:
                     for e in entries:
                         existing = self._networks.get(e.bssid)
@@ -516,7 +534,7 @@ class WifiScanner:
                     self.revision += 1
                 self.last_error = ""
             else:
-                self.last_error = (err or out).strip()[:80] or f"exit {rc}"
+                self.last_error = (err or out).strip()[:160] or f"exit {rc}"
             self._stop.wait(self.dwell)
 
 

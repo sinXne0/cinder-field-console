@@ -129,6 +129,8 @@ includes the full metadata, AP rows, best channel and security counts.
 
 - This is **channel occupancy and airtime, not a raw FFT**. The BCM43439 is a
   Wi-Fi radio, not an SDR. A true spectrum needs an RTL-SDR dongle.
+- `iw scan` can return `EBUSY` on a managed interface. Spectrum falls back to
+  `nmcli dev wifi list --rescan yes` for APs in that case.
 - `iw survey dump` is driver-dependent. If it reports nothing, the screen says
   `signal only` and still shows AP/channel data.
 - BSS Load is optional in beacons. APs that do not advertise it show 0%.

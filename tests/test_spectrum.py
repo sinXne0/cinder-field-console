@@ -265,3 +265,19 @@ def test_spectrum_falls_back_when_monitor_sees_no_aps(monkeypatch):
     assert session.prefer_managed is True
     assert result is row
     assert result.meta["mode"] == "managed"
+
+
+def test_managed_sample_keeps_cached_row_during_first_scan(monkeypatch):
+    from types import SimpleNamespace
+
+    session = spectrum.WifiSpectrum(sim=True)
+    session.sim = False
+    session.error = ""
+    session.iface = "wlan0"
+    session.scanner = SimpleNamespace(
+        snapshot=lambda: (0, 0, []),
+        cycles=0,
+        last_error="",
+    )
+    monkeypatch.setattr(session, "survey", lambda band="2.4": [])
+    assert session._managed_sample("2.4") is None

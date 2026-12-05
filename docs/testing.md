@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | not installed on the host; the image provides it |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **302 passed, 0 failed**.
+Result: **304 passed, 0 failed**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 302 tests cover
+### What the 304 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -242,7 +242,7 @@ Static check:
 | `tests/test_recon.py` | 15 | Radiotap/802.11 parsing, AP/client/probe tables, per-AP client filtering, managed `iw scan` fallback, NetworkManager fallback/merge, managed interface pick, monitor detection via `iw`, Prepare monitor item, managed start fallback, cached AP mode, channel plans, JSON export, recon screens and graph |
 | `tests/test_loot.py` | 7 | Loot listing/summary scoping, text/binary preview, outside/symlink refusal, guarded delete, loot screen and System entry |
 | `tests/test_background.py` | 3 | ARASAKA rain pixels, dashboard background/toggle and 12 fps tick limiting |
-| `tests/test_spectrum.py` | 16 | Wi-Fi channel aggregation, survey/BSS Load merge, best-channel/interference flags, channel detail, cached preview, RTL-SDR CSV parsing, session source/band switching, CSV+JSON export and waterfall rendering |
+| `tests/test_spectrum.py` | 17 | Wi-Fi channel aggregation, survey/BSS Load merge, best-channel/interference flags, channel detail, cached preview, monitor-empty managed fallback, managed warmup, RTL-SDR CSV parsing, session source/band switching, CSV+JSON export and waterfall rendering |
 | `tests/test_gpio_analyzer.py` | 11 | GPIO v1/v2 `gpioinfo` parsing, auto-pin most-active/quiet/no-pin selection, picker/auto screens, edge/frequency/duty math, start/stop, trace window and I2C output parsing |
 | `tests/test_notify_github.py` | 11 | Push/release Discord embeds, commit de-duplication, multi-webhook collection/posting, PR opened/merged author fields, missing-secret skip and dry-run |
 | `tests/test_release_notify.py` | 3 | Changelog section extraction, Discord embed fields, webhook validation |
@@ -251,7 +251,7 @@ Static check:
 | `tests/test_interaction.py` | 5 | One-shot search prompt, active confirmation, out-of-scope block, active payload confirmation before starting, prompt max-length regression |
 | `tests/test_arrows.py` | 5 | No-Fn Z/X/C/F navigation, text-entry preservation, Alt cursor movement, scrolling |
 | `tests/test_sym.py` | 8 | Sym scan-code table, printed-keycap mapping, punctuation coverage, tap/hold/lock state machine, prompt symbol entry |
-| `tests/test_wifi_scan.py` | 11 | `iw scan` beacon/BSS Load/width parsing, survey airtime/noise parsing, 5 GHz frequency-to-channel mapping, security classification, signal mapping, OUI lookup, nmcli escaping, scanner liveness |
+| `tests/test_wifi_scan.py` | 12 | `iw scan` beacon/BSS Load/width parsing, survey airtime/noise parsing, 5 GHz frequency-to-channel mapping, security classification, signal mapping, OUI lookup, nmcli escaping, scanner liveness, nmcli fallback when iw scan is busy |
 | `tests/test_scalpel.py` | 12 | WPA/WPA2 security gate, `airmon-ng` parsing, scoped `airodump-ng`/`aireplay-ng` commands, monitor detection, handshake detection, typed `SCALPEL` authorization, loot path, capture result messages/toasts, export naming, simulator screens |
 | `tests/test_wifi_target.py` | 7 | scan/saved target conversion, WiFi payload filtering, live-scan/saved-target navigation, target menu, connected-client list, target context in the SDK |
 | `tests/test_badusb.py` | 7 | DuckyScript key mapping, categorized scripts, dry-run parsing, upload validation, local webhook validation/storage, Payloads-module integration |

@@ -204,3 +204,27 @@ def test_parse_phy_bands_detects_24_and_5():
 def test_parse_phy_bands_24_only():
     from cinder.hardware.wifi import parse_phy_bands
     assert parse_phy_bands("Band 1:\n* 2412 MHz [1]\n") == {"2.4"}
+
+
+def test_scanner_falls_back_to_nmcli_when_iw_scan_is_busy(monkeypatch):
+    from cinder.hardware import wifi
+    import time
+
+    monkeypatch.setattr(wifi, "tool", lambda name: "/usr/bin/iw")
+    monkeypatch.setattr(
+        wifi, "run",
+        lambda argv, timeout=8.0, input_text=None: (1, "", "Device or resource busy"))
+    monkeypatch.setattr(
+        wifi, "scan_networks",
+        lambda iface=None: [wifi.WifiNetwork("Cafe", "02:aa:bb:cc:dd:ee", 80,
+                                             "11", "WPA2")])
+    scanner = wifi.WifiScanner(dwell=0.01, scan_timeout=1)
+    scanner.start()
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and scanner.cycles < 1:
+        time.sleep(0.02)
+    scanner.stop()
+    _revision, _cycles, nets = scanner.snapshot()
+    assert nets and nets[0].ssid == "Cafe"
+    assert nets[0].channel == "11"
+    assert scanner.last_error == ""

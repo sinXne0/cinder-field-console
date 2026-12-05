@@ -486,7 +486,11 @@ class WifiSpectrum:
     def _managed_sample(self, band: str) -> SpectrumRow | None:
         if self.scanner is None:
             return None
-        _revision, _cycles, entries = self.scanner.snapshot()
+        _revision, cycles, entries = self.scanner.snapshot()
+        if not entries and cycles == 0:
+            # First scan has not completed yet; keep the cached AP row instead
+            # of replacing it with an empty first sample.
+            return None
         row = wifi_row(entries, band, self.survey(band=band))
         row.meta["mode"] = "managed"
         row.meta["iface"] = self.iface
