@@ -1,9 +1,9 @@
 {
   "product": "cinder",
-  "version": "0.33.1",
+  "version": "0.33.2",
   "build_date": "2026-12-04",
   "channel": "stable",
-  "artifact": "cinder-0.33.1-source.tar.gz",
-  "sha256": "02f94726b3e3db4f28ae12482d974f6b142a4ad5e833052e1944b6b91a34b757",
-  "notes": "CINDER 0.33.1"
+  "artifact": "cinder-0.33.2-source.tar.gz",
+  "sha256": "9959eea5ec47f75bdabc929e96378e503b62b8ef35a1866f4eaa76512d5479af",
+  "notes": "CINDER 0.33.2"
 }
