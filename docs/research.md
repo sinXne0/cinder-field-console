@@ -162,11 +162,13 @@ Checked again in December 2026 before changing Spectrum:
   is required for passive monitor capture, channel hopping and, if the adapter
   supports it, 5 GHz. The internal radio can still do a managed `iw scan` on
   2.4 GHz.
-- The AWUS036ACS must use the **in-kernel `rtw88_8821au`** driver on this
-  kernel. The legacy `88XXau` DKMS module binds but cannot scan, change
-  channel or receive frames. Cinder ships a modprobe blacklist and a
-  modules-load file for `rtw88_8821au`; verified with 2.4/5 GHz APs,
-  monitor channel change and a real `tcpdump` capture.
+- The AWUS036ACS uses the **`88XXau` DKMS driver** on kernel 6.18.39:
+  managed scan, channel change, 2.4/5 GHz and monitor RX are verified
+  (12 APs, 844 frames in a real `tcpdump` capture). The in-kernel
+  `rtw88_8821au` driver binds but is deaf in monitor mode on this kernel
+  and can wedge managed scans, so Cinder blacklists rtw88 and loads 88XXau.
+  If the adapter enumerates but comes up deaf after boot, Cinder performs
+  one USB rebind before falling back.
 
 Consequences for Cinder:
 

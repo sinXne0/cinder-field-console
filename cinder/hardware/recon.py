@@ -1043,8 +1043,21 @@ class ManagedReconScanner(ReconScanner):
         self.scan_interval = max(3.0, min(30.0, float(interval)))
         self.scan_count = 0
         self.last_scan_aps = 0
+        self._reset_tried = False
+
+    def _prepare_iface(self) -> None:
+        """Take the spare USB adapter away from NM and bring it up.
+
+        NetworkManager leaves an unassociated USB interface administratively
+        down, so a bare ``iw scan`` fails.  Managed recon owns this adapter;
+        the internal default-route radio is left untouched.
+        """
+        if self.iface != radio.default_iface():
+            run(["nmcli", "dev", "set", self.iface, "managed", "no"], timeout=8)
+        run(["ip", "link", "set", self.iface, "up"], timeout=5)
 
     def _start_locked(self) -> None:
+        self._prepare_iface()
         self._stop.clear()
         self.started_at = time.time()
         self._capture = threading.Thread(target=self._scan_loop,
@@ -1066,23 +1079,51 @@ class ManagedReconScanner(ReconScanner):
             if self._stop.wait(self.scan_interval):
                 break
 
+    def _iw_scan(self) -> tuple[list[wifi.ScanEntry], str]:
+        """One ``iw scan`` with a short retry for a transient busy error."""
+        message = ""
+        for attempt in range(2):
+            try:
+                rc, out, err = run(["iw", "dev", self.iface, "scan"],
+                                   timeout=15)
+            except Exception as exc:  # noqa: BLE001 - fallback handles it
+                return [], str(exc)
+            if rc == 0:
+                return wifi.parse_iw_scan(out), ""
+            message = (err or out).strip()
+            if attempt == 0 and "busy" in message.lower():
+                time.sleep(0.5)
+                continue
+            break
+        return [], message
+
     def scan_once(self) -> int:
         """Run one managed scan and ingest the APs it returns.
 
         ``iw scan`` normally gives the best list.  When it returns only a few
         APs (or fails), also ask NetworkManager and merge by BSSID so cached
-        results can fill gaps.
+        results can fill gaps.  The RTL8811AU can enumerate but come up deaf
+        after boot; one USB rebind restores RX without touching the internal
+        radio.
         """
-        entries: list[wifi.ScanEntry] = []
-        error = ""
-        try:
-            rc, out, err = run(["iw", "dev", self.iface, "scan"], timeout=15)
-            if rc == 0:
-                entries = wifi.parse_iw_scan(out)
-            else:
-                error = (err or out).strip()
-        except Exception as exc:  # noqa: BLE001 - nmcli fallback below
-            error = str(exc)
+        self._prepare_iface()
+        entries, error = self._iw_scan()
+        deaf = not error or "timed out" in error.lower()
+        if not entries and deaf and not self._reset_tried:
+            self._reset_tried = True
+            try:
+                reset = reset_usb_device(self.iface)
+            except Exception:  # noqa: BLE001 - keep the scanner alive
+                reset = False
+            if reset:
+                if not Path(f"/sys/class/net/{self.iface}").exists():
+                    for row in radio.interface_rows():
+                        if row.get("usb") and row.get("monitor"):
+                            self.iface = row["name"]
+                            break
+                self._prepare_iface()
+                time.sleep(1.0)
+                entries, error = self._iw_scan()
 
         if len(entries) < 8:
             rows = wifi.scan_networks(self.iface)

@@ -245,7 +245,7 @@ class ReconScreen(Screen):
     def _start_job(self) -> None:
         self._starting = True
         self._job = self.app.start_job(
-            "Recon start", lambda job: _scan_start_work(self.app, job), timeout=45)
+            "Recon start", lambda job: _scan_start_work(self.app, job), timeout=90)
 
     def _install(self, scanner) -> None:
         old = _scanner(self.app)
@@ -367,6 +367,33 @@ def _monitor_alive(scanner, job, seconds: float = 5.0) -> bool:
     return False
 
 
+def _start_monitor_scan(app, job, mon, created):
+    scanner = recon.ReconScanner(mon, created_from=created, bands=_bands(app))
+    try:
+        scanner.start()
+    except Exception as exc:  # noqa: BLE001 - hardware failure
+        job.log("!" + str(exc))
+        if created:
+            try:
+                recon.run(["airmon-ng", "stop", mon], timeout=25)
+            except Exception:
+                pass
+        return None
+    job.log("+ hopping " + ", ".join(str(c) for c in scanner.channels))
+    job.log("+ passive capture running; no frames are transmitted")
+    job.log("+ waiting for the first 802.11 frames...")
+    if _monitor_alive(scanner, job):
+        if getattr(app, "recon_pcap", False):
+            scanner.start_pcap(app.paths, job)
+        return scanner
+    try:
+        scanner.stop()
+    except Exception:
+        pass
+    recon.radio.release("recon")
+    return None
+
+
 def _scan_start_work(app, job):
     if app.sim:
         job.log("+ simulator recon started")
@@ -375,34 +402,25 @@ def _scan_start_work(app, job):
     mon, created, error = recon.ensure_monitor()
     if mon:
         job.log(f"+ monitor interface {mon}")
-        scanner = recon.ReconScanner(mon, created_from=created, bands=_bands(app))
-        started = False
-        try:
-            scanner.start()
-            started = True
-        except Exception as exc:  # noqa: BLE001 - hardware failure
-            job.log("!" + str(exc))
-            if created:
-                try:
-                    recon.run(["airmon-ng", "stop", mon], timeout=25)
-                except Exception:
-                    pass
-        if started:
-            job.log("+ hopping " + ", ".join(str(c) for c in scanner.channels))
-            job.log("+ passive capture running; no frames are transmitted")
-            job.log("+ waiting for the first 802.11 frames...")
-            if _monitor_alive(scanner, job):
-                if getattr(app, "recon_pcap", False):
-                    scanner.start_pcap(app.paths, job)
-                return scanner
-            try:
-                scanner.stop()
-            except Exception:
-                pass
-            recon.radio.release("recon")
-            if job.cancel_event.is_set():
-                return None
-            job.log("+ monitor produced no usable frames; using managed fallback")
+        scanner = _start_monitor_scan(app, job, mon, created)
+        if scanner is not None:
+            return scanner
+        if job.cancel_event.is_set():
+            return None
+        # The RTL8811AU can enumerate and enter monitor mode but stay deaf
+        # until the USB device is rebound once.  Try that before giving up.
+        base = created or mon
+        job.log("+ monitor produced no usable frames; resetting USB adapter")
+        if recon.reset_usb_device(base):
+            mon2, created2, _error2 = recon.ensure_monitor()
+            if mon2:
+                job.log(f"+ monitor interface {mon2} after USB reset")
+                scanner = _start_monitor_scan(app, job, mon2, created2)
+                if scanner is not None:
+                    return scanner
+        if job.cancel_event.is_set():
+            return None
+        job.log("+ monitor still silent; using managed fallback")
 
     if mon:
         recon.restore_monitor_to_managed()
@@ -534,7 +552,7 @@ class ReconSettingsScreen(ListScreen):
 
     def _start(self) -> None:
         self.start("Recon start", lambda job: _scan_start_work(self.app, job),
-                   on_done=self._started, timeout=45)
+                   on_done=self._started, timeout=90)
 
     def _started(self, scanner) -> None:
         if scanner is None:
@@ -559,7 +577,7 @@ class ReconSettingsScreen(ListScreen):
 
     def _start_prepare(self) -> None:
         self.start("Prepare monitor", self._prepare_work,
-                   on_done=self._prepared, timeout=45)
+                   on_done=self._prepared, timeout=90)
 
     @staticmethod
     def _prepare_work(job):

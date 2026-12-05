@@ -64,8 +64,10 @@ receives frames.
 
 If a monitor adapter starts but sees no frames for 4 seconds, Spectrum rebinds
 the USB device once in the background, retries monitor mode, then falls back to
-managed scan if it is still silent. This recovers the rtw88 “deaf after repeated
-mode switches” state without a physical replug.
+managed scan if it is still silent. This recovers the adapter’s “deaf after
+boot / repeated mode switches” state without a physical replug. The image now
+prefers the `88XXau` DKMS driver, which is the verified monitor path on kernel
+6.18.39.
 
 If a monitor adapter starts but sees no APs for 8 seconds, Spectrum
 automatically falls back to the managed scan on the working interface and

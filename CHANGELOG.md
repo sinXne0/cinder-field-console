@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.33.2 — 2026-12-05
+
+### Fixed
+
+- **Recon AP discovery and monitor mode on the Alfa AWUS036ACS.** The image
+  now prefers the `88XXau` DKMS driver, verified on kernel 6.18.39 with a
+  12-AP managed scan and an 844-frame monitor capture on 2.4 and 5 GHz.
+  The in-kernel `rtw88_8821au` driver is blacklisted: it binds but is deaf in
+  monitor mode and can wedge managed scans.
+- Managed Recon takes the USB adapter away from NetworkManager and brings it
+  up before scanning.
+- If the adapter enumerates but comes up deaf, Recon performs one USB rebind
+  and retries monitor/managed capture before falling back.
+- Recon start/prepare timeouts raised to 90 seconds to cover the rebind.
+
+### Notes
+
+- No CPU governor or overclock changes.
+
 ## 0.33.1 — 2026-12-05
 
 ### Changed

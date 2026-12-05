@@ -35,3 +35,13 @@ def test_post_update_script_is_executable():
     path = ROOT / "packaging" / "post-update.sh"
     assert path.is_file()
     assert os.access(path, os.X_OK)
+
+
+def test_wifi_driver_prefers_88xxau():
+    modprobe = (ROOT / "packaging" / "modprobe.d" / "cinder-rtw88.conf").read_text(
+        encoding="utf-8")
+    modules = (ROOT / "packaging" / "modules-load.d" / "cinder-rtw88.conf").read_text(
+        encoding="utf-8")
+    assert "blacklist rtw88_8821au" in modprobe
+    assert "blacklist 88XXau" not in modprobe
+    assert "88XXau" in modules

@@ -43,20 +43,31 @@ chmod 0755 "$DEST/bin/cinder"
 echo "==> creating runtime directories"
 install -d -m 0755 /var/lib/cinder /var/lib/cinder/payloads /var/log/cinder /var/log/cinder/cache
 
-# The in-kernel rtw88 driver is the working path for RTL8811AU/8821AU
-# adapters (including the Alfa AWUS036ACS) on this kernel. The legacy 88XXau
-# DKMS module binds but cannot scan, change channel or receive frames.
-if command -v modinfo >/dev/null 2>&1 && modinfo rtw88_8821au >/dev/null 2>&1; then
-    echo "==> selecting in-kernel rtw88_8821au Wi-Fi driver"
+# The 88XXau DKMS driver is the working RTL8811AU/8821AU path on kernel
+# 6.18.39: managed scan, channel change, 2.4/5 GHz and monitor RX. The
+# in-kernel rtw88 module binds but is deaf in monitor mode and can wedge
+# managed scans, so prefer 88XXau and fall back to rtw88 only if it is absent.
+if command -v modinfo >/dev/null 2>&1; then
     install -d -m 0755 /etc/modprobe.d /etc/modules-load.d
     rm -f /etc/modprobe.d/rtw88-dkms-override.conf
     rm -f /etc/modules-load.d/rtw88xxau.conf
-    install -m 0644 "$ROOT/packaging/modprobe.d/cinder-rtw88.conf" \
-        /etc/modprobe.d/cinder-rtw88.conf
-    install -m 0644 "$ROOT/packaging/modules-load.d/cinder-rtw88.conf" \
-        /etc/modules-load.d/cinder-rtw88.conf
-    modprobe -r 88XXau 2>/dev/null || true
-    modprobe rtw88_8821au 2>/dev/null || true
+    if modinfo 88XXau >/dev/null 2>&1; then
+        echo "==> selecting 88XXau Wi-Fi driver (monitor-capable)"
+        install -m 0644 "$ROOT/packaging/modprobe.d/cinder-rtw88.conf" \
+            /etc/modprobe.d/cinder-rtw88.conf
+        install -m 0644 "$ROOT/packaging/modules-load.d/cinder-rtw88.conf" \
+            /etc/modules-load.d/cinder-rtw88.conf
+        modprobe -r rtw88_8821au rtw88_8821a rtw88_88xxa rtw88_usb \
+            2>/dev/null || true
+        modprobe -r 88XXau 2>/dev/null || true
+        modprobe 88XXau 2>/dev/null || true
+    elif modinfo rtw88_8821au >/dev/null 2>&1; then
+        echo "==> selecting in-kernel rtw88_8821au Wi-Fi driver (fallback)"
+        printf 'blacklist 88XXau\n' > /etc/modprobe.d/cinder-rtw88.conf
+        printf 'rtw88_8821au\n' > /etc/modules-load.d/cinder-rtw88.conf
+        modprobe -r 88XXau 2>/dev/null || true
+        modprobe rtw88_8821au 2>/dev/null || true
+    fi
 fi
 
 echo "==> installing systemd unit"

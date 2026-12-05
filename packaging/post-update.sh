@@ -29,5 +29,22 @@ do
     fi
 done
 
+# Only install the 88XXau preference where that module actually exists;
+# otherwise keep the current in-kernel rtw88 configuration.
+if command -v modinfo >/dev/null 2>&1 && modinfo 88XXau >/dev/null 2>&1; then
+    for pair in \
+        "packaging/modprobe.d/cinder-rtw88.conf:/etc/modprobe.d/cinder-rtw88.conf" \
+        "packaging/modules-load.d/cinder-rtw88.conf:/etc/modules-load.d/cinder-rtw88.conf"
+    do
+        src=${pair%%:*}
+        dst=${pair#*:}
+        if [ -f "$ROOT/$src" ]; then
+            install -d -m 0755 "$(dirname "$dst")"
+            install -m 0644 "$ROOT/$src" "$dst"
+            echo "    refreshed $dst"
+        fi
+    done
+fi
+
 systemctl daemon-reload
 echo "==> post-update complete"

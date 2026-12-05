@@ -163,6 +163,16 @@ def prune_backups(root: Path, keep: int = 1) -> list[Path]:
     return removed
 
 
+def _module_available(name: str) -> bool:
+    try:
+        return subprocess.run(
+            ["modinfo", name], stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=10,
+        ).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def post_apply(root: Path) -> list[str]:
     """Refresh system units that live outside the extracted tree.
 
@@ -179,6 +189,13 @@ def post_apply(root: Path) -> list[str]:
         (root / "packaging" / "journald" / "cinder.conf",
          Path("/etc/systemd/journald.conf.d/cinder.conf")),
     )
+    if _module_available("88XXau"):
+        pairs += (
+            (root / "packaging" / "modprobe.d" / "cinder-rtw88.conf",
+             Path("/etc/modprobe.d/cinder-rtw88.conf")),
+            (root / "packaging" / "modules-load.d" / "cinder-rtw88.conf",
+             Path("/etc/modules-load.d/cinder-rtw88.conf")),
+        )
     for source, target in pairs:
         if not source.is_file() or not target.parent.is_dir():
             continue

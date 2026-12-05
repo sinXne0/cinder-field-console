@@ -351,3 +351,46 @@ def test_scanner_restores_same_interface_to_managed(monkeypatch):
     scanner.stop()
     assert ["iw", "dev", "wlan1", "set", "type", "managed"] in calls
     assert ["ip", "link", "set", "wlan1", "up"] in calls
+
+
+def test_managed_scanner_takes_adapter_and_brings_it_up(monkeypatch):
+    calls = []
+
+    def fake_run(argv, timeout=0):
+        calls.append(list(argv))
+        if "scan" in argv:
+            return 0, SAMPLE_IW_SCAN, ""
+        return 0, "", ""
+
+    monkeypatch.setattr(recon, "run", fake_run)
+    monkeypatch.setattr(recon.radio, "default_iface", lambda: "wlan1")
+    monkeypatch.setattr(recon.wifi, "scan_networks", lambda iface=None: [])
+    scanner = recon.ManagedReconScanner("wlan0")
+    assert scanner.scan_once() == 2
+    assert ["nmcli", "dev", "set", "wlan0", "managed", "no"] in calls
+    assert ["ip", "link", "set", "wlan0", "up"] in calls
+
+
+def test_managed_scanner_rebinds_a_deaf_adapter(monkeypatch):
+    state = {"reset": False, "scans": 0}
+
+    def fake_run(argv, timeout=0):
+        if argv[:3] == ["iw", "dev", "wlan0"] and argv[3:] == ["scan"]:
+            state["scans"] += 1
+            if state["reset"]:
+                return 0, SAMPLE_IW_SCAN, ""
+            return 0, "", ""
+        return 0, "", ""
+
+    def fake_reset(iface):
+        state["reset"] = True
+        return True
+
+    monkeypatch.setattr(recon, "run", fake_run)
+    monkeypatch.setattr(recon, "reset_usb_device", fake_reset)
+    monkeypatch.setattr(recon.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(recon.radio, "default_iface", lambda: "wlan1")
+    monkeypatch.setattr(recon.wifi, "scan_networks", lambda iface=None: [])
+    scanner = recon.ManagedReconScanner("wlan0")
+    assert scanner.scan_once() == 2
+    assert state["scans"] >= 2
