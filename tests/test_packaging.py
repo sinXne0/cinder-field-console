@@ -68,3 +68,33 @@ def test_update_refreshes_kali_desktop_and_bootstraps_it():
     assert "kali-desktop.sh" in post_update
     assert "kali-desktop.service" in updater
     assert "kali-desktop.sh" in updater
+
+
+def test_first_boot_setup_is_packaged():
+    script = ROOT / "packaging" / "cinder-setup.py"
+    service = ROOT / "packaging" / "cinder-setup.service"
+    install = (ROOT / "packaging" / "install.sh").read_text(encoding="utf-8")
+    image = (ROOT / "tools" / "build-image.sh").read_text(encoding="utf-8")
+    assert script.is_file()
+    assert os.access(script, os.X_OK)
+    assert service.is_file()
+    text = service.read_text(encoding="utf-8")
+    assert "Cinder first-boot Wi-Fi setup" in text
+    assert "cinder-setup.service" in install
+    assert "cinder-setup.service" in image
+    body = script.read_text(encoding="utf-8")
+    assert "Cinder-Setup" in body
+    assert "192.168.4.1" in body
+
+
+def test_imager_manifest_and_publish_tools_are_packaged():
+    manifest = ROOT / "packaging" / "rpi-imager" / "os_list.json.in"
+    make = ROOT / "tools" / "make-imager-manifest.sh"
+    publish = ROOT / "tools" / "publish-image.sh"
+    assert manifest.is_file()
+    assert make.is_file() and os.access(make, os.X_OK)
+    assert publish.is_file() and os.access(publish, os.X_OK)
+    text = manifest.read_text(encoding="utf-8")
+    assert "CardputerZero" in text
+    assert "@IMAGE_URL@" in text
+    assert "@EXTRACT_SHA256@" in text

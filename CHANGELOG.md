@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.35.0 — 2026-12-05
+
+### Added
+
+- **Easy install through Raspberry Pi Imager.** A custom repository manifest
+  exposes Cinder as **Cinder Field Console** for the **CardputerZero** device
+  and points at the GitHub Release image.
+- **First-boot Wi-Fi portal.** A fresh image starts `Cinder-Setup` /
+  `cinder-setup`; the phone opens `http://192.168.4.1`, enters the real Wi-Fi
+  and device name, and Cinder switches to that network and disables the AP.
+- `cinder-setup.service` is installed by `install.sh`, the image builder and
+  OTA post-apply. If Wi-Fi is already connected it marks the device
+  provisioned and exits.
+- `tools/make-imager-manifest.sh` and `tools/publish-image.sh` build the
+  Imager manifest and publish the image/manifest.
+- README and flashing docs now lead with the Raspberry Pi Imager path.
+
+### Notes
+
+- Cinder OTA is unchanged: `System → Updates` still uses the existing feed.
+- ZeroDesk is a third-party Store app. Cinder manages it but does not build it.
+- The image is still distributed from GitHub Releases; the Imager manifest is
+  hosted on GitHub Pages.
+
 ## 0.34.2 — 2026-12-05
 
 ### Changed

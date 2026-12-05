@@ -1,0 +1,15 @@
+[Unit]
+Description=Cinder first-boot Wi-Fi setup
+After=NetworkManager.service cinder.service
+Wants=NetworkManager.service
+ConditionPathExists=!/var/lib/cinder/.provisioned
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/cinder/packaging/cinder-setup.py
+Restart=no
+RuntimeMaxSec=900
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

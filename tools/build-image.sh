@@ -23,6 +23,7 @@ OVERLAY="$BUILD/cinder-overlay.qcow2"
 SERVICE="$ROOT/packaging/cinder.service"
 ZERODESK_UNIT="$ROOT/packaging/cinder-zerodesk-install.service"
 CLEAN_UNIT="$ROOT/packaging/cinder-clean.service"
+SETUP_UNIT="$ROOT/packaging/cinder-setup.service"
 RASPY_GUARD_UNIT="$ROOT/packaging/cinder-raspyjack-guard.service"
 RASPY_GUARD_PATH="$ROOT/packaging/cinder-raspyjack-guard.path"
 BOOT_UNIT="$ROOT/packaging/cinder-boot.service"
@@ -53,6 +54,7 @@ done
 [ -f "$SERVICE" ] || { echo "service unit not found: $SERVICE" >&2; exit 1; }
 [ -f "$ZERODESK_UNIT" ] || { echo "service unit not found: $ZERODESK_UNIT" >&2; exit 1; }
 [ -f "$CLEAN_UNIT" ] || { echo "service unit not found: $CLEAN_UNIT" >&2; exit 1; }
+[ -f "$SETUP_UNIT" ] || { echo "service unit not found: $SETUP_UNIT" >&2; exit 1; }
 [ -f "$RASPY_GUARD_UNIT" ] || { echo "service unit not found: $RASPY_GUARD_UNIT" >&2; exit 1; }
 [ -f "$RASPY_GUARD_PATH" ] || { echo "path unit not found: $RASPY_GUARD_PATH" >&2; exit 1; }
 [ -f "$BOOT_UNIT" ] || { echo "service unit not found: $BOOT_UNIT" >&2; exit 1; }
@@ -122,6 +124,7 @@ mount /dev/sda2 /
 mkdir-p /opt/cinder
 tar-in $TAR /
 upload $SERVICE /etc/systemd/system/cinder.service
+upload $SETUP_UNIT /etc/systemd/system/cinder-setup.service
 upload $ZERODESK_UNIT /etc/systemd/system/cinder-zerodesk-install.service
 upload $CLEAN_UNIT /etc/systemd/system/cinder-clean.service
 upload $RASPY_GUARD_UNIT /etc/systemd/system/cinder-raspyjack-guard.service
@@ -160,6 +163,7 @@ mkdir-p /etc/systemd/system/multi-user.target.wants
 mkdir-p /etc/systemd/system/sockets.target.wants
 mkdir-p /etc/systemd/system/paths.target.wants
 ln-sf /etc/systemd/system/cinder.service /etc/systemd/system/multi-user.target.wants/cinder.service
+ln-sf /etc/systemd/system/cinder-setup.service /etc/systemd/system/multi-user.target.wants/cinder-setup.service
 ln-sf /etc/systemd/system/cinder-zerodesk-install.service /etc/systemd/system/multi-user.target.wants/cinder-zerodesk-install.service
 ln-sf /etc/systemd/system/cinder-clean.service /etc/systemd/system/multi-user.target.wants/cinder-clean.service
 ln-sf /etc/systemd/system/cinder-raspyjack-guard.path /etc/systemd/system/paths.target.wants/cinder-raspyjack-guard.path
@@ -219,6 +223,7 @@ stat /opt/cinder/cinder/screens/gpio_analyzer.py
 stat /opt/cinder/cinder/webterm.py
 stat /opt/cinder/docs/ktox.md
 stat /etc/systemd/system/cinder.service
+stat /etc/systemd/system/cinder-setup.service
 stat /etc/systemd/system/cinder-zerodesk-install.service
 stat /etc/systemd/system/cinder-clean.service
 stat /etc/systemd/system/cinder-raspyjack-guard.service

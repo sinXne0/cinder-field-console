@@ -1,0 +1,30 @@
+{
+  "imager": {
+    "latest_version": "2.0.0",
+    "url": "https://github.com/sinXne0/cinder-field-console/releases/latest",
+    "devices": [
+      {
+        "name": "CardputerZero",
+        "tags": ["cardputerzero"],
+        "default": true,
+        "icon": "@ICON@"
+      }
+    ]
+  },
+  "os_list": [
+    {
+      "name": "Cinder Field Console",
+      "description": "Cinder for the CardputerZero. Boots directly into the field console; first boot asks for Wi-Fi.",
+      "icon": "@ICON@",
+      "url": "@IMAGE_URL@",
+      "extract_size": @EXTRACT_SIZE@,
+      "extract_sha256": "@EXTRACT_SHA256@",
+      "image_download_size": @DOWNLOAD_SIZE@,
+      "image_download_sha256": "@DOWNLOAD_SHA256@",
+      "release_date": "@RELEASE_DATE@",
+      "devices": ["cardputerzero"],
+      "init_format": "systemd",
+      "website": "https://github.com/sinXne0/cinder-field-console"
+    }
+  ]
+}

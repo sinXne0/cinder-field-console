@@ -78,8 +78,10 @@ if command -v modinfo >/dev/null 2>&1; then
     fi
 fi
 
-echo "==> installing systemd unit"
+echo "==> installing systemd units"
 install -m 0644 "$ROOT/packaging/cinder.service" /etc/systemd/system/cinder.service
+install -m 0644 "$ROOT/packaging/cinder-setup.service" \
+    /etc/systemd/system/cinder-setup.service
 
 # A desktop compositor would fight CINDER for the framebuffer.
 if [ -L /etc/systemd/system/display-manager.service ] || \
@@ -95,6 +97,7 @@ systemctl disable getty@tty1.service 2>/dev/null || true
 
 systemctl daemon-reload
 systemctl enable cinder.service
+systemctl enable cinder-setup.service 2>/dev/null || true
 # mDNS lets target hosts use cinder.local instead of a hardcoded IP.
 systemctl enable --now avahi-daemon 2>/dev/null || true
 

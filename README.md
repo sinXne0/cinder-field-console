@@ -50,9 +50,10 @@ live dashboard background behind the carousel.
 - A small Python payload runtime with manifests, a documented SDK, dry-run,
   timeouts, memory limits, cancellation and local logs. Payloads are grouped
   by workflow: Wireless, Recon/OSINT, Network, IoT, Hardware and System.
-- **ZeroDesk** module: starts/stops/updates the `zerodesk-cp0` browser
-  desktop and shows its local address. ZeroDesk opens on a phone or computer
-  at `http://<device-ip>:8686` or `http://zerodesk.local`.
+- **ZeroDesk** module: manages the third-party `zerodesk-cp0` browser
+  desktop, shows its local address and can update it. ZeroDesk is an
+  independent Store app; Cinder does not build it. It opens on a phone or
+  computer at `http://<device-ip>:8686` or `http://zerodesk.local`.
 - **LAN Ops** module for the USB Ethernet adapter: link/IP/gateway status,
   `arp-scan` host discovery, top-port `nmap` scans, `enum4linux` SMB/NetBIOS
   enumeration, Responder LLMNR/NBT-NS/mDNS poisoning or passive analysis,
@@ -104,7 +105,33 @@ live dashboard background behind the carousel.
 The browser mirror and virtual keypad are shown in
 [docs/screenshots/25-virtual-web.png](docs/screenshots/25-virtual-web.png).
 
-## Install on a running device
+## Easy install (recommended)
+
+Use **Raspberry Pi Imager** on Windows, macOS or Linux:
+
+1. Open **App Options → Content Repository → Use custom URL** and enter:
+
+   ```text
+   https://sinXne0.github.io/cinder-field-console/imager/os_list.json
+   ```
+
+2. Choose **Cinder Field Console** and the **CardputerZero** device.
+3. Select the microSD card and write.
+4. Put the card in the Cardputer and power on.
+5. On first boot, join Wi-Fi **`Cinder-Setup`** with password **`cinder-setup`**.
+6. Open **`http://192.168.4.1`** on the phone and enter the real Wi-Fi SSID,
+   password and device name. Cinder switches to that network and the setup AP
+   shuts off.
+
+The same image is available directly from
+[GitHub Releases](https://github.com/sinXne0/cinder-field-console/releases)
+as `cinder-cardputerzero-<version>.img.xz` with a `.sha256` file.
+
+The image boots straight into Cinder. The first boot runs the Wi-Fi portal; it
+does not require SSH or a config file. OTA updates are unchanged: after the
+network is up, use **System → Updates** as usual.
+
+## Install on a running Kali device
 
 ```sh
 sudo ./packaging/install.sh
@@ -113,7 +140,9 @@ sudo systemctl start cinder
 
 This installs to `/opt/cinder`, disables the desktop display manager, and
 enables `cinder.service` on tty1. It requires `python3` and `python3-pil`
-(`python3-numpy` is optional but recommended).
+(`python3-numpy` is optional but recommended). It also enables
+`cinder-setup.service`; if Wi-Fi is already configured it marks the device
+provisioned and exits, otherwise it offers the same first-boot AP.
 
 ## Run from a checkout (host simulator)
 

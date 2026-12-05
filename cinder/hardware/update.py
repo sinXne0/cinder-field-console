@@ -213,6 +213,8 @@ def post_apply(root: Path) -> list[str]:
          Path("/etc/systemd/system/cinder.service")),
         (root / "packaging" / "cinder-boot.service",
          Path("/etc/systemd/system/cinder-boot.service")),
+        (root / "packaging" / "cinder-setup.service",
+         Path("/etc/systemd/system/cinder-setup.service")),
         (root / "packaging" / "kali-desktop.service",
          Path("/etc/systemd/system/kali-desktop.service")),
         (root / "packaging" / "journald" / "cinder.conf",
@@ -241,6 +243,12 @@ def post_apply(root: Path) -> list[str]:
                            timeout=30)
         except (OSError, subprocess.SubprocessError):
             pass
+        if Path("/etc/systemd/system/cinder-setup.service").is_file():
+            try:
+                subprocess.run(["systemctl", "enable", "cinder-setup.service"],
+                               check=False, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
         if Path("/etc/NetworkManager/conf.d/99-cinder-wifi.conf").is_file():
             try:
                 subprocess.run(["systemctl", "reload", "NetworkManager"],

@@ -9,7 +9,9 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+systemctl disable --now cinder-setup.service 2>/dev/null || true
 systemctl disable --now cinder.service 2>/dev/null || true
+rm -f /etc/systemd/system/cinder-setup.service
 rm -f /etc/systemd/system/cinder.service
 # The headless Kali desktop exists for ZeroDesk's Linux Desktop window.
 systemctl disable --now kali-desktop.service 2>/dev/null || true

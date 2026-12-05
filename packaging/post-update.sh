@@ -18,6 +18,7 @@ fi
 for pair in \
     "packaging/cinder.service:/etc/systemd/system/cinder.service" \
     "packaging/cinder-boot.service:/etc/systemd/system/cinder-boot.service" \
+    "packaging/cinder-setup.service:/etc/systemd/system/cinder-setup.service" \
     "packaging/kali-desktop.service:/etc/systemd/system/kali-desktop.service" \
     "packaging/journald/cinder.conf:/etc/systemd/journald.conf.d/cinder.conf" \
     "packaging/networkmanager/99-cinder-wifi.conf:/etc/NetworkManager/conf.d/99-cinder-wifi.conf"
@@ -56,5 +57,6 @@ if [ -x "$ROOT/packaging/kali-desktop.sh" ]; then
 fi
 
 systemctl daemon-reload
+systemctl enable cinder-setup.service 2>/dev/null || true
 systemctl reload NetworkManager 2>/dev/null || true
 echo "==> post-update complete"
