@@ -269,6 +269,7 @@ def test_scan_start_falls_back_to_managed(monkeypatch):
 
     app = SimpleNamespace(sim=False, recon_bands={"2.4", "5"})
     job = Job()
+    monkeypatch.setattr(recon_screen.recon, "ensure_driver_ready", lambda: True)
     monkeypatch.setattr(recon_screen.recon, "ensure_monitor",
                         lambda: ("", "", "no USB monitor adapter"))
     monkeypatch.setattr(recon_screen.recon, "managed_iface", lambda: "wlan0")
@@ -394,3 +395,28 @@ def test_managed_scanner_rebinds_a_deaf_adapter(monkeypatch):
     scanner = recon.ManagedReconScanner("wlan0")
     assert scanner.scan_once() == 2
     assert state["scans"] >= 2
+
+
+def test_ensure_driver_ready_reloads_once(monkeypatch, tmp_path):
+    marker = tmp_path / "driver-ready"
+    calls = []
+
+    def fake_run(argv, timeout=0):
+        calls.append(list(argv))
+        return 0, "", ""
+
+    monkeypatch.setattr(recon, "DRIVER_READY", marker)
+    monkeypatch.setattr(recon, "run", fake_run)
+    monkeypatch.setattr(recon.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(
+        recon.radio, "interface_rows",
+        lambda: [{"name": "wlan0", "usb": True, "monitor": True,
+                  "driver": "rtl88XXau"}],
+    )
+    assert recon.ensure_driver_ready()
+    assert marker.exists()
+    before = list(calls)
+    assert recon.ensure_driver_ready()
+    assert calls == before
+    assert ["modprobe", "-r", "88XXau"] in calls
+    assert ["modprobe", "88XXau"] in calls

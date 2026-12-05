@@ -474,6 +474,51 @@ def reset_usb_device(iface: str) -> bool:
     return Path(f"/sys/class/net/{iface}").exists()
 
 
+DRIVER_READY = Path("/run/cinder-wifi-driver-ready")
+_driver_lock = threading.Lock()
+
+
+def ensure_driver_ready() -> bool:
+    """Reload the monitor driver once per boot if the adapter is deaf.
+
+    The 88XXau module can bind before the USB device is fully ready; managed
+    scans then return zero APs and monitor mode receives no frames until the
+    module is reloaded.  The marker keeps this to one reload per boot.
+    """
+    if DRIVER_READY.exists():
+        return True
+    with _driver_lock:
+        if DRIVER_READY.exists():
+            return True
+        try:
+            rows = radio.interface_rows()
+        except Exception:  # noqa: BLE001 - caller will report the real error
+            return False
+        target = next((row for row in rows
+                       if row.get("usb") and row.get("monitor")), None)
+        if target is None:
+            return False
+        module = str(target.get("driver") or "")
+        if module == "rtl88XXau":
+            module = "88XXau"
+        if not module:
+            return False
+        run(["ip", "link", "set", target["name"], "down"], timeout=5)
+        rc, _, _ = run(["modprobe", "-r", module], timeout=20)
+        if rc != 0:
+            reset_usb_device(target["name"])
+        time.sleep(1.0)
+        rc, _, _ = run(["modprobe", module], timeout=20)
+        time.sleep(2.0)
+        if rc != 0:
+            return False
+        try:
+            DRIVER_READY.write_text("ok\n", encoding="utf-8")
+        except OSError:
+            pass
+        return True
+
+
 def _enter_monitor(base: str) -> str:
     """Switch a USB adapter to monitor without disturbing other interfaces."""
     run(["nmcli", "dev", "set", base, "managed", "no"], timeout=8)

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.33.3 — 2026-12-05
+
+### Fixed
+
+- **The actual deaf-adapter fix:** reload the monitor driver once per boot
+  before Recon or Spectrum starts. The 88XXau module can bind before the USB
+  device is ready, leaving managed scans empty and monitor RX silent; a module
+  reload restores both. A `/run` marker keeps it to one reload per boot.
+- Recon/Spectrum still fall back to a single USB rebind retry if the first
+  monitor attempt produces no frames.
+
 ## 0.33.2 — 2026-12-05
 
 ### Fixed

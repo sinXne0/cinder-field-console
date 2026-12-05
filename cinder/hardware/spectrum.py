@@ -395,6 +395,7 @@ class WifiSpectrum:
         self._monitor_reset_tried = False
         monitor_error = ""
         if not self.prefer_managed:
+            recon.ensure_driver_ready()
             monitor, created, monitor_error = recon.ensure_monitor()
             if self._cancel.is_set():
                 if created:
@@ -545,6 +546,7 @@ class WifiSpectrum:
                 return
             if self._cancel.is_set():
                 return
+            recon.ensure_driver_ready()
             mon, created, _error = recon.ensure_monitor()
             if not mon or self._cancel.is_set():
                 return

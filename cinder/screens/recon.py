@@ -399,6 +399,7 @@ def _scan_start_work(app, job):
         job.log("+ simulator recon started")
         return recon.sim_scanner()
 
+    recon.ensure_driver_ready()
     mon, created, error = recon.ensure_monitor()
     if mon:
         job.log(f"+ monitor interface {mon}")
@@ -587,6 +588,7 @@ class ReconSettingsScreen(ListScreen):
             job.progress(1.0, "failed")
             return None
         try:
+            recon.ensure_driver_ready()
             mon, created, error = recon.ensure_monitor()
             if not mon:
                 job.log("!" + (error or "monitor mode failed"))
