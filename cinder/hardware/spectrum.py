@@ -344,7 +344,7 @@ class WifiSpectrum:
         if sim:
             self.bands = {"2.4", "5"}
         else:
-            managed = iface or recon.managed_iface()
+            managed = iface or recon.managed_iface(prefer_default=True)
             self.iface = managed or iface
             self.bands = wifi.bands_for(managed) or {"2.4"}
 
@@ -407,7 +407,8 @@ class WifiSpectrum:
         if self.monitor is not None:
             self.monitor.stop()
             self.monitor = None
-        managed = recon.managed_iface() or self.iface
+        managed = (recon.managed_iface(prefer_default=True)
+                   or self.iface)
         if not managed:
             return False, "no managed Wi-Fi interface"
         self.scanner = wifi.WifiScanner(iface=managed, dwell=0.5,

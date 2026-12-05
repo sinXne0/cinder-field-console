@@ -27,7 +27,13 @@ channel hopping, and the 5 GHz band appears only if that PHY reports it. Use
 `iw list` to confirm the adapter supports monitor mode and the bands you need.
 
 If you see one bar but several APs, that is the per-channel view: they share a
-channel. Press **A** for the full AP list, or **L** for the channel table.
+channel. Press **A** for the full AP list, or **L** for the channel table. On
+the test CardputerZero, five visible APs all sit on channel 11, so they produce
+one bar but five entries in **A**.
+
+For managed scan, Spectrum prefers the connected default interface (the one
+that actually returns scan results) and keeps the USB adapter for monitor
+mode. This avoids selecting a USB adapter that is present but sees no APs.
 
 ## Wi-Fi source
 

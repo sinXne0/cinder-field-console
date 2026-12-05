@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | not installed on the host; the image provides it |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **304 passed, 0 failed**.
+Result: **305 passed, 0 failed**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 304 tests cover
+### What the 305 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -239,7 +239,7 @@ Static check:
 | `tests/test_ktox.py` | 7 | KTOX discovery/version, loot listing and safe previews, status/capability, radio-busy refusal, service start/stop logging, installer clone/copy/unit logic and screen construction |
 | `tests/test_webui.py` | 19 | Browser key mapping/modifiers, PNG frame encoding/caching, password hashing/defaults, login/logout and session-gated HTTP, key injection into the input loop, panic endpoint, login rate limiting, unknown routes, the Settings password entry, public sign-in shell, web-driven Home/list navigation, address filtering, address caching, canvas shell, loot ZIP export, Kali terminal PTY and busy-port fallback |
 | `tests/test_wifiops.py` | 7 | PineAP pool/config, NAT/filter rules, capture discovery/cracking parsers, WPS commands/parsers, EAP config, dashboard HTTP/token/download, Wi-Fi Ops screen construction |
-| `tests/test_recon.py` | 15 | Radiotap/802.11 parsing, AP/client/probe tables, per-AP client filtering, managed `iw scan` fallback, NetworkManager fallback/merge, managed interface pick, monitor detection via `iw`, Prepare monitor item, managed start fallback, cached AP mode, channel plans, JSON export, recon screens and graph |
+| `tests/test_recon.py` | 16 | Radiotap/802.11 parsing, AP/client/probe tables, per-AP client filtering, managed `iw scan` fallback, NetworkManager fallback/merge, managed interface pick/default preference, monitor detection via `iw`, Prepare monitor item, managed start fallback, cached AP mode, channel plans, JSON export, recon screens and graph |
 | `tests/test_loot.py` | 7 | Loot listing/summary scoping, text/binary preview, outside/symlink refusal, guarded delete, loot screen and System entry |
 | `tests/test_background.py` | 3 | ARASAKA rain pixels, dashboard background/toggle and 12 fps tick limiting |
 | `tests/test_spectrum.py` | 17 | Wi-Fi channel aggregation, survey/BSS Load merge, best-channel/interference flags, channel detail, cached preview, monitor-empty managed fallback, managed warmup, RTL-SDR CSV parsing, session source/band switching, CSV+JSON export and waterfall rendering |

@@ -471,11 +471,13 @@ def ensure_monitor() -> tuple[str, str, str]:
                     "the internal brcmfmac interface cannot monitor")
 
 
-def managed_iface() -> str:
+def managed_iface(prefer_default: bool = False) -> str:
     """Pick a managed interface for AP-only recon.
 
-    Prefer a spare USB / monitor-capable adapter over the default-route
-    internal radio, because the adapter normally has the better antenna.
+    By default, prefer a spare USB / monitor-capable adapter over the
+    default-route internal radio because the adapter normally has the better
+    antenna.  ``prefer_default=True`` is for tools such as Spectrum where the
+    connected default interface is the one known to return scan results.
     """
     try:
         rows = radio.interface_rows()
@@ -488,6 +490,11 @@ def managed_iface() -> str:
             return default
         ifaces = wifi.interfaces()
         return ifaces[0] if ifaces else ""
+    if prefer_default:
+        default = radio.default_iface()
+        for row in managed:
+            if row.get("name") == default:
+                return default
     preferred = [row for row in managed if row.get("usb") and not row.get("default")]
     if not preferred:
         preferred = [row for row in managed if row.get("usb")]

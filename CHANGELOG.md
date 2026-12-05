@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.32.2 — 2026-12-05
+
+### Fixed
+
+- **Spectrum now prefers the connected default Wi-Fi interface for managed
+  scan.** On the test device the USB `wlan1` adapter was selected but returned
+  zero BSS records, while the connected internal `wlan0` returned five APs.
+- The USB adapter is still used for monitor mode/channel hopping when it works;
+  otherwise Spectrum falls back to the working managed interface.
+- Documented that multiple APs sharing one channel produce one waterfall bar;
+  **A** shows the full AP list.
+- Added a default-interface preference test.
+
 ## 0.32.1 — 2026-12-05
 
 ### Fixed

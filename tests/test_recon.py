@@ -324,3 +324,16 @@ def test_clients_for_bssid_filters_snapshot():
     assert [row.mac for row in rows] == ["aa:bb:cc:dd:ee:01"]
     assert recon.clients_for_bssid(snap, "02:00:00:00:00:00") == []
     assert recon.clients_for_bssid(None, "02:11:22:33:44:55") == []
+
+
+def test_managed_iface_can_prefer_default_interface(monkeypatch):
+    rows = [
+        {"name": "wlan0", "type": "managed", "usb": True, "monitor": True,
+         "default": False, "driver": "rtl88XXau"},
+        {"name": "wlan1", "type": "managed", "usb": False, "monitor": False,
+         "default": True, "driver": "brcmfmac"},
+    ]
+    monkeypatch.setattr(recon.radio, "interface_rows", lambda: rows)
+    monkeypatch.setattr(recon.radio, "default_iface", lambda: "wlan1")
+    assert recon.managed_iface() == "wlan0"
+    assert recon.managed_iface(prefer_default=True) == "wlan1"
