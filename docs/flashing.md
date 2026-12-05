@@ -96,6 +96,31 @@ What the script changes inside the image:
 It does not touch the boot partition, firmware, kernel, partition table or
 PARTUUID.
 
+## Publishing an image and Imager manifest
+
+Maintainers can build, hash, upload and publish both the GitHub Release image
+and the Raspberry Pi Imager manifest with:
+
+```sh
+./tools/publish-image.sh
+```
+
+It writes `build/cinder-cardputerzero-<version>.img.xz`, creates the GitHub
+Release and publishes the manifest to:
+
+```text
+https://sinXne0.github.io/cinder-field-console/imager/os_list.json
+```
+
+To build the manifest only:
+
+```sh
+./tools/make-imager-manifest.sh \
+  --image build/cinder-cardputerzero-<version>.img \
+  --version <version> \
+  --out build/release/os_list.json
+```
+
 ## 2. Verify the checksum
 
 ```sh
