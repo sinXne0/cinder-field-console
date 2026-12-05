@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.33.4 — 2026-12-05
+
+### Fixed
+
+- Driver warmup now unbinds the USB adapter before unloading the module,
+  reloads it, then rebinds. This releases the netdev so `modprobe -r` cannot
+  be held, and the once-per-boot marker is written only after a successful
+  reload. Verified with a 12-AP managed scan and a 490-frame monitor capture.
+
 ## 0.33.3 — 2026-12-05
 
 ### Fixed

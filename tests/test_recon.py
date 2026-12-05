@@ -407,6 +407,7 @@ def test_ensure_driver_ready_reloads_once(monkeypatch, tmp_path):
 
     monkeypatch.setattr(recon, "DRIVER_READY", marker)
     monkeypatch.setattr(recon, "run", fake_run)
+    monkeypatch.setattr(recon, "_usb_device_name", lambda _iface: "")
     monkeypatch.setattr(recon.time, "sleep", lambda _seconds: None)
     monkeypatch.setattr(
         recon.radio, "interface_rows",

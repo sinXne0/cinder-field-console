@@ -478,6 +478,29 @@ DRIVER_READY = Path("/run/cinder-wifi-driver-ready")
 _driver_lock = threading.Lock()
 
 
+def reload_driver(iface: str, module: str) -> bool:
+    """Unbind the USB adapter, reload its module, then bind it again."""
+    usb = _usb_device_name(iface)
+    run(["ip", "link", "set", iface, "down"], timeout=5)
+    if usb:
+        try:
+            Path("/sys/bus/usb/drivers/usb/unbind").write_text(usb)
+        except OSError:
+            usb = ""
+        else:
+            time.sleep(2.0)
+    rc, _, _ = run(["modprobe", "-r", module], timeout=20)
+    rc2, _, _ = run(["modprobe", module], timeout=20)
+    if usb:
+        try:
+            Path("/sys/bus/usb/drivers/usb/bind").write_text(usb)
+        except OSError:
+            pass
+        else:
+            time.sleep(4.0)
+    return rc == 0 and rc2 == 0
+
+
 def ensure_driver_ready() -> bool:
     """Reload the monitor driver once per boot if the adapter is deaf.
 
@@ -503,14 +526,7 @@ def ensure_driver_ready() -> bool:
             module = "88XXau"
         if not module:
             return False
-        run(["ip", "link", "set", target["name"], "down"], timeout=5)
-        rc, _, _ = run(["modprobe", "-r", module], timeout=20)
-        if rc != 0:
-            reset_usb_device(target["name"])
-        time.sleep(1.0)
-        rc, _, _ = run(["modprobe", module], timeout=20)
-        time.sleep(2.0)
-        if rc != 0:
+        if not reload_driver(target["name"], module):
             return False
         try:
             DRIVER_READY.write_text("ok\n", encoding="utf-8")
