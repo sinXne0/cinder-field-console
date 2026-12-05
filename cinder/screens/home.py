@@ -621,8 +621,8 @@ def _make_screen(app, key: str):
         from .apps import AppsScreen
         return AppsScreen(app)
     if key == "store":
-        from .apps import StoreScreen
-        return StoreScreen(app)
+        from .store import StoreCatalogScreen
+        return StoreCatalogScreen(app)
     if key == "planes":
         from ..hardware import apps as app_store
         from .apps import AppDetailScreen

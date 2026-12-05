@@ -87,7 +87,8 @@ class AppDetailScreen(ListScreen):
                 "the device's own screen.",
             ], "Apps / ZeroDesk"))
         elif item.label == "Open App Store":
-            self.app.push(StoreScreen(self.app))
+            from .store import StoreCatalogScreen
+            self.app.push(StoreCatalogScreen(self.app))
         elif item.label == "Launch log":
             path = self.app.paths.logs / "apps.log"
             try:

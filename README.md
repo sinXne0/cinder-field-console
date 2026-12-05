@@ -61,6 +61,11 @@ live dashboard background behind the carousel.
   active actions stay on the wired interface, require scope confirmation, and
   write to `/var/lib/cinder/loot/lanops`. Passwords are redacted from saved
   LAN output.
+- **Store** module: native catalog on the device screen. It uses ZeroDesk's
+  Store API to list apps, show installed/update state, install/update through
+  the signed package path, and uninstall. The browser store remains at
+  `http://<device-ip>:8686/store`; QR sign-in, permissions, package repair and
+  service controls live under **Store tools**.
 - **Apps** module: installed launcher apps, categories, desktop/exec details,
   **Launch on device** for native apps (CINDER pauses while the app owns the
   panel) and an Open in ZeroDesk action. **Store** module: Store address,

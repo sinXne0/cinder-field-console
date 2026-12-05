@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.34.0 — 2026-12-05
+
+### Added
+
+- **Native CardputerZero Store on the device screen.** The Store module now
+  fetches the ZeroDesk catalog directly and renders it as a Cinder list:
+  - browse apps with installed/update/size state
+  - app details
+  - install or update through ZeroDesk's signed package path
+  - uninstall through apt
+  - the old Store tools (QR, permissions, package repair, service) remain
+    behind **Store tools**
+- The Store session is minted locally with a one-time QR key and the catalog
+  is cached on-device.
+
 ## 0.33.9 — 2026-12-05
 
 ### Added
