@@ -342,3 +342,29 @@ def test_spectrum_screen_channel_cursor_moves(tmp_path):
         assert screen.cursor == start
     finally:
         app.shutdown()
+
+
+def test_spectrum_ap_list_is_interactive(tmp_path):
+    from cinder.app import App
+    from cinder.screens.home import HomeScreen
+    from cinder.screens.spectrum import SpectrumAPScreen, SpectrumScreen
+
+    app = App(sim=True, data_dir=tmp_path)
+    try:
+        app.replace_root(HomeScreen(app))
+        spectrum_screen = SpectrumScreen(app)
+        app.push(spectrum_screen)
+        spectrum_screen.session.rows.clear()
+        spectrum_screen.session.start()
+        for _ in range(20):
+            spectrum_screen.session.sample()
+        ap_screen = SpectrumAPScreen(app, spectrum_screen.session)
+        app.push(ap_screen)
+        app.draw()
+        assert ap_screen.all_items
+        first = ap_screen.all_items[0]
+        assert "ch" in first.detail
+        ap_screen.on_activate(first)
+        assert app.screen.title in ("<hidden>", first.label)
+    finally:
+        app.shutdown()

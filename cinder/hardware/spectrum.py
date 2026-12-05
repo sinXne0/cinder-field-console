@@ -207,6 +207,8 @@ def wifi_row(entries: list, band: str = "2.4",
                 "clients": int(getattr(entry, "clients", 0) or 0),
                 "width": int(getattr(entry, "width_mhz", 0) or 0),
                 "utilization": int(getattr(entry, "utilization", 0) or 0),
+                "vendor": str(getattr(entry, "vendor", "") or ""),
+                "frequency": str(getattr(entry, "freq", "") or ""),
             })
         if found:
             best = max(found, key=lambda entry: getattr(entry, "dbm", -999))

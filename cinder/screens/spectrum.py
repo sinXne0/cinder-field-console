@@ -7,8 +7,8 @@ from PIL import Image
 from .. import theme
 from ..hardware import spectrum
 from ..ui.canvas import Canvas
-from ..ui.widgets import draw_bottom_bar, draw_top_bar
-from .base import Screen, TextScreen
+from ..ui.widgets import MenuItem, draw_bottom_bar, draw_top_bar
+from .base import ListScreen, Screen, TextScreen
 from .run import run_output
 
 
@@ -209,9 +209,7 @@ class SpectrumScreen(Screen):
             if latest is None or latest.meta.get("kind") != "wifi":
                 self.app.toast("no Wi-Fi APs yet")
                 return True
-            self._push_child(TextScreen(
-                self.app, "Access points", _ap_lines(latest),
-                "Spectrum / APs"))
+            self._push_child(SpectrumAPScreen(self.app, self.session))
             return True
         if key == "m":
             before = self.session.source
@@ -474,6 +472,67 @@ def _selected_lines(row: spectrum.SpectrumRow, index: int) -> list[str]:
                      f"{str(ap.get('ssid', ''))[:18]}")
     lines += ["", "Left/right changes channels; Enter opens", "the selected one."]
     return lines
+
+
+class SpectrumAPScreen(ListScreen):
+    title = "Access points"
+    breadcrumb = "Spectrum / APs"
+    empty_text = "No APs in the current scan."
+
+    def __init__(self, app, session):
+        super().__init__(app)
+        self.session = session
+        self._last = 0.0
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        row = self.session.latest()
+        aps = list((row.meta.get("ap_rows") if row else []) or [])
+        items = []
+        for ap in aps:
+            detail = (f"ch{ap.get('channel', '?')} "
+                      f"{ap.get('dbm', 0):.0f}dBm "
+                      f"{ap.get('security', 'open')} "
+                      f"{ap.get('clients', 0)}c")
+            items.append(MenuItem(
+                str(ap.get("ssid") or "<hidden>"), detail,
+                status="available", icon="wifi", data=ap))
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        self.app.push(TextScreen(
+            self.app, str(item.data.get("ssid") or "<hidden>"),
+            _ap_detail_lines(item.data), "Spectrum / AP"))
+
+    def on_tick(self, now: float) -> bool:
+        if self.session.running() and now - self._last >= 1.0:
+            self._last = now
+            self.refresh()
+            return True
+        return False
+
+
+def _ap_detail_lines(ap: dict) -> list[str]:
+    util = int(ap.get("utilization") or 0)
+    width = f"{ap.get('width')} MHz" if ap.get("width") else "unknown"
+    return [
+        "# access point",
+        f"ssid       {ap.get('ssid') or '<hidden>'}",
+        f"bssid      {ap.get('bssid') or '?'}",
+        f"channel    {ap.get('channel') or '?'}",
+        f"frequency  {ap.get('frequency') or '?'} MHz",
+        f"signal     {ap.get('dbm', 0):.0f} dBm",
+        f"security   {ap.get('security') or 'open'}",
+        f"width      {width}",
+        f"clients    {ap.get('clients', 0)} (AP BSS Load)",
+        f"BSS load   {util * 100 / 255.0:.0f}%" if util else "BSS load   -",
+        f"vendor     {ap.get('vendor') or 'unknown'}",
+        "",
+        "Left/right in Spectrum selects a channel.",
+        "A lists all APs; L lists channels.",
+    ]
 
 
 def _ap_lines(row: spectrum.SpectrumRow) -> list[str]:

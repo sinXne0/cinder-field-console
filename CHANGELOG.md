@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.32.7 — 2026-12-05
+
+### Added
+
+- **Interactive access-point list** in Spectrum. **A** now opens a live,
+  scrollable list of APs with SSID, channel, RSSI, security and client count.
+- Enter opens an AP detail page with BSSID, frequency, signal, security,
+  channel width, AP-reported BSS Load and vendor.
+- AP rows now carry vendor and frequency metadata.
+- The list refreshes while monitor/managed scan is running.
+
 ## 0.32.6 — 2026-12-05
 
 ### Fixed

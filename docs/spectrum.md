@@ -125,7 +125,7 @@ release. The SDR path is passive.
 | `←` / `→` | Select a channel |
 | `Enter` | Open the selected channel |
 | `L` | Full channel detail table |
-| `A` | Access-point list |
+| `A` | Interactive access-point list |
 | `I` | Managed / monitor mode |
 | `H` | Monitor channel-hop dwell |
 | `F` | Freeze / unfreeze |
