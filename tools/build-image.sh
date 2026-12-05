@@ -28,6 +28,9 @@ RASPY_GUARD_PATH="$ROOT/packaging/cinder-raspyjack-guard.path"
 BOOT_UNIT="$ROOT/packaging/cinder-boot.service"
 RTW88_MODPROBE="$ROOT/packaging/modprobe.d/cinder-rtw88.conf"
 RTW88_MODULES="$ROOT/packaging/modules-load.d/cinder-rtw88.conf"
+JOURNALD_CONF="$ROOT/packaging/journald/cinder.conf"
+BOOT_CONFIG="$BUILD/config.txt"
+FSTAB="$BUILD/fstab"
 MAKE_XZ=0
 KEEP_OVERLAY=0
 
@@ -54,6 +57,7 @@ done
 [ -f "$BOOT_UNIT" ] || { echo "service unit not found: $BOOT_UNIT" >&2; exit 1; }
 [ -f "$RTW88_MODPROBE" ] || { echo "Wi-Fi modprobe config not found: $RTW88_MODPROBE" >&2; exit 1; }
 [ -f "$RTW88_MODULES" ] || { echo "Wi-Fi modules-load config not found: $RTW88_MODULES" >&2; exit 1; }
+[ -f "$JOURNALD_CONF" ] || { echo "journald config not found: $JOURNALD_CONF" >&2; exit 1; }
 
 mkdir -p "$BUILD"
 echo "==> base    $BASE"
@@ -62,6 +66,41 @@ echo "==> output  $OUT"
 # ---- 1. overlay -----------------------------------------------------------
 rm -f "$OVERLAY"
 qemu-img create -q -f qcow2 -F raw -b "$BASE" "$OVERLAY"
+
+# ---- 1b. host-side boot/filesystem tuning --------------------------------
+echo "==> tuning boot config and fstab"
+guestfish --ro -a "$OVERLAY" -m /dev/sda1:/ download /config.txt "$BOOT_CONFIG"
+guestfish --ro -a "$OVERLAY" -m /dev/sda2:/ download /etc/fstab "$FSTAB"
+python3 - "$BOOT_CONFIG" "$FSTAB" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+boot = Path(sys.argv[1])
+lines = boot.read_text(encoding="utf-8", errors="replace").splitlines()
+for index, line in enumerate(lines):
+    if re.match(r"^\s*gpu_mem\s*=", line):
+        lines[index] = "gpu_mem=64"
+        break
+else:
+    lines += ["", "# Cinder: 320x170 framebuffer; free RAM for the console", "gpu_mem=64"]
+boot.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+fstab = Path(sys.argv[2])
+lines = fstab.read_text(encoding="utf-8", errors="replace").splitlines()
+for index, line in enumerate(lines):
+    fields = line.split()
+    if len(fields) >= 4 and not line.lstrip().startswith("#") and fields[1] == "/":
+        options = [item for item in fields[3].split(",") if item]
+        if "noatime" not in options:
+            options.append("noatime")
+        if not any(item.startswith("commit=") for item in options):
+            options.append("commit=30")
+        fields[3] = ",".join(options)
+        lines[index] = "\t".join(fields)
+        break
+fstab.write_text("\n".join(lines) + "\n", encoding="utf-8")
+PY
 
 # ---- 2. payload tree ------------------------------------------------------
 TAR=$(mktemp "$BUILD/cinder-tree.XXXXXX.tar")
@@ -92,6 +131,23 @@ rm-f /etc/modprobe.d/rtw88-dkms-override.conf
 rm-f /etc/modules-load.d/rtw88xxau.conf
 upload $RTW88_MODPROBE /etc/modprobe.d/cinder-rtw88.conf
 upload $RTW88_MODULES /etc/modules-load.d/cinder-rtw88.conf
+mkdir-p /etc/systemd/journald.conf.d
+upload $JOURNALD_CONF /etc/systemd/journald.conf.d/cinder.conf
+mkdir-p /boot/firmware
+mount /dev/sda1 /boot/firmware
+upload $BOOT_CONFIG /boot/firmware/config.txt
+upload $FSTAB /etc/fstab
+rm-f /etc/systemd/system/network-online.target.wants/NetworkManager-wait-online.service
+rm-f /etc/systemd/system/multi-user.target.wants/NetworkManager-wait-online.service
+rm-f /etc/systemd/system/multi-user.target.wants/ModemManager.service
+rm-f /etc/systemd/system/multi-user.target.wants/packagekit.service
+rm-f /etc/systemd/system/multi-user.target.wants/cups.service
+rm-f /etc/systemd/system/multi-user.target.wants/cups-browsed.service
+rm-f /etc/systemd/system/multi-user.target.wants/darkcard-web.service
+rm-f /etc/systemd/system/timers.target.wants/apt-daily.timer
+rm-f /etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer
+rm-f /etc/systemd/system/timers.target.wants/e2scrub_all.timer
+rm-f /etc/systemd/system/timers.target.wants/man-db.timer
 mkdir-p /var/lib/cinder/payloads
 mkdir-p /var/log/cinder
 chmod 0755 /opt/cinder/bin/cinder
@@ -169,6 +225,8 @@ stat /etc/systemd/system/cinder-raspyjack-guard.service
 stat /etc/systemd/system/cinder-boot.service
 stat /etc/modprobe.d/cinder-rtw88.conf
 stat /etc/modules-load.d/cinder-rtw88.conf
+stat /etc/systemd/journald.conf.d/cinder.conf
+stat /opt/cinder/packaging/tune.sh
 stat /opt/cinder/bin/boot-splash
 stat /opt/cinder/bin/panic-stop
 stat /etc/systemd/system/cinder-raspyjack-guard.path

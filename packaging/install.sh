@@ -79,6 +79,11 @@ systemctl enable cinder.service
 # mDNS lets target hosts use cinder.local instead of a hardcoded IP.
 systemctl enable --now avahi-daemon 2>/dev/null || true
 
+if [ "${CINDER_SKIP_TUNE:-0}" != "1" ] && [ -x "$ROOT/packaging/tune.sh" ]; then
+    echo "==> applying OS tuning"
+    "$ROOT/packaging/tune.sh"
+fi
+
 cat <<EOF
 ==> installed CINDER $(python3 -c 'import sys; sys.path.insert(0,"'"$DEST"'"); from cinder.version import __version__; print(__version__)')
 

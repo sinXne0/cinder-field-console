@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.33.0 — 2026-12-05
+
+### Added
+
+- **Safe OS tuning** via `packaging/tune.sh`, also run by `install.sh`:
+  `gpu_mem=64`, Python bytecode compilation, journald/Cinder log caps,
+  `noatime,commit=30`, disable `NetworkManager-wait-online`, and prune unused
+  services/timers.
+- Image build applies the GPU/fstab/journald settings and removes the unused
+  service/timer symlinks directly.
+- **Settings default log retention is now 14 days.**
+- `docs/performance.md` with the changes, rollback notes and measurement
+  commands.
+- Packaging guardrail tests, including “no CPU governor changes”.
+
+### Notes
+
+- A reboot is required for `gpu_mem=64` and full `noatime` effect.
+- Automatic apt timers are disabled; run package updates manually.
+- Revert files are left as `*.cinder-bak`.
+
 ## 0.32.7 — 2026-12-05
 
 ### Added

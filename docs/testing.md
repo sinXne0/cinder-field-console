@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | not installed on the host; the image provides it |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **311 passed, 0 failed**.
+Result: **315 passed, 0 failed**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 311 tests cover
+### What the 315 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -242,6 +242,7 @@ Static check:
 | `tests/test_recon.py` | 17 | Radiotap/802.11 parsing, AP/client/probe tables, per-AP client filtering, managed `iw scan` fallback, NetworkManager fallback/merge, managed interface pick/default preference, monitor detection via `iw`, Prepare monitor item, managed start fallback, cached AP mode, channel plans, JSON export, recon screens and graph, monitor restore-to-managed |
 | `tests/test_loot.py` | 7 | Loot listing/summary scoping, text/binary preview, outside/symlink refusal, guarded delete, loot screen and System entry |
 | `tests/test_background.py` | 3 | ARASAKA rain pixels, dashboard background/toggle and 12 fps tick limiting |
+| `tests/test_packaging.py` | 4 | Tune script executable, bytecode enabled, log-retention cap and no CPU-governor changes |
 | `tests/test_spectrum.py` | 22 | Wi-Fi channel aggregation, survey/BSS Load merge, best-channel/interference flags, channel detail, cached preview, monitor-empty managed fallback, managed default/mode toggle, monitor silence recovery, benign-error filtering, channel cursor, interactive AP list, managed warmup, RTL-SDR CSV parsing, session source/band switching, CSV+JSON export and waterfall rendering |
 | `tests/test_gpio_analyzer.py` | 11 | GPIO v1/v2 `gpioinfo` parsing, auto-pin most-active/quiet/no-pin selection, picker/auto screens, edge/frequency/duty math, start/stop, trace window and I2C output parsing |
 | `tests/test_notify_github.py` | 11 | Push/release Discord embeds, commit de-duplication, multi-webhook collection/posting, PR opened/merged author fields, missing-secret skip and dry-run |

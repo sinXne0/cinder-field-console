@@ -224,6 +224,7 @@ payloads and logs survive an update.
 - [docs/ktox.md](docs/ktox.md) — KTOX installer, native app, WebUI services, token URL and loot.
 - [docs/wifiops.md](docs/wifiops.md) — PineAP pool, cracking, WPS, EAP, chain, PCAP, dashboard and Kismet.
 - [docs/spectrum.md](docs/spectrum.md) — Wi-Fi airtime/channel analyzer and optional RTL-SDR sweeps.
+- [docs/performance.md](docs/performance.md) — safe OS tuning: GPU memory, bytecode, logs, noatime, boot wait and service pruning.
 - [docs/loot.md](docs/loot.md) — on-device loot browser, previews, deletion and ZIP export.
 - [docs/payload-api.md](docs/payload-api.md) — payload manifest and SDK.
 - [docs/install.md](docs/install.md) — host install, controls and first run.

@@ -98,7 +98,7 @@ class Settings:
     payload_memory_mb: int = 256
     scope_enabled: bool = True
     scope_allow: list[str] = field(default_factory=lambda: ["192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12"])
-    log_retention_days: int = 30
+    log_retention_days: int = 14
     first_run: bool = True
 
 
