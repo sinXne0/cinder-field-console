@@ -43,6 +43,14 @@ chmod 0755 "$DEST/bin/cinder"
 echo "==> creating runtime directories"
 install -d -m 0755 /var/lib/cinder /var/lib/cinder/payloads /var/log/cinder /var/log/cinder/cache
 
+# The USB monitor adapter belongs to Cinder; keep NetworkManager from
+# scanning/associating/randomizing its MAC. The internal radio stays managed.
+if [ -d /etc/NetworkManager/conf.d ]; then
+    install -m 0644 "$ROOT/packaging/networkmanager/99-cinder-wifi.conf" \
+        /etc/NetworkManager/conf.d/99-cinder-wifi.conf
+    systemctl reload NetworkManager 2>/dev/null || true
+fi
+
 # The 88XXau DKMS driver is the working RTL8811AU/8821AU path on kernel
 # 6.18.39: managed scan, channel change, 2.4/5 GHz and monitor RX. The
 # in-kernel rtw88 module binds but is deaf in monitor mode and can wedge

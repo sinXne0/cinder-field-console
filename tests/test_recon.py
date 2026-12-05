@@ -397,28 +397,53 @@ def test_managed_scanner_rebinds_a_deaf_adapter(monkeypatch):
     assert state["scans"] >= 2
 
 
-def test_ensure_driver_ready_reloads_once(monkeypatch, tmp_path):
+def test_ensure_driver_ready_wakes_once(monkeypatch, tmp_path):
     marker = tmp_path / "driver-ready"
-    calls = []
-
-    def fake_run(argv, timeout=0):
-        calls.append(list(argv))
-        return 0, "", ""
-
+    calls = {"reset": 0, "scan": 0}
     monkeypatch.setattr(recon, "DRIVER_READY", marker)
     monkeypatch.setattr(recon, "_find_monitor", lambda: "")
-    monkeypatch.setattr(recon, "run", fake_run)
-    monkeypatch.setattr(recon, "_usb_device_name", lambda _iface: "")
-    monkeypatch.setattr(recon.time, "sleep", lambda _seconds: None)
+    monkeypatch.setattr(recon, "_usb_monitor_iface", lambda: "wlan0")
+
+    def fake_reset(iface):
+        calls["reset"] += 1
+        return True
+
+    def fake_scan(iface):
+        calls["scan"] += 1
+        return 0
+
+    monkeypatch.setattr(recon, "reset_usb_device", fake_reset)
+    monkeypatch.setattr(recon, "_warm_scan", fake_scan)
+    assert recon.ensure_driver_ready()
+    assert marker.exists()
+    assert calls == {"reset": 1, "scan": 1}
+    assert recon.ensure_driver_ready()
+    assert calls == {"reset": 1, "scan": 1}
+
+
+def test_ensure_driver_ready_falls_back_to_reload(monkeypatch, tmp_path):
+    marker = tmp_path / "driver-ready"
+    state = {"scan": 0, "reload": 0}
+    monkeypatch.setattr(recon, "DRIVER_READY", marker)
+    monkeypatch.setattr(recon, "_find_monitor", lambda: "")
+    monkeypatch.setattr(recon, "_usb_monitor_iface", lambda: "wlan0")
+    monkeypatch.setattr(recon, "reset_usb_device", lambda iface: False)
     monkeypatch.setattr(
         recon.radio, "interface_rows",
         lambda: [{"name": "wlan0", "usb": True, "monitor": True,
                   "driver": "rtl88XXau"}],
     )
+
+    def fake_reload(iface, module):
+        state["reload"] += 1
+        return True
+
+    def fake_scan(iface):
+        state["scan"] += 1
+        return 0 if state["scan"] > 1 else 1
+
+    monkeypatch.setattr(recon, "reload_driver", fake_reload)
+    monkeypatch.setattr(recon, "_warm_scan", fake_scan)
     assert recon.ensure_driver_ready()
+    assert state == {"scan": 2, "reload": 1}
     assert marker.exists()
-    before = list(calls)
-    assert recon.ensure_driver_ready()
-    assert calls == before
-    assert ["modprobe", "-r", "88XXau"] in calls
-    assert ["modprobe", "88XXau"] in calls

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.33.6 — 2026-12-05
+
+### Fixed
+
+- Recon warmup now uses a USB rebind followed by one managed scan, with the
+  module reload kept only as a fallback. On the device the first start after
+  boot completes in ~11 s and enters monitor mode with 13 APs, 523 packets and
+  2,806 raw frames, with the once-per-boot marker set.
+- NetworkManager now marks the USB monitor adapter unmanaged by driver, so its
+  scans and MAC randomization cannot interfere with Recon or Spectrum.
+
 ## 0.33.5 — 2026-12-05
 
 ### Fixed

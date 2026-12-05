@@ -481,6 +481,7 @@ _driver_lock = threading.Lock()
 def reload_driver(iface: str, module: str) -> bool:
     """Unbind the USB adapter, reload its module, then bind it again."""
     usb = _usb_device_name(iface)
+    run(["nmcli", "dev", "set", iface, "managed", "no"], timeout=8)
     run(["ip", "link", "set", iface, "down"], timeout=5)
     if usb:
         try:
@@ -497,16 +498,40 @@ def reload_driver(iface: str, module: str) -> bool:
         except OSError:
             pass
         else:
-            time.sleep(4.0)
+            time.sleep(8.0)
     return rc == 0 and rc2 == 0
 
 
-def ensure_driver_ready() -> bool:
-    """Reload the monitor driver once per boot if the adapter is deaf.
+def _usb_monitor_iface() -> str:
+    try:
+        for row in radio.interface_rows():
+            if row.get("usb") and row.get("monitor"):
+                return row["name"]
+    except Exception:  # noqa: BLE001 - caller falls back to the old name
+        pass
+    return ""
 
-    The 88XXau module can bind before the USB device is fully ready; managed
-    scans then return zero APs and monitor mode receives no frames until the
-    module is reloaded.  The marker keeps this to one reload per boot.
+
+def _warm_scan(iface: str) -> int:
+    """Bring an interface up and run one managed scan with retries."""
+    run(["nmcli", "dev", "set", iface, "managed", "no"], timeout=8)
+    run(["ip", "link", "set", iface, "up"], timeout=5)
+    rc = 1
+    for _attempt in range(3):
+        rc, _, _ = run(["iw", "dev", iface, "scan"], timeout=15)
+        if rc == 0:
+            break
+        time.sleep(1.0)
+    return rc
+
+
+def ensure_driver_ready() -> bool:
+    """Wake the monitor adapter once per boot.
+
+    The RTL8811AU can enumerate but be deaf after boot: managed scans return
+    nothing and monitor mode receives no frames.  A USB rebind plus one
+    managed scan restores both; a module reload is a second-line fallback.
+    The marker keeps this to one attempt per boot.
     """
     if DRIVER_READY.exists():
         return True
@@ -515,38 +540,29 @@ def ensure_driver_ready() -> bool:
             return True
         if _find_monitor():
             return True
+        iface = _usb_monitor_iface()
+        if not iface:
+            return False
+        module = ""
         try:
-            rows = radio.interface_rows()
-        except Exception:  # noqa: BLE001 - caller will report the real error
-            return False
-        target = next((row for row in rows
-                       if row.get("usb") and row.get("monitor")), None)
-        if target is None:
-            return False
-        module = str(target.get("driver") or "")
+            for row in radio.interface_rows():
+                if row.get("name") == iface:
+                    module = str(row.get("driver") or "")
+                    break
+        except Exception:  # noqa: BLE001 - reload fallback is optional
+            pass
         if module == "rtl88XXau":
             module = "88XXau"
-        if not module:
-            return False
-        if not reload_driver(target["name"], module):
-            return False
-        # Exercise the radio with one managed scan.  The monitor path can
-        # stay deaf if the first operation after a reload is a mode switch.
-        iface = target["name"]
         try:
-            rows = radio.interface_rows()
-        except Exception:  # noqa: BLE001 - keep the original name
-            rows = []
-        for row in rows:
-            if row.get("usb") and row.get("monitor"):
-                iface = row["name"]
-                break
-        run(["nmcli", "dev", "set", iface, "managed", "no"], timeout=8)
-        run(["ip", "link", "set", iface, "up"], timeout=5)
-        rc, _, _ = run(["iw", "dev", iface, "scan"], timeout=15)
-        if rc != 0:
-            time.sleep(1.0)
-            rc, _, _ = run(["iw", "dev", iface, "scan"], timeout=15)
+            reset_usb_device(iface)
+        except Exception:  # noqa: BLE001 - try the module reload instead
+            pass
+        iface = _usb_monitor_iface() or iface
+        rc = _warm_scan(iface)
+        if rc != 0 and module:
+            if reload_driver(iface, module):
+                iface = _usb_monitor_iface() or iface
+                rc = _warm_scan(iface)
         if rc != 0:
             return False
         try:

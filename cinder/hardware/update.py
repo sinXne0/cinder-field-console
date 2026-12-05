@@ -188,6 +188,8 @@ def post_apply(root: Path) -> list[str]:
          Path("/etc/systemd/system/cinder-boot.service")),
         (root / "packaging" / "journald" / "cinder.conf",
          Path("/etc/systemd/journald.conf.d/cinder.conf")),
+        (root / "packaging" / "networkmanager" / "99-cinder-wifi.conf",
+         Path("/etc/NetworkManager/conf.d/99-cinder-wifi.conf")),
     )
     if _module_available("88XXau"):
         pairs += (
@@ -210,4 +212,10 @@ def post_apply(root: Path) -> list[str]:
                            timeout=30)
         except (OSError, subprocess.SubprocessError):
             pass
+        if Path("/etc/NetworkManager/conf.d/99-cinder-wifi.conf").is_file():
+            try:
+                subprocess.run(["systemctl", "reload", "NetworkManager"],
+                               check=False, timeout=30)
+            except (OSError, subprocess.SubprocessError):
+                pass
     return messages

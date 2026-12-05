@@ -18,7 +18,8 @@ fi
 for pair in \
     "packaging/cinder.service:/etc/systemd/system/cinder.service" \
     "packaging/cinder-boot.service:/etc/systemd/system/cinder-boot.service" \
-    "packaging/journald/cinder.conf:/etc/systemd/journald.conf.d/cinder.conf"
+    "packaging/journald/cinder.conf:/etc/systemd/journald.conf.d/cinder.conf" \
+    "packaging/networkmanager/99-cinder-wifi.conf:/etc/NetworkManager/conf.d/99-cinder-wifi.conf"
 do
     src=${pair%%:*}
     dst=${pair#*:}
@@ -47,4 +48,5 @@ if command -v modinfo >/dev/null 2>&1 && modinfo 88XXau >/dev/null 2>&1; then
 fi
 
 systemctl daemon-reload
+systemctl reload NetworkManager 2>/dev/null || true
 echo "==> post-update complete"
