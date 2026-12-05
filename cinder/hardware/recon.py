@@ -446,6 +446,47 @@ def _create_monitor(base: str) -> str:
     return ""
 
 
+
+def _usb_device_name(iface: str) -> str:
+    """Return the USB device path name (for example ``1-1.2``) for an iface."""
+    try:
+        resolved = Path(f"/sys/class/net/{iface}/device").resolve()
+    except OSError:
+        return ""
+    candidate = resolved.parent.name
+    return candidate if re.match(r"^\d+-\d+(?:\.\d+)*$", candidate) else ""
+
+
+def reset_usb_device(iface: str) -> bool:
+    """Rebind one USB Wi-Fi device without a physical replug."""
+    name = _usb_device_name(iface)
+    if not name:
+        return False
+    run(["nmcli", "dev", "set", iface, "managed", "no"], timeout=8)
+    run(["ip", "link", "set", iface, "down"], timeout=5)
+    for action, delay in (("unbind", 2.0), ("bind", 4.0)):
+        try:
+            Path(f"/sys/bus/usb/drivers/usb/{action}").write_text(name)
+        except OSError:
+            return False
+        time.sleep(delay)
+    run(["nmcli", "dev", "set", iface, "managed", "yes"], timeout=8)
+    return Path(f"/sys/class/net/{iface}").exists()
+
+
+def _enter_monitor(base: str) -> str:
+    """Switch a USB adapter to monitor without disturbing other interfaces."""
+    run(["nmcli", "dev", "set", base, "managed", "no"], timeout=8)
+    run(["ip", "link", "set", base, "down"], timeout=5)
+    run(["iw", "dev", base, "set", "monitor", "control"], timeout=8)
+    run(["ip", "link", "set", base, "up"], timeout=5)
+    if _find_monitor() == base:
+        return base
+    run(["ip", "link", "set", base, "down"], timeout=5)
+    run(["iw", "dev", base, "set", "type", "monitor"], timeout=8)
+    run(["ip", "link", "set", base, "up"], timeout=5)
+    return base if _find_monitor() == base else ""
+
 def ensure_monitor() -> tuple[str, str, str]:
     """Return (monitor interface, created_from, error)."""
     found = _find_monitor()
@@ -453,6 +494,9 @@ def ensure_monitor() -> tuple[str, str, str]:
         run(["ip", "link", "set", found, "up"], timeout=5)
         return found, "", ""
     for base in _usb_candidates():
+        found = _enter_monitor(base)
+        if found:
+            return found, base, ""
         try:
             proc = run(["airmon-ng", "start", base], timeout=30)
         except Exception:  # noqa: BLE001 - still try the direct VIF below
@@ -706,6 +750,8 @@ class ReconScanner:
                 elif Path(f"/sys/class/net/{self.iface}").exists():
                     run(["iw", "dev", self.iface, "del"], timeout=8)
                 run(["ip", "link", "set", self.created_from, "up"], timeout=8)
+                run(["nmcli", "dev", "set", self.created_from, "managed", "yes"],
+                    timeout=8)
             except Exception:  # noqa: BLE001 - best effort restore
                 pass
             self.created_from = ""

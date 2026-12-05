@@ -60,8 +60,10 @@ reliable path on the internal radio. Press **I** to switch to monitor mode,
 then **S** again; monitor mode is only useful when the USB adapter actually
 receives frames.
 
-If a monitor adapter starts but sees no APs for 8 seconds, Spectrum falls back
-to managed scan automatically.
+If a monitor adapter starts but sees no frames for 4 seconds, Spectrum rebinds
+the USB device once in the background, retries monitor mode, then falls back to
+managed scan if it is still silent. This recovers the rtw88 “deaf after repeated
+mode switches” state without a physical replug.
 
 If a monitor adapter starts but sees no APs for 8 seconds, Spectrum
 automatically falls back to the managed scan on the working interface and

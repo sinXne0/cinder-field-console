@@ -340,6 +340,8 @@ class WifiSpectrum:
         self._survey_at = 0.0
         self._cancel = threading.Event()
         self._monitor_empty_since = 0.0
+        self._monitor_reset_tried = False
+        self._recovering = False
         # Managed scan is the reliable default.  Monitor/channel hopping is
         # opt-in because some 8812AU units enumerate but receive no frames.
         self.prefer_managed = True
@@ -371,6 +373,7 @@ class WifiSpectrum:
         self.error = ""
         self._cancel.clear()
         self._monitor_empty_since = 0.0
+        self._monitor_reset_tried = False
         monitor_error = ""
         if not self.prefer_managed:
             monitor, created, monitor_error = recon.ensure_monitor()
@@ -464,15 +467,29 @@ class WifiSpectrum:
             if entries:
                 self._monitor_empty_since = 0.0
             else:
-                now = time.monotonic()
-                if not self._monitor_empty_since:
-                    self._monitor_empty_since = now
-                elif now - self._monitor_empty_since >= 8.0:
-                    self.prefer_managed = True
-                    ok, _detail = self._start_managed()
-                    if ok:
-                        self.error = ""
-                        return self._managed_sample(band)
+                frames = int(snapshot.get("frames") or 0)
+                raw_frames = int(snapshot.get("raw_frames") or 0)
+                if frames or raw_frames:
+                    # The monitor is alive and receiving; the channel-hop
+                    # sweep or beacon parser just has not produced an AP yet.
+                    self._monitor_empty_since = 0.0
+                else:
+                    now = time.monotonic()
+                    if not self._monitor_empty_since:
+                        self._monitor_empty_since = now
+                    elif (now - self._monitor_empty_since >= 4.0
+                          and not self._monitor_reset_tried):
+                        # rtw88 can enter a deaf state after repeated mode
+                        # switches. Rebind the USB device once in the
+                        # background, then retry monitor mode.
+                        self._monitor_reset_tried = True
+                        self._start_monitor_recovery()
+                    elif now - self._monitor_empty_since >= 15.0:
+                        self.prefer_managed = True
+                        ok, _detail = self._start_managed()
+                        if ok:
+                            self.error = ""
+                            return self._managed_sample(band)
                 # Keep the cached AP row on screen while the monitor warms up
                 # or while we wait to fall back; do not append a blank row.
                 return None
@@ -485,6 +502,46 @@ class WifiSpectrum:
                 row.meta["error"] = self.error
             return row
         return self._managed_sample(band)
+
+    def _start_monitor_recovery(self) -> None:
+        if self._recovering:
+            return
+        self._recovering = True
+        thread = threading.Thread(target=self._recover_monitor,
+                                  name="cinder-spectrum-recover", daemon=True)
+        thread.start()
+
+    def _recover_monitor(self) -> None:
+        try:
+            iface = self.iface
+            if self.monitor is not None:
+                self.monitor.stop()
+                self.monitor = None
+            if self._cancel.is_set() or not recon.reset_usb_device(iface):
+                return
+            if self._cancel.is_set():
+                return
+            mon, created, _error = recon.ensure_monitor()
+            if not mon or self._cancel.is_set():
+                return
+            bands = wifi.bands_for(mon) or {"2.4", "5"}
+            scanner = recon.ReconScanner(
+                mon, created_from=created, bands=bands, dwell=self.dwell)
+            scanner.start()
+            if self._cancel.is_set():
+                scanner.stop()
+                return
+            self.monitor = scanner
+            self.iface = mon
+            self.bands = bands
+            self.mode = "monitor"
+            self._monitor_empty_since = 0.0
+            self._survey_at = 0.0
+            self.error = ""
+        except Exception as exc:  # noqa: BLE001 - fall back after this attempt
+            self.error = str(exc)
+        finally:
+            self._recovering = False
 
     def _managed_sample(self, band: str) -> SpectrumRow | None:
         if self.scanner is None:

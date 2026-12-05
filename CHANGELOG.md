@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.32.5 — 2026-12-05
+
+### Fixed
+
+- **Monitor mode no longer dies silently.** On rtw88, repeated mode switches
+  can leave the adapter in monitor mode but receiving zero frames. If no frames
+  arrive for 4 seconds, Spectrum now rebinds the USB device in a background
+  thread, retries monitor mode once, and only then falls back to managed.
+- Monitor setup now releases only the target adapter from NetworkManager and
+  uses `iw dev <iface> set monitor control`, instead of `airmon-ng` taking the
+  whole radio path and leaving wpa_supplicant interfering.
+- Restoring from monitor now also returns the adapter to NetworkManager.
+- Added a monitor-silence recovery test.
+
 ## 0.32.4 — 2026-12-05
 
 ### Fixed

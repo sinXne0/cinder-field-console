@@ -254,6 +254,7 @@ def test_spectrum_falls_back_when_monitor_sees_no_aps(monkeypatch):
         stop=lambda: None,
     )
     session._monitor_empty_since = 1.0
+    session._monitor_reset_tried = True
     monkeypatch.setattr(spectrum.time, "monotonic", lambda: 20.0)
     monkeypatch.setattr(session, "_start_managed", lambda: (True, "managed wlan0"))
     row = spectrum.SpectrumRow(
@@ -290,3 +291,25 @@ def test_spectrum_defaults_to_managed_and_mode_toggle():
     assert session.wifi.prefer_managed is False
     assert session.toggle_wifi_mode() == "managed"
     assert session.wifi.prefer_managed is True
+
+
+def test_monitor_silence_starts_one_background_recovery(monkeypatch):
+    from types import SimpleNamespace
+
+    session = spectrum.WifiSpectrum(sim=True)
+    session.sim = False
+    session.mode = "monitor"
+    session.iface = "wlan1"
+    session.monitor = SimpleNamespace(
+        running=True,
+        snapshot=lambda: {"aps": [], "frames": 0, "raw_frames": 0, "errors": []},
+        stop=lambda: None,
+    )
+    session._monitor_empty_since = 1.0
+    calls = []
+    monkeypatch.setattr(spectrum.time, "monotonic", lambda: 6.0)
+    monkeypatch.setattr(session, "_start_monitor_recovery",
+                        lambda: calls.append(True))
+    assert session.sample("2.4") is None
+    assert calls == [True]
+    assert session._monitor_reset_tried is True
