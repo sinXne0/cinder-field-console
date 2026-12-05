@@ -19,6 +19,8 @@ my-theme/
 - User themes: `/var/lib/cinder/themes/<name>/`
 - The folder name is the theme id; `theme_name` is the display name.
 - Select a theme in **Settings → Theme**.
+- **Settings → Dashboard background** selects the live **ARASAKA rain** or the
+  theme's own background. ARASAKA is the default and draws behind the carousel.
 - Changes apply immediately; the previous palette/layout is replaced.
 
 Cinder ships two built-in themes:

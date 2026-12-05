@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.32.0 — 2026-12-05
+
+### Added
+
+- **Live ARASAKA rain dashboard background.** The boot splash's visual language
+  now continues behind the home carousel: dark corporate grid, red rain,
+  ground ripples, a slow scanline and a faint ARASAKA wordmark.
+- The header, carousel, indicator, footer and all keys render on top and keep
+  working normally.
+- Animation is capped at about 12 fps to stay light on the CM0.
+- **Settings → Dashboard background** toggles between ARASAKA rain and the
+  theme's own background.
+- Added background rendering/toggle tests, screenshot and docs.
+
 ## 0.31.1 — 2026-12-04
 
 ### Fixed

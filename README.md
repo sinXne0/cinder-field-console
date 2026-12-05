@@ -14,9 +14,10 @@ any earlier firmware
 > remote database. See [docs/compatibility.md](docs/compatibility.md) and
 > [docs/testing.md](docs/testing.md) for exactly what was and was not tested.
 
-At boot, an animated ARASAKA-themed rain splash plays before the dashboard.
+At boot, an animated ARASAKA-themed rain splash plays, then continues as the
+live dashboard background behind the carousel.
 
-![CINDER dashboard](docs/screenshots/01-home.png)
+![CINDER dashboard](docs/screenshots/34-home-arasa.png)
 
 ## What it is
 
@@ -33,7 +34,9 @@ At boot, an animated ARASAKA-themed rain splash plays before the dashboard.
 - **Pager-style themes** in Settings → Theme: a theme folder contains
   `theme.json`, JSON components/layers, templates and PNG assets. Built-ins are
   **Cinder Default** and **Pager Amber**; user themes go in
-  `/var/lib/cinder/themes/`. See [docs/themes.md](docs/themes.md).
+  `/var/lib/cinder/themes/`. **Settings → Dashboard background** switches
+  between the live ARASAKA rain and the theme background. See
+  [docs/themes.md](docs/themes.md).
 - A **Kali Linux terminal** PTY, running as the `kali` user with the normal
   Kali PATH and profile. Open the **Terminal** card on the home carousel, press
   `t`, or use System → Terminal; `Ctrl+Up` / `Ctrl+Down` scroll back.

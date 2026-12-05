@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import time
+
 from .. import theme
+from ..ui.arasa_bg import ArasaBackground
 from ..ui.canvas import Canvas
 from ..ui.widgets import draw_bottom_bar, draw_top_bar
 from .base import Screen
@@ -133,6 +136,12 @@ class HomeScreen(Screen):
         self.visual_index = 0.0
         self.index = self.current_deck()[0]
         self.right_hint = f"{len(self.current_deck())} modules"
+        self._last_bg = 0.0
+        background = getattr(app, "arasa_background", None)
+        if background is None:
+            background = ArasaBackground()
+            app.arasa_background = background
+        self.background = background
         self._load_style()
 
     def _load_style(self) -> None:
@@ -258,17 +267,22 @@ class HomeScreen(Screen):
         self.index = self.current_deck()[0]
 
     def on_tick(self, now: float) -> bool:
+        changed = False
+        if (getattr(self.app.settings, "arasa_background", True)
+                and now - self._last_bg >= 1.0 / 12.0):
+            self._last_bg = now
+            changed = True
         count = len(self.current_deck())
         if count <= 1:
             self.visual_index = float(self.local_index)
-            return False
+            return changed
         delta = (self.local_index - self.visual_index + count / 2.0) % count - count / 2.0
         if abs(delta) < 0.02:
             target = float(self.local_index % count)
             if abs(self.visual_index - target) > 1e-6:
                 self.visual_index = target
                 return True
-            return False
+            return changed
         self.visual_index = (self.visual_index + delta * 0.34) % count
         return True
 
@@ -311,12 +325,15 @@ class HomeScreen(Screen):
         self.app.push(PowerScreen(self.app))
 
     def draw(self, c: Canvas) -> None:
-        themed = getattr(self.app, "theme", None)
-        if themed is not None:
-            try:
-                themed.render_background(c)
-            except Exception:
-                pass
+        if getattr(self.app.settings, "arasa_background", True):
+            self.background.draw(c, time.monotonic())
+        else:
+            themed = getattr(self.app, "theme", None)
+            if themed is not None:
+                try:
+                    themed.render_background(c)
+                except Exception:
+                    pass
         draw_top_bar(c, self.app, self)
         self._draw_header(c)
         self._draw_carousel(c)

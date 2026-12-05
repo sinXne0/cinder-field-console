@@ -31,6 +31,9 @@ class SettingsScreen(ListScreen):
         webui_detail = f"on · port {ui.port}" if ui is not None else "off"
         items = [
             MenuItem("Theme", theme_name, status="available", icon="settings"),
+            MenuItem("Dashboard background",
+                     "ARASAKA rain" if s.arasa_background else "theme only",
+                     status="available", icon="settings"),
             MenuItem("Accent colour", accent_detail, status="available", icon="settings"),
             MenuItem("Clock in status bar", _onoff(s.show_clock), status="available", icon="clock"),
             MenuItem("Reduced motion", _onoff(s.reduced_motion), status="available", icon="settings"),
@@ -68,6 +71,10 @@ class SettingsScreen(ListScreen):
         s = self.app.settings
         if item.label == "Theme":
             self.app.push(ThemePickerScreen(self.app))
+        elif item.label == "Dashboard background":
+            s.arasa_background = not s.arasa_background
+            self._apply()
+            self.app.toast("ARASAKA background " + _onoff(s.arasa_background))
         elif item.label == "Accent colour":
             if s.theme != "cinder-default":
                 self.app.toast("this theme controls its own accent")
@@ -320,7 +327,8 @@ class SettingsScreen(ListScreen):
         self.app.log.event("settings", "changed", **{
             k: getattr(self.app.settings, k)
             for k in ("theme", "accent", "show_clock", "scope_enabled",
-                      "payload_timeout_default", "payload_memory_mb", "log_retention_days")
+                      "arasa_background", "payload_timeout_default",
+                      "payload_memory_mb", "log_retention_days")
         })
         self._build()
         self.app.invalidate()

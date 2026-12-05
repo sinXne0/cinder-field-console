@@ -131,6 +131,7 @@ stat /opt/cinder/cinder/hardware/pineap.py
 stat /opt/cinder/cinder/hardware/cracking.py
 stat /opt/cinder/cinder/hardware/wifiops.py
 stat /opt/cinder/docs/wifiops.md
+stat /opt/cinder/cinder/ui/arasa_bg.py
 stat /opt/cinder/cinder/webui.py
 stat /opt/cinder/docs/webui.md
 stat /opt/cinder/cinder/hardware/ktox.py

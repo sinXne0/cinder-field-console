@@ -85,6 +85,7 @@ class Settings:
     accent: str = "teal"
     theme: str = "cinder-default"
     reduced_motion: bool = False
+    arasa_background: bool = True
     show_clock: bool = True
     start_screen: str = "home"  # "home" | "wifi"
     webui_autostart: bool = False
