@@ -55,8 +55,13 @@ Each column is a 2.4 GHz or 5 GHz channel. The view combines:
 The colour is a blend of signal strength and real airtime. A weak AP on a busy
 channel therefore still stands out, which is the point of a spectrum view.
 
-Press **S** to start a live scan. That performs probe requests, so it is an
-active action and asks for confirmation. Nothing is uploaded.
+Press **S** to start a live scan. Managed scan is the default because it is the
+reliable path on the internal radio. Press **I** to switch to monitor mode,
+then **S** again; monitor mode is only useful when the USB adapter actually
+receives frames.
+
+If a monitor adapter starts but sees no APs for 8 seconds, Spectrum falls back
+to managed scan automatically.
 
 If a monitor adapter starts but sees no APs for 8 seconds, Spectrum
 automatically falls back to the managed scan on the working interface and
@@ -115,6 +120,7 @@ release. The SDR path is passive.
 | `B` | Cycle band or SDR preset |
 | `L` / `Enter` | Channel detail table |
 | `A` | Access-point list |
+| `I` | Managed / monitor mode |
 | `H` | Monitor channel-hop dwell |
 | `F` | Freeze / unfreeze |
 | `E` | Export CSV + JSON |

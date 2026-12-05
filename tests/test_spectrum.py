@@ -281,3 +281,12 @@ def test_managed_sample_keeps_cached_row_during_first_scan(monkeypatch):
     )
     monkeypatch.setattr(session, "survey", lambda band="2.4": [])
     assert session._managed_sample("2.4") is None
+
+
+def test_spectrum_defaults_to_managed_and_mode_toggle():
+    session = spectrum.SpectrumSession(sim=True)
+    assert session.wifi.prefer_managed is True
+    assert session.toggle_wifi_mode() == "monitor"
+    assert session.wifi.prefer_managed is False
+    assert session.toggle_wifi_mode() == "managed"
+    assert session.wifi.prefer_managed is True

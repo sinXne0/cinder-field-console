@@ -96,8 +96,8 @@ class SpectrumScreen(Screen):
         self.subtitle = f"{source} {self.session.band} · {state} · {mode}"
 
     def hints(self):
-        return [("s", "Live"), ("b", "Band"), ("l", "Channels"),
-                ("a", "APs"), ("?", "More")]
+        return [("s", "Live"), ("i", "Mode"), ("a", "APs"),
+                ("b", "Band"), ("?", "More")]
 
     def on_enter(self) -> None:
         if self.session.source == "wifi" and not self.session.running():
@@ -166,6 +166,15 @@ class SpectrumScreen(Screen):
                 self.app.toast("spectrum stopped")
             else:
                 self._start()
+            self._sync_subtitle()
+            self.app.invalidate()
+            return True
+        if key == "i":
+            running = self.session.running()
+            if running:
+                self.session.stop()
+            mode = self.session.toggle_wifi_mode()
+            self.app.toast(f"Wi-Fi mode: {mode}" + (" · press S" if running else ""))
             self._sync_subtitle()
             self.app.invalidate()
             return True
@@ -487,10 +496,11 @@ def _help_lines() -> list[str]:
         "survey snapshot, so you see Wi-Fi immediately.",
         "S starts a live scan (active, confirmed).",
         "",
-        "With a monitor-capable USB adapter, live mode",
-        "uses channel hopping and can see 5 GHz. The",
-        "internal radio is 2.4 GHz managed-only; it",
-        "cannot monitor and has no 5 GHz band.",
+        "Managed scan is the default and uses the",
+        "connected radio. Press I to try monitor mode",
+        "with a monitor-capable USB adapter; press S",
+        "to start again. A monitor adapter that sees no",
+        "APs falls back to managed mode automatically.",
         "",
         "The footer shows noise, busy %, the best",
         "channel and any interference candidates.",
@@ -504,8 +514,8 @@ def _help_lines() -> list[str]:
         "868, 915 and 2.4G. Receive-only.",
         "",
         "# Keys",
-        "S live   B band   L channels   A APs",
-        "H hop    F freeze  M source    E export",
+        "S live   I mode   B band   L channels   A APs",
+        "H hop    F freeze  M source  E export",
         "? help   Esc back",
         "",
         "Exports go to /var/lib/cinder/spectrum.",

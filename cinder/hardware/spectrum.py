@@ -340,7 +340,9 @@ class WifiSpectrum:
         self._survey_at = 0.0
         self._cancel = threading.Event()
         self._monitor_empty_since = 0.0
-        self.prefer_managed = False
+        # Managed scan is the reliable default.  Monitor/channel hopping is
+        # opt-in because some 8812AU units enumerate but receive no frames.
+        self.prefer_managed = True
         if sim:
             self.bands = {"2.4", "5"}
         else:
@@ -711,6 +713,10 @@ class SpectrumSession:
         self.band = choices[(index + 1) % len(choices)]
         self.rows.clear()
         return self.band
+
+    def toggle_wifi_mode(self) -> str:
+        self.wifi.prefer_managed = not self.wifi.prefer_managed
+        return "managed" if self.wifi.prefer_managed else "monitor"
 
     def cycle_dwell(self) -> float:
         dwells = (0.15, 0.35, 0.75, 1.5)

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.32.3 — 2026-12-05
+
+### Changed
+
+- **Spectrum defaults to managed scan**, which is the reliable path on the
+  internal radio. Press **I** to switch to monitor mode, then **S** to start.
+- The mode/interface remains visible in the subtitle and footer.
+- Monitor mode is still attempted only when explicitly selected; an adapter
+  that sees no APs falls back to managed after 8 seconds.
+- Documented the 8812AU deaf-monitor case: enumerate + monitor mode can work
+  while RF capture still returns zero frames; check the antenna or replace the
+  adapter.
+
 ## 0.32.2 — 2026-12-05
 
 ### Fixed
