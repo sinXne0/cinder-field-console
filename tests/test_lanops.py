@@ -69,3 +69,33 @@ def test_loot_dir_is_created(tmp_path):
     target = lanops.loot_dir(Paths())
     assert target.is_dir()
     assert target.name == "lanops"
+
+
+def test_nxc_credential_and_exec_commands():
+    cred = lanops.cred_test_argv("smb", "10.0.0.5", ["admin"], ["pw"])
+    assert cred[:4] == ["nxc", "smb", "10.0.0.5", "-u"]
+    assert "--local-auth" in cred
+    assert "--continue-on-success" in cred
+
+    ssh = lanops.cred_test_argv("ssh", "10.0.0.5", ["root"], ["pw"])
+    assert "--local-auth" not in ssh
+
+    run = lanops.remote_exec_argv("smb", "10.0.0.5", ["admin"], ["pw"],
+                                  "whoami")
+    assert run[run.index("-x") + 1] == "whoami"
+    ps = lanops.remote_exec_argv("smb", "10.0.0.5", ["admin"], ["pw"],
+                                 "Get-Process", powershell=True)
+    assert "-X" in ps and "-x" not in ps
+
+
+def test_nxc_upload_and_redaction():
+    argv = lanops.upload_exec_argv(
+        "smb", "10.0.0.5", ["admin"], ["hunter2"],
+        "/tmp/payload", "C:\\Windows\\Temp\\payload.exe", "payload.exe")
+    assert argv[0] == "nxc"
+    assert "--put-file" in argv
+    assert "--share" in argv
+    assert "hunter2" in argv
+    shown = lanops._shown(argv, ["hunter2"])
+    assert "hunter2" not in shown
+    assert "***" in shown

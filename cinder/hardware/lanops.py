@@ -10,13 +10,15 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
+import subprocess
 import time
 from pathlib import Path
 
 from ..jobs import stream_command
 from .capability import run, tool
 
-TOOLS = ("arp-scan", "nmap", "enum4linux", "responder", "tcpdump")
+TOOLS = ("arp-scan", "nmap", "enum4linux", "responder", "tcpdump", "nxc")
 _VIRTUAL = ("lo", "docker", "br-", "veth", "virbr", "tailscale", "tun", "tap",
             "zt", "wg")
 
@@ -190,6 +192,174 @@ def responder_argv(iface: str, analyze: bool = False) -> list[str]:
 
 def capture_argv(iface: str, path: Path) -> list[str]:
     return ["tcpdump", "-i", iface, "-nn", "-s0", "-w", str(path)]
+
+
+def _split_list(text: str) -> list[str]:
+    return [item.strip() for item in str(text or "").replace(",", " ").split()
+            if item.strip()]
+
+
+def cred_test_argv(proto: str, target: str, users: list[str],
+                   passwords: list[str], domain: str = "") -> list[str]:
+    argv = ["nxc", proto, target, "-u", *users, "-p", *passwords,
+            "--continue-on-success", "--no-progress"]
+    if domain:
+        argv += ["-d", domain]
+    elif proto == "smb":
+        argv.append("--local-auth")
+    return argv
+
+
+def remote_exec_argv(proto: str, target: str, users: list[str],
+                     passwords: list[str], command: str,
+                     domain: str = "", powershell: bool = False) -> list[str]:
+    argv = ["nxc", proto, target, "-u", *users, "-p", *passwords,
+            "-X" if powershell else "-x", command, "--no-progress"]
+    if domain:
+        argv += ["-d", domain]
+    elif proto == "smb":
+        argv.append("--local-auth")
+    return argv
+
+
+def upload_exec_argv(proto: str, target: str, users: list[str],
+                     passwords: list[str], local: str, remote: str,
+                     command: str, share: str = "C$",
+                     domain: str = "") -> list[str]:
+    argv = ["nxc", proto, target, "-u", *users, "-p", *passwords,
+            "--put-file", local, remote, "-x", command, "--no-progress"]
+    if proto == "smb":
+        argv += ["--share", share]
+    if domain:
+        argv += ["-d", domain]
+    elif proto == "smb":
+        argv.append("--local-auth")
+    return argv
+
+
+def relay_list_argv(target: str, output: Path) -> list[str]:
+    return ["nxc", "smb", target, "--gen-relay-list", str(output),
+            "--no-progress"]
+
+
+def _shown(argv: list[str], secrets: list[str]) -> str:
+    hidden = {str(item) for item in secrets if item}
+    return " ".join("***" if arg in hidden else arg for arg in argv)
+
+
+def _run_redacted(job, argv: list[str], timeout: float, secrets: list[str],
+                  paths, stem: str) -> int:
+    """Run a command, redacting passwords from the live log and saved output."""
+    job.log("$ " + _shown(argv, secrets))
+    env = os.environ.copy()
+    env["NO_COLOR"] = "1"
+    env["TERM"] = "dumb"
+    try:
+        proc = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, text=True, bufsize=1,
+            errors="replace", env=env, start_new_session=True)
+    except OSError as exc:
+        job.log(f"!{argv[0]}: {exc}")
+        return 127
+    deadline = time.monotonic() + timeout
+    try:
+        assert proc.stdout is not None
+        while True:
+            line = proc.stdout.readline()
+            if line:
+                text = re.sub(r"\x1b\[[0-9;]*m", "", line.rstrip())
+                for secret in secrets:
+                    if secret:
+                        text = text.replace(secret, "***")
+                job.log(text)
+            if job.cancel_event.is_set():
+                proc.terminate()
+                job.log("!cancelled")
+                break
+            if proc.poll() is not None:
+                break
+            if time.monotonic() > deadline:
+                proc.terminate()
+                job.log(f"!timed out after {int(timeout)}s")
+                break
+            if not line:
+                time.sleep(0.02)
+    finally:
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        try:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        except OSError:
+            pass
+    job.log(f"+ saved {_save(job, paths, stem)}")
+    return proc.returncode if proc.returncode is not None else 1
+
+
+def cred_test(job, proto: str, target: str, user: str, password: str,
+              domain: str, paths, timeout: float = 180) -> int:
+    users = _split_list(user)
+    passwords = _split_list(password)
+    if tool("nxc") is None:
+        job.log("!nxc (NetExec) is not installed")
+        return 127
+    if not users or not passwords:
+        job.log("!username and password are required")
+        return 2
+    argv = cred_test_argv(proto, target, users, passwords, domain)
+    return _run_redacted(job, argv, timeout, passwords, paths,
+                         f"cred-{proto}")
+
+
+def remote_exec(job, proto: str, target: str, user: str, password: str,
+                command: str, domain: str, powershell: bool, paths,
+                timeout: float = 180) -> int:
+    users = _split_list(user)
+    passwords = _split_list(password)
+    if tool("nxc") is None:
+        job.log("!nxc (NetExec) is not installed")
+        return 127
+    if not users or not passwords or not command.strip():
+        job.log("!username, password and command are required")
+        return 2
+    argv = remote_exec_argv(proto, target, users, passwords, command,
+                            domain, powershell)
+    return _run_redacted(job, argv, timeout, passwords, paths,
+                         f"exec-{proto}")
+
+
+def upload_exec(job, proto: str, target: str, user: str, password: str,
+                local: str, remote: str, command: str, share: str,
+                domain: str, paths, timeout: float = 300) -> int:
+    users = _split_list(user)
+    passwords = _split_list(password)
+    if tool("nxc") is None:
+        job.log("!nxc (NetExec) is not installed")
+        return 127
+    if not users or not passwords or not local or not remote or not command.strip():
+        job.log("!username, password, local file, remote path and command are required")
+        return 2
+    if not Path(local).is_file():
+        job.log(f"!local payload not found: {local}")
+        return 2
+    argv = upload_exec_argv(proto, target, users, passwords, local, remote,
+                            command, share, domain)
+    return _run_redacted(job, argv, timeout, passwords, paths,
+                         f"deliver-{proto}")
+
+
+def relay_candidates(job, target: str, paths, timeout: float = 120) -> int:
+    if tool("nxc") is None:
+        job.log("!nxc (NetExec) is not installed")
+        return 127
+    output = loot_dir(paths) / f"relay-candidates-{_stamp()}.txt"
+    code = stream_command(job, relay_list_argv(target, output), timeout=timeout)
+    job.log(f"+ relay list {output}")
+    job.log(f"+ saved {_save(job, paths, 'relay')}")
+    return code
 
 
 def discover(job, iface: str, paths, timeout: float = 90) -> int:

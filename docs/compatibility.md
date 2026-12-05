@@ -41,7 +41,7 @@ hardware evidence behind each **VERIFIED** row is in
 | Terminal | PTY `bash -l -i` as `kali` | VERIFIED | Login shell, Kali PATH, `nmap`, home directory and prompt exercised on the device; root supplementary groups cleared |
 | GITGREP | ported engine + `curl` | VERIFIED | Local-folder scan and a public `octocat/Hello-World` repository scan completed on the device; reports written under payload data |
 | PHONEPHREAK | ported offline engine | VERIFIED | UK and US example numbers parsed and reported on the device with no network access |
-| LAN Ops (Ethernet) | `arp-scan`, `nmap`, `enum4linux`, Responder, `tcpdump` | VERIFIED | Wired `eth0` detected as the USB Ethernet adapter; host discovery, top-port SYN scan, SMB/NetBIOS enum, Responder and PCAP capture are wired to the active Ethernet interface with scope + confirmation |
+| LAN Ops (Ethernet) | `arp-scan`, `nmap`, `enum4linux`, Responder, `tcpdump`, `nxc` | VERIFIED | Wired `eth0` detected as the USB Ethernet adapter; host discovery, top-port SYN scan, SMB/NetBIOS enum, Responder, PCAP capture, NetExec credential tests, remote command, upload + run and SMB relay-candidate discovery are wired to the active Ethernet interface with scope + confirmation |
 | IoTJACK Recon | ported LAN scan engine | VERIFIED | Loopback scan completed on the device; full LAN sweep is operator-run |
 | MIRRORCAST | ported mDNS/SSDP engine | VERIFIED | `ifaces` and a live LAN scan completed on the device; honeypot ran in the host lab |
 | PWRLVL9000 | ported web console + token gate | VERIFIED | Console served, API rejected without token, accepted with token, shell-disabled response confirmed on the device |

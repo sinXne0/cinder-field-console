@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.33.9 — 2026-12-05
+
+### Added
+
+- LAN Ops now delivers and tests through NetExec (`nxc`) on the wired
+  interface:
+  - SMB/SSH credential test against a host or CIDR
+  - remote command execution (`nxc -x`)
+  - local payload upload + remote execution (`--put-file` + `-x`)
+  - SMB signing / relay-candidate enumeration
+- NetExec passwords are redacted from the live job output and saved LAN logs.
+- Delivery actions require typed `TEST`, `EXEC` or `DELIVER` confirmation in
+  addition to the usual scope check.
+
+### Notes
+
+- Credential testing can lock accounts. Use only with authorization and on
+  hosts you own.
+- Upload + run uses the credentials and share you provide; nothing is sprayed
+  automatically.
+
 ## 0.33.8 — 2026-12-05
 
 ### Added
