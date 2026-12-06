@@ -46,6 +46,7 @@ MODULES = [
     # Network
     ("net", "Network", "net", "tools", "network"),
     ("lanops", "LAN Ops", "net", "ethernet", "network"),
+    ("mitm", "MITM", "shield", "ARP poison", "network"),
     ("zerodesk", "ZeroDesk", "code", "browser", "network"),
     ("apps", "Apps", "code", "installed", "network"),
     ("store", "Store", "net", "install", "network"),
@@ -526,6 +527,9 @@ class HomeScreen(Screen):
         if key == "lanops":
             from ..hardware import lanops
             return lanops.short_status()
+        if key == "mitm":
+            from ..hardware import mitm
+            return mitm.short_status()
         if key == "zerodesk":
             from ..hardware import zerodesk
             if self.app.sim:
@@ -645,6 +649,9 @@ def _make_screen(app, key: str):
     if key == "lanops":
         from .lanops import LanOpsScreen
         return LanOpsScreen(app)
+    if key == "mitm":
+        from .mitm import MitmScreen
+        return MitmScreen(app)
     if key == "terminal":
         from .terminal import TerminalScreen
         return TerminalScreen(app)

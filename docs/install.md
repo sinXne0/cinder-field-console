@@ -18,6 +18,8 @@ Requirements:
 - optional for Wi-Fi Ops: `hashcat`, `bully`, `hostapd-mana`, `kismet`,
   `tcpdump`, and wordlists under `/usr/share/wordlists` or
   `/var/lib/cinder/wordlists`
+- optional for the MITM Console: `dsniff` (provides `arpspoof`) and `tcpdump`
+  for capture
 - a monitor-capable USB Wi-Fi adapter is optional for Recon (the internal chip
   provides AP-only managed scans) and required for full client/probe capture
   and the Wi-Fi Attack Lab
@@ -195,6 +197,7 @@ and require explicit confirmation before they can transmit.
 | `/opt/cinder` | application, built-in payloads, docs |
 | `/var/lib/cinder` | settings, user payloads, captures, payload data |
 | `/var/lib/cinder/loot/handshakes` | SCALPEL captures and hash exports |
+| `/var/lib/cinder/loot/mitm` | MITM session logs, pcaps and crash-recovery state |
 | `/var/lib/cinder/badusb/scripts` | user DuckyScript `.duck`/`.txt` files |
 | `/var/log/cinder` | session logs (plain text) |
 | `/var/lib/cinder/settings.json` | settings |

@@ -114,6 +114,9 @@ class App:
                                  "zerodesk-cp0 unit and installer"),
             "net": cap("net", "Network tools", ["ping", "curl"], hardware=True,
                        note="active probes require confirmation"),
+            "mitm": cap("mitm", "ARP MITM", ["arpspoof"], hardware=True,
+                        note="ARP poison with optional tcpdump capture; "
+                             "scope and typed confirmation"),
             "ir": Capability("ir", "Infrared", "degraded",
                              "receive verified on /dev/lirc1; send needs lircd remotes",
                              ["mode2", "irsend"]),
@@ -483,6 +486,13 @@ class App:
         self.tracker_monitor = None
         self.rfsurvey_session = None
         self.recon_scanner = None
+        try:
+            from .hardware import mitm
+            if mitm.running():
+                mitm.stop()
+                self.log.event("mitm", "cleanup", detail="panic stop")
+        except Exception:
+            pass
         try:
             from .hardware import radio
             radio.cleanup(lambda msg: self.log.event("radio", "cleanup",

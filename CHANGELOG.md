@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.36.0 — 2026-12-06
+
+### Added
+
+- **MITM Console** under **Network**. Pick a managed interface, a target and
+  its gateway, then poison both directions with `arpspoof` so IPv4 traffic
+  passes through the CardputerZero. Optional `tcpdump` capture is written under
+  `loot/mitm`. Scope and a typed `MITM` confirmation gate the start.
+- Sessions restore the previous `ip_forward` value on stop. A state file lets
+  `panic-stop` and the next start clean up a crashed session, and the Cinder
+  panic path stops MITM with the radio leases.
+- `tests/test_mitm.py` covers argv construction, neighbor and interface
+  parsing, the start/stop lifecycle, forwarding restore and crash recovery.
+
+### Notes
+
+- IPv4 only. The capture is not decrypted; HTTPS, DNS spoofing and TLS
+  interception remain separate tools.
+- Command construction, parsing, lifecycle and recovery are host-tested. ARP
+  poisoning has not been exercised on hardware in this pass.
+
 ## 0.35.0 — 2026-12-05
 
 ### Added

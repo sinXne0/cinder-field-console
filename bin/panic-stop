@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Emergency radio cleanup for service shutdown and crash recovery."""
+"""Emergency radio/MITM cleanup for service shutdown and crash recovery."""
 
 from __future__ import annotations
 
@@ -9,11 +9,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from cinder.hardware import radio  # noqa: E402
+from cinder.config import Paths  # noqa: E402
+from cinder.hardware import mitm, radio  # noqa: E402
+
+
+def _log(message: str) -> None:
+    print(f"panic-stop: {message}", file=sys.stderr)
 
 
 def main() -> int:
-    radio.cleanup(lambda message: print(f"panic-stop: {message}", file=sys.stderr))
+    try:
+        mitm.recover(Paths.resolve(), _log)
+    except Exception as exc:
+        _log(f"mitm recover: {exc}")
+    try:
+        mitm.stop()
+    except Exception as exc:
+        _log(f"mitm: {exc}")
+    radio.cleanup(_log)
     return 0
 
 
