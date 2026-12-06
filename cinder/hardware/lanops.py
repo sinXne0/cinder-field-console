@@ -19,6 +19,7 @@ from ..jobs import stream_command
 from .capability import run, tool
 
 TOOLS = ("arp-scan", "nmap", "enum4linux", "responder", "tcpdump", "nxc")
+CAPTURE_LIMIT_BYTES = 256 * 1024 * 1024
 _VIRTUAL = ("lo", "docker", "br-", "veth", "virbr", "tailscale", "tun", "tap",
             "zt", "wg")
 
@@ -408,8 +409,10 @@ def packet_capture(job, iface: str, paths, seconds: int = 60) -> int:
         return 127
     seconds = max(5, min(600, int(seconds)))
     path = loot_dir(paths) / f"capture-{_stamp()}.pcap"
-    job.log(f"+ writing {path}")
-    code = stream_command(job, capture_argv(iface, path), timeout=seconds + 3)
+    job.log(f"+ writing {path} (cap "
+            f"{CAPTURE_LIMIT_BYTES // (1024 * 1024)} MB)")
+    code = stream_command(job, capture_argv(iface, path), timeout=seconds + 3,
+                          size_path=str(path), size_limit=CAPTURE_LIMIT_BYTES)
     job.log(f"+ capture stopped ({code}); file kept even if tcpdump was interrupted")
     return code
 

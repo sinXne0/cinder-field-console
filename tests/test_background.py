@@ -16,9 +16,9 @@ def test_background_draws_red_rain_pixels(tmp_path):
         canvas = app.canvas
         background = ArasaBackground()
         background.draw(canvas, time.monotonic() + 0.4)
-        pixels = list(canvas.image.getdata())
-        assert any(red > green + 15 and red > blue + 15
-                   for red, green, blue in pixels)
+        data = canvas.image.convert("RGB").tobytes()
+        assert any(data[i] > data[i + 1] + 15 and data[i] > data[i + 2] + 15
+                   for i in range(0, len(data), 3))
     finally:
         app.shutdown()
 

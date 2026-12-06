@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cinder-field-console"
-version = "0.38.0"
+version = "0.38.1"
 description = "Independent keyboard-first field console for the M5Stack CardputerZero"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -46,3 +46,6 @@ cinder = ["assets/fonts/*.ttf", "assets/fonts/*.txt", "data/*.json"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+filterwarnings = [
+  "ignore:This process .* is multi-threaded.*:DeprecationWarning",
+]

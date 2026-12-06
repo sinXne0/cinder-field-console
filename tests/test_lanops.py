@@ -71,6 +71,30 @@ def test_loot_dir_is_created(tmp_path):
     assert target.name == "lanops"
 
 
+def test_packet_capture_passes_the_size_cap(monkeypatch, tmp_path):
+    captured = {}
+
+    def fake_stream(job, argv, timeout=30.0, **kwargs):
+        captured.update(argv=argv, timeout=timeout, **kwargs)
+        return 0
+
+    monkeypatch.setattr(lanops, "tool", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(lanops, "stream_command", fake_stream)
+
+    class Paths:
+        data = tmp_path
+
+    class Job:
+        def log(self, text):
+            pass
+
+    code = lanops.packet_capture(Job(), "eth0", Paths(), seconds=30)
+    assert code == 0
+    assert captured["size_limit"] == lanops.CAPTURE_LIMIT_BYTES
+    assert captured["size_path"].endswith(".pcap")
+    assert captured["timeout"] == 33
+
+
 def test_nxc_credential_and_exec_commands():
     cred = lanops.cred_test_argv("smb", "10.0.0.5", ["admin"], ["pw"])
     assert cred[:4] == ["nxc", "smb", "10.0.0.5", "-u"]

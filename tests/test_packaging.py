@@ -21,6 +21,15 @@ def test_service_does_not_disable_bytecode():
     assert "PYTHONDONTWRITEBYTECODE" not in text
 
 
+def test_release_manifest_uses_the_version_build_date():
+    script = (ROOT / "tools" / "make-release.sh").read_text(encoding="utf-8")
+    version = (ROOT / "cinder" / "version.py").read_text(encoding="utf-8")
+    assert 'BUILD_DATE=' in script
+    assert '"build_date": "$BUILD_DATE"' in script
+    assert '"build_date": "$(date +%F)"' not in script
+    assert "BUILD_DATE" in version
+
+
 def test_default_log_retention_is_capped():
     assert Settings().log_retention_days == 14
 

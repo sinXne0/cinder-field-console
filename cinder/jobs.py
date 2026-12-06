@@ -74,8 +74,16 @@ class Job:
 
 
 def stream_command(job: Job, argv: list[str], timeout: float = 30.0,
-                   env: dict[str, str] | None = None, cwd: str | None = None) -> int:
-    """Run a command, streaming stdout+stderr into the job, with a hard kill."""
+                   env: dict[str, str] | None = None, cwd: str | None = None,
+                   size_path: str | None = None,
+                   size_limit: int = 0) -> int:
+    """Run a command, streaming stdout+stderr into the job, with a hard kill.
+
+    A watchdog enforces cancellation, the timeout and an optional output-file
+    size cap even when the child writes nothing to stdout.  ``tcpdump -w`` is
+    silent for the life of a capture, so polling only after ``readline()``
+    would never see a timeout or cancel.
+    """
     job.log("$ " + " ".join(argv))
     try:
         proc = subprocess.Popen(
@@ -97,12 +105,45 @@ def stream_command(job: Job, argv: list[str], timeout: float = 30.0,
         job.log(f"!{exc}")
         return 126
     deadline = time.monotonic() + timeout
+    stop = {"flag": False, "code": 0, "text": ""}
+
+    def watch() -> None:
+        while proc.poll() is None:
+            if job.cancel_event.is_set():
+                stop.update(flag=True, code=130, text="!terminated")
+                _kill(proc)
+                return
+            if time.monotonic() > deadline:
+                stop.update(flag=True, code=124,
+                            text=f"!timed out after {timeout:.0f}s")
+                _kill(proc)
+                return
+            if size_path and size_limit:
+                try:
+                    size = os.stat(size_path).st_size
+                except OSError:
+                    size = 0
+                if size >= size_limit:
+                    stop.update(
+                        flag=True, code=0,
+                        text="!output stopped at size cap "
+                             f"({size_limit // (1024 * 1024)} MB)")
+                    _kill(proc)
+                    return
+            time.sleep(0.2)
+
+    watcher = threading.Thread(target=watch, daemon=True,
+                               name="cinder-cmd-watch")
+    watcher.start()
     assert proc.stdout is not None
     try:
         while True:
             line = proc.stdout.readline()
             if line:
                 job.log(line.rstrip("\n"))
+            if stop["flag"]:
+                job.log(stop["text"])
+                return int(stop["code"])
             if job.cancel_event.is_set():
                 _kill(proc)
                 job.log("!terminated")

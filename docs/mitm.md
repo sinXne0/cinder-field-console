@@ -154,7 +154,9 @@ client goes next.
 - starts two `arpspoof` processes:
   - target → gateway, telling the target this device is the gateway;
   - gateway → target, telling the gateway this device is the target;
-- with capture on, starts `tcpdump -i IFACE -n -s 0 -U -w loot/mitm/capture-*.pcap`;
+- with capture on, starts `tcpdump -i IFACE -n -s 0 -U -w loot/mitm/capture-*.pcap`,
+  capped at 256 MB of pcap; reaching the cap stops only the capture,
+  poisoning and the live feed continue;
 - starts a second `tcpdump -i IFACE -n -l -q -t host TARGET` whose output feeds
   the live traffic screen and `traffic-<stamp>.log`;
 - with harvest on, starts `dsniff -c` and `urlsnarf` and tee their output to the
@@ -176,7 +178,7 @@ Everything stays under `/var/lib/cinder/loot/mitm`:
 | File | Contents |
 |---|---|
 | `mitm-<stamp>.log` | commands, endpoints, forwarding changes, stop reason |
-| `capture-<stamp>.pcap` | forwarded traffic when capture is on |
+| `capture-<stamp>.pcap` | forwarded traffic when capture is on (capped at 256 MB) |
 | `traffic-<stamp>.log` | line summary of the live feed, plain text |
 | `harvest-<stamp>.log` | dsniff logins and urlsnarf HTTP lines, plain text |
 | `dns-<stamp>.log` | dnsspoof output when DNS spoof is on |
@@ -215,6 +217,7 @@ keep both actions inside scope.
 | target and gateway lose connectivity | stop the session; forwarding is restored |
 | `processes stopped unexpectedly` | read the session log under `loot/mitm`; the interface or adapter probably went away |
 | capture is off | `tcpdump` is missing or the toggle is off |
+| capture stopped early | the 256 MB cap was reached; the pcap is kept and the log records the size |
 | live traffic is empty | the pair may be idle; also check that `tcpdump` is installed and the target is actually sending IPv4 |
 | harvest feed is empty | no cleartext protocol has been used yet; `dsniff`/`urlsnarf` may be missing |
 | harvest hits is empty | nothing parsed yet; refresh after traffic, or check the raw feed |
@@ -233,6 +236,8 @@ keep both actions inside scope.
 - `urlsnarf` cannot be scoped by BPF; Cinder filters its output to the target
   client address instead, so unrelated LAN URLs are never shown or logged.
 - `dnsspoof` only answers plain DNS; DoH, DoT and cached answers bypass it.
+- The pcap capture is capped at 256 MB. A longer engagement needs multiple
+  sessions or an external capture; the cap protects the SD card.
 - Capture intel is heuristic: it aggregates tshark fields and does not decrypt
   TLS, identify applications, or prove that a host is the real owner of a name.
 - The command construction, parsing, lifecycle and recovery paths are

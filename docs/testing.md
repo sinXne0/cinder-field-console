@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | not installed on the host; the image provides it |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **388 passed, 0 failed**.
+Result: **395 passed, 0 failed**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 388 tests cover
+### What the 395 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -243,9 +243,10 @@ Static check:
 | `tests/test_loot.py` | 7 | Loot listing/summary scoping, text/binary preview, outside/symlink refusal, guarded delete, loot screen and System entry |
 | `tests/test_background.py` | 6 | ARASAKA rain pixels, background toggle, 5 fps active, idle slowdown, low-battery/reduced-motion freeze and static caching |
 | `tests/test_wifiscan.py` | 2 | Shared scanner per interface and owner reference counting |
-| `tests/test_packaging.py` | 9 | Tune/post-update scripts executable, bytecode enabled, log-retention cap, no CPU-governor changes, 88XXau driver preference, packaged Kali XFCE/ZeroDesk setup and first-boot Wi-Fi portal |
-| `tests/test_lanops.py` | 8 | Ethernet status/IP/gateway parsing, wired command lines for arp-scan/nmap/SMB/Responder/tcpdump, NetExec credential/exec/upload commands, password redaction, LAN loot directory creation, and the **Poison a host** handoff to a prefilled MITM console |
-| `tests/test_mitm.py` | 28 | Both-direction `arpspoof` argv, tcpdump capture and live-traffic argv/filter parsing, IPv4 neighbor filtering/order, interface eligibility, start/stop with forwarding restore, live-feed reading/log/clear, cleartext harvest argv and target-filtered URL parsing, DNS hosts/wildcard expansion, DNS spoof argv and scoped-answer rejection, selective traffic-filter restart, identical/off-subnet/unresolved endpoint rejection, crash-recovery state, MITM home card, handoff prefill, harvest-hits screen/list/export, and the capture-intel pcap picker |
+| `tests/test_packaging.py` | 10 | Tune/post-update scripts executable, bytecode enabled, log-retention cap, no CPU-governor changes, 88XXau driver preference, packaged Kali XFCE/ZeroDesk setup, first-boot Wi-Fi portal, and releasing the build date from `version.py` |
+| `tests/test_lanops.py` | 9 | Ethernet status/IP/gateway parsing, wired command lines for arp-scan/nmap/SMB/Responder/tcpdump, NetExec credential/exec/upload commands, password redaction, LAN loot directory creation, the **Poison a host** handoff to a prefilled MITM console, and the packet-capture size cap |
+| `tests/test_mitm.py` | 29 | Both-direction `arpspoof` argv, tcpdump capture and live-traffic argv/filter parsing, IPv4 neighbor filtering/order, interface eligibility, start/stop with forwarding restore, live-feed reading/log/clear, cleartext harvest argv and target-filtered URL parsing, DNS hosts/wildcard expansion, DNS spoof argv and scoped-answer rejection, selective traffic-filter restart, identical/off-subnet/unresolved endpoint rejection, crash-recovery state, MITM home card, handoff prefill, harvest-hits screen/list/export, the capture-intel pcap picker, and the capture size guard |
+| `tests/test_jobs.py` | 4 | Streaming output, silent-command timeout, pre-start cancel, and the output-file size cap watchdog |
 | `tests/test_capture_intel.py` | 7 | tshark field argv, DNS/SNI/HTTP/JA3 aggregation, URL construction, summary formatting, loot-scoped pcap listing and rejection, and private `intel-*.json` output from a fake tshark process |
 | `tests/test_hits.py` | 7 | `USER`/`PASS` pairing, urlsnarf dedupe/counts, target filtering, pending-user reset on a new connection, HTTP Basic and URL userinfo decoding, private `hits-*.json` export, and per-hit detail lines |
 | `tests/test_store.py` | 4 | Store catalog normalization, installed/update/size detail text, the simulator catalog, and launching the stock AppStore |

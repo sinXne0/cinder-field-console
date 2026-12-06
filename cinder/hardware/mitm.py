@@ -31,6 +31,8 @@ from .capability import run, tool
 
 REQUIRED = ("arpspoof",)
 OPTIONAL = ("tcpdump", "dsniff", "urlsnarf", "dnsspoof", "tshark")
+CAPTURE_LIMIT_BYTES = 256 * 1024 * 1024
+CAPTURE_CHECK_SECONDS = 1.0
 MAC_RE = re.compile(r"^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$")
 _VIRTUAL = ("lo", "docker", "br-", "veth", "virbr", "tailscale", "tun", "tap",
             "zt", "wg", "dummy")
@@ -465,6 +467,10 @@ class Session:
     gateway_mac: str = ""
     capture: bool = False
     capture_path: str = ""
+    capture_proc: object = field(default=None, repr=False)
+    capture_thread: object = field(default=None, repr=False)
+    capture_stop: object = field(default_factory=threading.Event, repr=False)
+    capture_capped: bool = False
     log_path: str = ""
     previous_forward: str = "0"
     started: float = 0.0
@@ -577,6 +583,13 @@ HARVEST_READ_BYTES = 2 * 1024 * 1024
 HARVEST_READ_LINES = 4000
 
 
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def harvest_files(paths) -> list[Path]:
     """Harvest logs under loot, newest first."""
     root = loot_dir(paths)
@@ -585,7 +598,7 @@ def harvest_files(paths) -> list[Path]:
                 if path.is_file() and not path.is_symlink()]
     except OSError:
         return []
-    rows.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+    rows.sort(key=_mtime, reverse=True)
     return rows
 
 
@@ -654,6 +667,40 @@ def _stop_proc(proc, timeout: float = 2.0) -> None:
             proc.kill()
         except Exception:
             pass
+
+
+def _log_line(sess: Session, text: str) -> None:
+    """Append one line to the session log from a helper thread."""
+    if not sess.log_path:
+        return
+    try:
+        with Path(sess.log_path).open("a", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+    except OSError:
+        pass
+
+
+def _capture_guard(sess: Session) -> None:
+    """Stop only the pcap capture when it reaches the size cap.
+
+    Poisoning and the live feed keep running; the cap protects the SD card on
+    a busy or long session and is reported in the status lines.
+    """
+    while not sess.capture_stop.wait(CAPTURE_CHECK_SECONDS):
+        proc = sess.capture_proc
+        if not sess.running or proc is None or proc.poll() is not None:
+            return
+        try:
+            size = Path(sess.capture_path).stat().st_size
+        except OSError:
+            continue
+        if size < CAPTURE_LIMIT_BYTES:
+            continue
+        _stop_proc(proc)
+        sess.capture_capped = True
+        _log_line(sess, f"# capture stopped at {size} bytes "
+                        f"(cap {CAPTURE_LIMIT_BYTES} bytes)")
+        return
 
 
 def set_traffic_filter(expression: str) -> str:
@@ -842,7 +889,13 @@ def start(paths, iface: str, target: str, gw: str,
                 argv = capture_argv(iface, Path(sess.capture_path))
                 handle.write("$ " + " ".join(argv) + "\n")
                 handle.flush()
-                sess.procs.append(_spawn(argv, handle))
+                proc = _spawn(argv, handle)
+                sess.procs.append(proc)
+                sess.capture_proc = proc
+                sess.capture_thread = threading.Thread(
+                    target=_capture_guard, args=(sess,), daemon=True,
+                    name="cinder-mitm-capture-guard")
+                sess.capture_thread.start()
             if use_traffic:
                 argv = traffic_argv(iface, sess.traffic_filter)
                 handle.write("$ " + " ".join(argv) + "\n")
@@ -947,6 +1000,7 @@ def start(paths, iface: str, target: str, gw: str,
 
 
 def _teardown(sess: Session, reason: str = "") -> None:
+    sess.capture_stop.set()
     for proc in sess.procs:
         try:
             proc.terminate()
@@ -963,6 +1017,11 @@ def _teardown(sess: Session, reason: str = "") -> None:
             except Exception:
                 pass
     sess.procs = []
+    sess.capture_proc = None
+    guard = sess.capture_thread
+    if guard is not None:
+        guard.join(timeout=2)
+        sess.capture_thread = None
     _stop_proc(sess.traffic_proc)
     sess.traffic_proc = None
     thread = sess.traffic_thread
@@ -1046,6 +1105,10 @@ def status_lines(paths=None) -> list[str]:
                 pass
             rows.append(f"capture    {sess.capture_path}")
             rows.append(f"size       {size} bytes")
+            if sess.capture_capped:
+                rows.append(
+                    f"cap        reached · stopped at "
+                    f"{CAPTURE_LIMIT_BYTES // (1024 * 1024)} MB")
         else:
             rows.append("capture    off")
         alive = [proc for proc in sess.procs if proc.poll() is None]

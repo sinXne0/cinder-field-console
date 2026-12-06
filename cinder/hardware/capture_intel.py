@@ -67,7 +67,14 @@ def captures(paths) -> list[Path]:
                 continue
     except OSError:
         return []
-    rows.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+
+    def mtime(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    rows.sort(key=mtime, reverse=True)
     return rows
 
 

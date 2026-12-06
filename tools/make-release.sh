@@ -15,6 +15,8 @@ if [ -z "$VERSION" ]; then
     echo "make-release: could not read version from cinder/version.py" >&2
     exit 1
 fi
+BUILD_DATE=$(sed -n 's/^BUILD_DATE = "\(.*\)"/\1/p' cinder/version.py)
+[ -n "$BUILD_DATE" ] || BUILD_DATE=$(date +%F)
 
 OUT="$ROOT/build/release"
 mkdir -p "$OUT"
@@ -41,7 +43,7 @@ cat > "$OUT/version.json" <<EOF
 {
   "product": "cinder",
   "version": "$VERSION",
-  "build_date": "$(date +%F)",
+  "build_date": "$BUILD_DATE",
   "channel": "stable",
   "artifact": "$TARBALL",
   "sha256": "$SHA256",

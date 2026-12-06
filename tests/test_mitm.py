@@ -557,3 +557,27 @@ def test_intel_screen_lists_loot_captures(monkeypatch, tmp_path):
     assert "capture-9.pcap" in labels
     assert "Analyze newest" in labels
 
+
+def test_capture_guard_stops_only_the_capture_at_the_cap(monkeypatch, tmp_path):
+    import threading
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(mitm, "CAPTURE_CHECK_SECONDS", 0.01)
+    monkeypatch.setattr(mitm, "CAPTURE_LIMIT_BYTES", 10)
+    path = tmp_path / "capture-1.pcap"
+    path.write_bytes(b"x" * 64)
+    log = tmp_path / "mitm.log"
+    proc = FakeProc(100, ["tcpdump"])
+    sess = SimpleNamespace(
+        capture_stop=threading.Event(), running=True, capture_proc=proc,
+        capture_path=str(path), capture_capped=False, log_path=str(log))
+
+    worker = threading.Thread(target=mitm._capture_guard, args=(sess,))
+    worker.start()
+    worker.join(timeout=3)
+
+    assert worker.is_alive() is False
+    assert sess.capture_capped is True
+    assert proc.terminated is True
+    assert "capture stopped" in log.read_text(encoding="utf-8")
+

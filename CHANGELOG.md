@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.38.1 — 2026-12-06
+
+### Fixed
+
+- **Silent commands could outlive their timeout.** `stream_command` only
+  checked cancel/timeout after `readline()`, so a silent child such as
+  `tcpdump -w` ignored the UI timeout and kept writing. A watchdog thread now
+  enforces cancel, timeout and an optional output-file size cap even when the
+  child produces no stdout.
+- **LAN Ops packet capture can no longer grow without bound.** Captures stop at
+  256 MB (or the requested duration) and the partial pcap is kept.
+- **MITM pcap capture is capped at 256 MB.** Reaching the cap stops only the
+  capture; poisoning and the live feed continue, and the log/status report the
+  cap.
+- **Release `build_date` now comes from `cinder/version.py`** instead of the
+  host clock, so the OTA manifest matches Settings and the source tree.
+- **Loot listings tolerate files disappearing mid-refresh** in
+  `capture_intel.captures()` and `mitm.harvest_files()`.
+- Test deprecation warnings: Pillow `getdata` was replaced with `tobytes()`, and
+  the Python fork-with-threads warning is filtered for the test run.
+
+### Added
+
+- `tests/test_jobs.py` covers silent-command timeout, cancel, output streaming
+  and the size cap. Packaging, LAN Ops and MITM tests cover the new guards.
+
 ## 0.38.0 — 2026-12-06
 
 ### Added
