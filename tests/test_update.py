@@ -71,14 +71,22 @@ def test_prune_downloads_keeps_newest(tmp_path):
 def test_prune_backups_keeps_newest(tmp_path):
     root = tmp_path / "cinder"
     root.mkdir()
-    for index, name in enumerate(("cinder-backup-a", "cinder-backup-b",
-                                  "cinder-backup-c")):
+    names = ("cinder-backup-20260101-000000",
+             "cinder-backup-20260102-000000",
+             "cinder-backup-20260103-000000")
+    for index, name in enumerate(names):
         path = tmp_path / name
         path.mkdir()
-        os.utime(path, (index, index))
+        # copytree preserves the source tree metadata, so a fresh backup can
+        # look older than the install it replaces.  Names must decide.
+        stamp = len(names) - index
+        os.utime(path, (stamp, stamp))
     removed = update.prune_backups(root, keep=1)
     assert len(removed) == 2
-    assert update.latest_backup(root).name == "cinder-backup-c"
+    assert not (tmp_path / names[0]).exists()
+    assert not (tmp_path / names[1]).exists()
+    assert (tmp_path / names[2]).is_dir()
+    assert update.latest_backup(root).name == names[2]
 
 
 def test_restore_replaces_tree(tmp_path):

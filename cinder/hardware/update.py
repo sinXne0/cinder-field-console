@@ -126,10 +126,20 @@ def restore(backup: Path, root: Path) -> None:
     _restore(backup, root)
 
 
+def _backups(root: Path) -> list[Path]:
+    """Backup directories ordered oldest to newest by timestamped name.
+
+    Directory mtimes are unreliable here: ``copytree`` preserves the source
+    tree's metadata, so a fresh backup can look older than the install it
+    replaces.  Names are ``<root>-backup-YYYYMMDD-HHMMSS`` and sort correctly.
+    """
+    return sorted(root.parent.glob(f"{root.name}-backup-*"),
+                  key=lambda path: path.name)
+
+
 def latest_backup(root: Path) -> Path | None:
     """Newest ``<root>-backup-*`` directory beside the install, if any."""
-    backups = sorted(root.parent.glob(f"{root.name}-backup-*"),
-                     key=lambda path: path.stat().st_mtime)
+    backups = _backups(root)
     return backups[-1] if backups else None
 
 
@@ -152,8 +162,7 @@ def prune_downloads(dest_dir: Path, keep: int = 2) -> list[Path]:
 def prune_backups(root: Path, keep: int = 1) -> list[Path]:
     """Keep only the newest ``keep`` install backups."""
     keep = max(1, keep)
-    backups = sorted(root.parent.glob(f"{root.name}-backup-*"),
-                     key=lambda path: path.stat().st_mtime)
+    backups = _backups(root)
     removed: list[Path] = []
     for old in backups[:-keep]:
         try:

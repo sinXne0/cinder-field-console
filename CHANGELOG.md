@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.38.2 — 2026-12-06
+
+### Fixed
+
+- **Update backups are ordered by timestamped name, not directory mtime.**
+  `copytree` preserves the source tree's metadata, so a freshly created backup
+  could sort older than backups it replaces. `latest_backup()` could therefore
+  offer a stale rollback, and `prune_backups()` could delete the newest backup
+  and keep an obsolete one. Backups now sort by their
+  `<name>-backup-YYYYMMDD-HHMMSS` name, and the regression test contradicts
+  the mtimes on purpose.
+
 ## 0.38.1 — 2026-12-06
 
 ### Fixed
