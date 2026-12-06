@@ -6,7 +6,7 @@ from cinder.hardware import lanops
 
 
 def test_status_without_interface(monkeypatch):
-    monkeypatch.setattr(lanops, "ethernet_ifaces", lambda: [])
+    monkeypatch.setattr(lanops, "ethernet_ifaces", list)
     st = lanops.status()
     assert st["name"] == ""
     assert st["carrier"] is False
@@ -99,3 +99,59 @@ def test_nxc_upload_and_redaction():
     shown = lanops._shown(argv, ["hunter2"])
     assert "hunter2" not in shown
     assert "***" in shown
+
+
+def test_poison_a_host_hands_off_prefilled_to_mitm(monkeypatch, tmp_path):
+    from cinder.app import App
+    from cinder.hardware import capture_intel
+    from cinder.hardware import mitm as mitm_hw
+    from cinder.screens.lanops import LanOpsScreen
+    from cinder.screens.mitm import MitmScreen, MitmTargetsScreen
+
+    status = {
+        "name": "eth0", "carrier": True, "ipv4": "192.168.50.10",
+        "cidr": "192.168.50.10/24", "network": "192.168.50.0/24",
+        "gateway": "192.168.50.1", "default": True,
+        "detail": "eth0 192.168.50.10/24",
+    }
+    monkeypatch.setattr(lanops, "status", lambda name=None: dict(status))
+    monkeypatch.setattr(lanops, "available", lambda: {
+        name: True for name in lanops.TOOLS})
+    monkeypatch.setattr(mitm_hw, "neighbors", lambda iface: [
+        {"ip": "192.168.50.77", "mac": "aa:bb:cc:dd:ee:77", "state": "REACHABLE"},
+    ])
+    monkeypatch.setattr(mitm_hw, "interfaces", lambda: [{
+        "name": "eth0", "ipv4": "192.168.50.10", "prefix": 24,
+        "cidr": "192.168.50.10/24", "mac": "aa:bb:cc:dd:ee:10",
+        "carrier": True, "wireless": False, "default": True,
+    }])
+    monkeypatch.setattr(mitm_hw, "gateway", lambda iface: "192.168.50.1")
+    monkeypatch.setattr(mitm_hw, "interface", lambda name: {
+        "ipv4": "192.168.50.10", "cidr": "192.168.50.10/24", "carrier": True})
+    monkeypatch.setattr(mitm_hw, "mac_for",
+                        lambda iface, ip: "aa:bb:cc:dd:ee:77")
+    monkeypatch.setattr(mitm_hw, "available", lambda: {
+        name: True for name in
+        ("arpspoof", "tcpdump", "dsniff", "urlsnarf", "dnsspoof", "tshark")})
+    monkeypatch.setattr(mitm_hw, "harvest_files", lambda paths: [])
+    monkeypatch.setattr(capture_intel, "captures", lambda paths: [])
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        screen = LanOpsScreen(app)
+        app.push(screen)
+        poison = next(item for item in screen.all_items
+                      if item.label == "Poison a host")
+        assert poison.enabled is True
+        screen.on_activate(poison)
+        assert isinstance(app.screen, MitmTargetsScreen)
+        assert app.screen.title == "Poison target"
+        host = next(item for item in app.screen.all_items
+                    if item.data == "192.168.50.77")
+        app.screen.on_activate(host)
+        assert isinstance(app.screen, MitmScreen)
+        assert app.screen.target == "192.168.50.77"
+        assert app.screen.iface == "eth0"
+        assert app.screen.gateway == "192.168.50.1"
+    finally:
+        app.shutdown()

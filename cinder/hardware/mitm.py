@@ -30,7 +30,7 @@ from pathlib import Path
 from .capability import run, tool
 
 REQUIRED = ("arpspoof",)
-OPTIONAL = ("tcpdump", "dsniff", "urlsnarf", "dnsspoof")
+OPTIONAL = ("tcpdump", "dsniff", "urlsnarf", "dnsspoof", "tshark")
 MAC_RE = re.compile(r"^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$")
 _VIRTUAL = ("lo", "docker", "br-", "veth", "virbr", "tailscale", "tun", "tap",
             "zt", "wg", "dummy")
@@ -571,6 +571,63 @@ def harvest_clear() -> None:
     sess = _SESSION
     if sess is not None and sess.harvest_feed is not None:
         sess.harvest_feed.clear()
+
+
+HARVEST_READ_BYTES = 2 * 1024 * 1024
+HARVEST_READ_LINES = 4000
+
+
+def harvest_files(paths) -> list[Path]:
+    """Harvest logs under loot, newest first."""
+    root = loot_dir(paths)
+    try:
+        rows = [path for path in root.glob("harvest-*.log")
+                if path.is_file() and not path.is_symlink()]
+    except OSError:
+        return []
+    rows.sort(key=lambda path: path.stat().st_mtime, reverse=True)
+    return rows
+
+
+def harvest_text(paths, limit: int = HARVEST_READ_LINES) -> tuple[list[str], str]:
+    """Complete harvest text for triage, preferring the live session log.
+
+    The bounded on-screen feed is appended when the log has not been flushed
+    yet, without duplicating the lines already present at the tail.
+    """
+    sess = _SESSION
+    path = ""
+    if (sess is not None and sess.harvest_saved
+            and Path(sess.harvest_saved).is_file()):
+        path = sess.harvest_saved
+    if not path:
+        rows = harvest_files(paths)
+        if rows:
+            path = str(rows[0])
+    lines: list[str] = []
+    if path:
+        try:
+            file = Path(path)
+            size = file.stat().st_size
+            with file.open("rb") as handle:
+                if size > HARVEST_READ_BYTES:
+                    handle.seek(size - HARVEST_READ_BYTES)
+                    handle.readline()  # drop the partial first line
+                lines = handle.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            lines = []
+    if sess is not None and sess.harvest_feed is not None and path == sess.harvest_saved:
+        feed = sess.harvest_feed.snapshot()
+        if feed:
+            overlap = 0
+            for count in range(min(len(lines), len(feed)), 0, -1):
+                if lines[-count:] == feed[:count]:
+                    overlap = count
+                    break
+            lines += feed[overlap:]
+    if not lines and sess is not None and sess.harvest_feed is not None:
+        lines = sess.harvest_feed.snapshot()
+    return lines[-limit:], path
 
 
 def _dns_summary(sess: "Session | None") -> str:

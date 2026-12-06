@@ -33,6 +33,11 @@ class LanOpsScreen(ListScreen):
                      enabled=link and bool(target) and tools["arp-scan"],
                      reason=reason or ("" if tools["arp-scan"] else "arp-scan missing"),
                      icon="net", data={"active": True}),
+            MenuItem("Poison a host", "hand off to the MITM console",
+                     status="available" if link and st["ipv4"] else "unavailable",
+                     enabled=link and bool(st["ipv4"]),
+                     reason=reason or ("" if st["ipv4"] else "no IPv4 address"),
+                     icon="shield", data={"poison": True}),
             MenuItem("Port scan", "nmap top 200 ports",
                      status="available" if link and tools["nmap"] else "unavailable",
                      enabled=link and tools["nmap"],
@@ -100,6 +105,9 @@ class LanOpsScreen(ListScreen):
             self.app.push(TextScreen(self.app, "LAN Ops safety", SAFETY,
                                      "Network / LAN Ops"))
             return
+        if data.get("poison"):
+            self._poison(st)
+            return
         if data.get("analyze"):
             self._analyze(st)
             return
@@ -121,6 +129,23 @@ class LanOpsScreen(ListScreen):
             self._responder(st)
         elif item.label == "Packet capture":
             self._capture(st)
+
+    def _poison(self, st: dict) -> None:
+        from .mitm import MitmScreen, MitmTargetsScreen
+
+        iface = st["name"]
+        gateway = st["gateway"]
+
+        def pick(ip: str) -> None:
+            # Replace the picker so Back returns to LAN Ops, not the list.
+            self.app.back()
+            self.app.push(MitmScreen(self.app, target=ip, iface=iface,
+                                     gateway=gateway))
+
+        self.app.push(MitmTargetsScreen(
+            self.app, iface, pick, title="Poison target",
+            breadcrumb="Network / LAN Ops / Poison",
+            subtitle=f"Pick a host on {iface} to hand to the MITM console."))
 
     def _discover(self, st: dict) -> None:
         target = st["cidr"] or st["network"]

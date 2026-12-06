@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import ipaddress
+import time
 
-from ..hardware import mitm
+from ..hardware import capture_intel, hits, loot, mitm
 from ..ui.widgets import MenuItem
 from .base import ListScreen, TextScreen
 from .loot import LootScreen
@@ -15,11 +16,11 @@ class MitmScreen(ListScreen):
     breadcrumb = "Network / MITM"
     subtitle = "ARP poison a target through its gateway. Authorized testing only."
 
-    def __init__(self, app):
+    def __init__(self, app, target: str = "", iface: str = "", gateway: str = ""):
         super().__init__(app)
-        self.iface = ""
-        self.target = ""
-        self.gateway = ""
+        self.iface = iface
+        self.target = target
+        self.gateway = gateway
         self.capture = True
         self.dns = False
         self.dns_domain = "*"
@@ -82,6 +83,9 @@ class MitmScreen(ListScreen):
             capture = "off · tcpdump missing"
         dns_ready = bool(tools.get("dnsspoof"))
         harvest_ready = bool(tools.get("dsniff") or tools.get("urlsnarf"))
+        harvest_logs = mitm.harvest_files(self.app.paths)
+        intel_ready = bool(tools.get("tshark"))
+        pcap_count = len(capture_intel.captures(self.app.paths)) if intel_ready else 0
         if running and sess is not None:
             dns_detail = (f"{sess.dns_domains} -> {sess.dns_ip}"
                           if sess.dns else "off")
@@ -145,6 +149,19 @@ class MitmScreen(ListScreen):
                      enabled=bool(running and sess and sess.harvest),
                      reason="" if running and sess and sess.harvest
                      else "no harvest feed",
+                     icon="logs"),
+            MenuItem("Harvest hits",
+                     (f"{len(harvest_logs)} log(s) · search creds and URLs"
+                      if harvest_logs else "search creds and URLs"),
+                     status="available" if (harvest_ready or harvest_logs)
+                     else "degraded",
+                     icon="shield"),
+            MenuItem("Capture intel",
+                     (f"{pcap_count} pcap(s) · DNS/SNI/HTTP/JA3"
+                      if intel_ready else "tshark missing"),
+                     status="available" if intel_ready else "unavailable",
+                     enabled=intel_ready,
+                     reason="" if intel_ready else "install tshark",
                      icon="logs"),
             MenuItem("DNS spoof", dns_detail,
                      status="available" if (not running and dns_ready)
@@ -218,6 +235,10 @@ class MitmScreen(ListScreen):
             self.app.invalidate()
         elif item.label == "Harvest feed":
             self.app.push(MitmHarvestScreen(self.app))
+        elif item.label == "Harvest hits":
+            self.app.push(MitmHitsScreen(self.app))
+        elif item.label == "Capture intel":
+            self.app.push(MitmIntelScreen(self.app))
         elif item.label == "DNS spoof":
             if mitm.running():
                 self.app.toast("Stop the session to change DNS spoof")
@@ -417,10 +438,17 @@ class MitmTargetsScreen(ListScreen):
     breadcrumb = "Network / MITM / Target"
     subtitle = "Hosts already in the ARP table; discover first if empty."
 
-    def __init__(self, app, iface: str, on_pick):
+    def __init__(self, app, iface: str, on_pick, title: str = "",
+                 breadcrumb: str = "", subtitle: str = ""):
         super().__init__(app)
         self.iface = iface
         self.on_pick = on_pick
+        if title:
+            self.title = title
+        if breadcrumb:
+            self.breadcrumb = breadcrumb
+        if subtitle:
+            self.subtitle = subtitle
         self._build()
 
     def _build(self) -> None:
@@ -448,7 +476,8 @@ class MitmTargetsScreen(ListScreen):
                             max_len=15)
             return
         self.on_pick(str(item.data))
-        self.app.back()
+        if self.app.screen is self:
+            self.app.back()
 
     def _manual(self, text: str) -> None:
         value = text.strip()
@@ -458,7 +487,8 @@ class MitmTargetsScreen(ListScreen):
             self.app.toast("enter an IPv4 address")
             return
         self.on_pick(value)
-        self.app.back()
+        if self.app.screen is self:
+            self.app.back()
 
 
 class MitmNeighborsScreen(ListScreen):
@@ -693,6 +723,181 @@ class MitmHarvestScreen(TextScreen):
         return super().on_key(event)
 
 
+class MitmIntelScreen(ListScreen):
+    """Pick a loot pcap and extract DNS/SNI/HTTP/JA3 intelligence from it."""
+
+    title = "Capture intel"
+    breadcrumb = "Network / MITM / Intel"
+    subtitle = "tshark reads a loot pcap; nothing is decrypted or sent."
+    empty_text = "No pcap yet. Start a session with capture on."
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        rows = capture_intel.captures(self.app.paths)
+        sess = mitm.session()
+        live = sess.capture_path if sess and sess.running else ""
+        items = []
+        for path in rows:
+            try:
+                size = loot.size_text(path.stat().st_size)
+                changed = time.strftime("%m-%d %H:%M",
+                                        time.localtime(path.stat().st_mtime))
+            except OSError:
+                size = "?"
+                changed = "?"
+            detail = f"{size} · {changed}"
+            if live and str(path) == live:
+                detail += " · live"
+            items.append(MenuItem(path.name, detail, status="available",
+                                  icon="ir", data=path))
+        if not items:
+            items.append(MenuItem("No captures", "start a session with capture on",
+                                  status="degraded", enabled=False,
+                                  reason="empty loot", icon="logs"))
+        items.append(MenuItem("Analyze newest", "most recent pcap",
+                              status="available" if rows else "degraded",
+                              enabled=bool(rows),
+                              reason="" if rows else "no pcap in loot",
+                              icon="ir", data="__newest"))
+        items.append(MenuItem("Refresh", "rescan loot/mitm", status="available",
+                              icon="logs", data="__refresh"))
+        self.subtitle = (f"{len(rows)} capture(s) · tshark "
+                         f"{'ready' if capture_intel.available() else 'missing'}")
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        if item.data == "__refresh":
+            self.refresh()
+            return
+        if item.data == "__newest":
+            rows = capture_intel.captures(self.app.paths)
+            if not rows:
+                self.app.toast("No pcap in loot")
+                return
+            path = rows[0]
+        else:
+            path = item.data
+        self._analyze(path)
+
+    def _analyze(self, path) -> None:
+        self.start(
+            "Capture intel",
+            lambda job: capture_intel.analyze(job, path, self.app.paths),
+            self._done, timeout=125,
+        )
+
+    def _done(self, result) -> None:
+        if result is None:
+            return
+        self.app.log.event("mitm", "intel", detail=str(result.get("file", "")))
+        self.app.push(MitmIntelResultScreen(self.app, result))
+
+
+class MitmIntelResultScreen(TextScreen):
+    """Readable summary of one capture-intel pass."""
+
+    def __init__(self, app, result: dict):
+        super().__init__(app, "Capture intel",
+                         capture_intel.format_lines(result, limit=40),
+                         "Network / MITM / Intel")
+        self.result = result
+
+    def hints(self):
+        return [("up/down", "Scroll"), ("l", "Loot"), ("esc", "Back")]
+
+    def on_key(self, event) -> bool:
+        if event.key == "l":
+            self.app.push(LootScreen(self.app))
+            return True
+        return super().on_key(event)
+
+
+class MitmHitsScreen(ListScreen):
+    """Deduplicated cleartext credentials and HTTP requests."""
+
+    title = "Harvest hits"
+    breadcrumb = "Network / MITM / Hits"
+    subtitle = "Cleartext logins and HTTP requests, local only."
+    empty_text = "No hits yet. Start a session with harvest on."
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.result = hits.Hits()
+        self.source = ""
+        self.target = ""
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        lines, source = mitm.harvest_text(self.app.paths)
+        sess = mitm.session()
+        self.target = sess.target_ip if sess else ""
+        self.result = hits.parse(lines, target=self.target)
+        self.source = source
+        items = []
+        for index, cred in enumerate(self.result.credentials):
+            detail = " · ".join(part for part in (
+                cred.protocol or "login",
+                cred.endpoint,
+                f"x{cred.count}" if cred.count > 1 else "",
+            ) if part)
+            items.append(MenuItem(f"{cred.user}:{cred.password}", detail,
+                                  status="available", icon="shield",
+                                  data=("cred", index)))
+        for index, url in enumerate(self.result.urls):
+            detail = " · ".join(part for part in (
+                url.client,
+                url.host,
+                f"x{url.count}" if url.count > 1 else "",
+            ) if part)
+            items.append(MenuItem(f"{url.method} {url.url}", detail,
+                                  status="available", icon="net",
+                                  data=("url", index)))
+        has_hits = bool(items)
+        if not items:
+            items.append(MenuItem("No hits",
+                                  "cleartext logins and HTTP URLs appear here",
+                                  status="degraded", enabled=False,
+                                  reason="nothing parsed", icon="logs"))
+        items.append(MenuItem("Raw harvest feed",
+                              source or "no harvest log",
+                              status="available", icon="logs",
+                              data=("raw", 0)))
+        items.append(MenuItem("Export hits JSON", "write triage under loot",
+                              status="available" if has_hits else "degraded",
+                              enabled=has_hits,
+                              reason="" if has_hits else "nothing to export",
+                              icon="code", data=("save", 0)))
+        if has_hits:
+            name = source.rsplit("/", 1)[-1] if source else "live feed"
+            self.subtitle = f"{hits.summary(self.result)} · {name}"
+        else:
+            self.subtitle = "No harvest log or hits yet."
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        kind, index = item.data if isinstance(item.data, tuple) else ("", 0)
+        if kind == "raw":
+            self.app.push(MitmHarvestScreen(self.app))
+            return
+        if kind == "save":
+            try:
+                path = hits.save(self.app.paths, self.result, self.target)
+            except OSError as exc:
+                self.app.toast(f"Export failed: {exc}")
+                return
+            self.app.log.event("mitm", "hits", detail=str(path))
+            self.app.toast(f"Saved {path.name}")
+            return
+        if kind in ("cred", "url"):
+            lines = hits.detail_lines(self.result, kind, index)
+            self.app.push(TextScreen(self.app, "Hit detail", lines,
+                                     "Network / MITM / Hits"))
+
+
 SAFETY = [
     "# active attack",
     "ARP poisoning tells the target that",
@@ -725,6 +930,18 @@ SAFETY = [
     "dnsspoof forges A replies so chosen",
     "domains resolve to the answer IP.",
     "Wildcards such as * are allowed.",
+    "",
+    "# capture intel",
+    "tshark reads a loot pcap for DNS,",
+    "TLS SNI, HTTP hosts and JA3. It is",
+    "passive and local; nothing is",
+    "decrypted or uploaded.",
+    "",
+    "# harvest hits",
+    "dsniff and urlsnarf text is parsed",
+    "into credentials and URLs with",
+    "counts. The JSON export stays under",
+    "loot/mitm and is mode 0600.",
     "",
     "# authorization",
     "Targets must be inside Settings -> Scope",

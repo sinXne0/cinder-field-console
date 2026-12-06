@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.38.0 — 2026-12-06
+
+### Added
+
+- **Harvest hits** in the MITM Console. The raw `dsniff`/`urlsnarf` text is
+  parsed into deduplicated credentials and HTTP requests with user/password,
+  protocol, client/server endpoint, host and seen count. HTTP Basic logins and
+  URL userinfo are decoded; entries for other clients are dropped when the
+  target is known. Select a hit for detail or export `hits-<stamp>.json` under
+  loot (mode `0600`).
+- **Capture intel** in the MITM Console. Pick a pcap under `loot/mitm` and a
+  passive `tshark` pass extracts DNS names, TLS SNI, HTTP hosts/requests and
+  JA3/JA3S fingerprints, grouped by client. The result is written to
+  `intel-<stamp>.json` (mode `0600`) and shown as a scrollable summary; no
+  traffic is generated or decrypted.
+- **LAN Ops → Poison a host** hands an ARP neighbor, the wired interface and its
+  gateway to the MITM Console with the target prefilled, then removes the
+  picker so Back returns to LAN Ops.
+- `tests/test_capture_intel.py`, `tests/test_hits.py` and new MITM/LAN Ops
+  screen tests cover parsing, scoping, private export and the handoff.
+
+### Changed
+
+- `tshark` is now an optional MITM capability and is listed in the menu only
+  when present.
+- The MITM menu and safety screen document harvest triage, capture intel and
+  the LAN Ops handoff.
+- `docs/mitm.md`, `docs/compatibility.md`, `docs/testing.md` and `README.md`
+  describe the new triage and intel paths.
+
+### Notes
+
+- Capture intel is heuristic: it summarizes tshark fields and does not identify
+  applications or prove ownership of a hostname.
+- Harvest hits and capture intel stay local and mode `0600`; nothing is
+  uploaded.
+
 ## 0.37.0 — 2026-12-06
 
 ### Added

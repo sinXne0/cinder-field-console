@@ -434,3 +434,126 @@ def test_home_has_mitm_card():
     from cinder.screens.home import MODULES
 
     assert any(row[0] == "mitm" for row in MODULES)
+
+
+def test_mitm_screen_accepts_handoff_prefill(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from cinder.hardware import capture_intel
+    from cinder.screens.mitm import MitmScreen
+
+    monkeypatch.setattr(mitm, "interfaces", lambda: [{
+        "name": "eth0", "ipv4": "10.0.0.10", "prefix": 24,
+        "cidr": "10.0.0.10/24", "mac": "aa:bb:cc:dd:ee:10",
+        "carrier": True, "wireless": False, "default": True,
+    }])
+    monkeypatch.setattr(mitm, "gateway", lambda name: "10.0.0.1")
+    monkeypatch.setattr(mitm, "interface", lambda name: {
+        "ipv4": "10.0.0.10", "cidr": "10.0.0.10/24", "carrier": True})
+    monkeypatch.setattr(mitm, "mac_for",
+                        lambda iface, ip: "aa:bb:cc:dd:ee:05")
+    monkeypatch.setattr(mitm, "available", lambda: {
+        name: True for name in
+        ("arpspoof", "tcpdump", "dsniff", "urlsnarf", "dnsspoof", "tshark")})
+    monkeypatch.setattr(mitm, "harvest_files", lambda paths: [])
+    monkeypatch.setattr(capture_intel, "captures", lambda paths: [])
+
+    class FakeApp:
+        def __init__(self):
+            self.paths = SimpleNamespace(data=tmp_path)
+            self.messages = []
+
+        def invalidate(self):
+            pass
+
+        def toast(self, text):
+            self.messages.append(text)
+
+    app = FakeApp()
+    screen = MitmScreen(app, target="10.0.0.5", iface="eth0",
+                        gateway="10.0.0.1")
+    assert (screen.iface, screen.target, screen.gateway) == (
+        "eth0", "10.0.0.5", "10.0.0.1")
+    screen.refresh()
+    labels = [item.label for item in screen.all_items]
+    assert "Harvest hits" in labels
+    assert "Capture intel" in labels
+    start = next(item for item in screen.all_items
+                 if item.label == "Start ARP poison")
+    assert start.enabled is True
+
+
+def test_hits_screen_lists_and_exports_parsed_hits(tmp_path):
+    from types import SimpleNamespace
+
+    from cinder.screens.mitm import MitmHitsScreen
+
+    paths = SimpleNamespace(data=tmp_path)
+    root = mitm.loot_dir(paths)
+    (root / "harvest-1.log").write_text(
+        "[dsniff] 10.0.0.5.50123 -> 10.0.0.1.21 (ftp)\n"
+        "[dsniff] USER bob\n"
+        "[dsniff] PASS s3cret\n"
+        '[url] 10.0.0.5 - - [05/Dec/2026:10:00:00 +0000] "GET '
+        'http://example.com/login HTTP/1.1" 200 123 "-" "x"\n',
+        encoding="utf-8")
+
+    class FakeApp:
+        def __init__(self):
+            self.paths = paths
+            self.messages = []
+            self.events = []
+            self.pushed = None
+            self.log = SimpleNamespace(
+                event=lambda *args, **kwargs: self.events.append((args, kwargs)))
+
+        def invalidate(self):
+            pass
+
+        def toast(self, text):
+            self.messages.append(text)
+
+        def push(self, screen):
+            self.pushed = screen
+
+    app = FakeApp()
+    screen = MitmHitsScreen(app)
+    screen.refresh()
+    labels = [item.label for item in screen.all_items]
+    assert "bob:s3cret" in labels
+    assert any(label.startswith("GET http://example.com/login")
+               for label in labels)
+    export = next(item for item in screen.all_items
+                  if item.label == "Export hits JSON")
+    assert export.enabled is True
+    screen.on_activate(export)
+    assert list(root.glob("hits-*.json"))
+    assert app.events
+
+
+def test_intel_screen_lists_loot_captures(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from cinder.hardware import capture_intel
+    from cinder.screens.mitm import MitmIntelScreen
+
+    monkeypatch.setattr(capture_intel, "available", lambda: True)
+    paths = SimpleNamespace(data=tmp_path)
+    (mitm.loot_dir(paths) / "capture-9.pcap").write_bytes(b"")
+
+    class FakeApp:
+        def __init__(self):
+            self.paths = paths
+
+        def invalidate(self):
+            pass
+
+        def toast(self, text):
+            pass
+
+    screen = MitmIntelScreen(FakeApp())
+    screen.refresh()
+    labels = [item.label for item in screen.all_items]
+    assert "capture-9.pcap" in labels
+    assert "Analyze newest" in labels
+

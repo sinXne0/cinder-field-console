@@ -199,7 +199,7 @@ Environment for the recorded host run:
 
 | Item | Value |
 |---|---|
-| Date | 2026-12-05 |
+| Date | 2026-12-06 |
 | Host | x86_64 Linux workstation |
 | Python | 3.13.5 |
 | pytest | 9.2.0 |
@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | not installed on the host; the image provides it |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **370 passed, 0 failed**.
+Result: **388 passed, 0 failed**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 370 tests cover
+### What the 388 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -244,8 +244,10 @@ Static check:
 | `tests/test_background.py` | 6 | ARASAKA rain pixels, background toggle, 5 fps active, idle slowdown, low-battery/reduced-motion freeze and static caching |
 | `tests/test_wifiscan.py` | 2 | Shared scanner per interface and owner reference counting |
 | `tests/test_packaging.py` | 9 | Tune/post-update scripts executable, bytecode enabled, log-retention cap, no CPU-governor changes, 88XXau driver preference, packaged Kali XFCE/ZeroDesk setup and first-boot Wi-Fi portal |
-| `tests/test_lanops.py` | 7 | Ethernet status/IP/gateway parsing, wired command lines for arp-scan/nmap/SMB/Responder/tcpdump, NetExec credential/exec/upload commands, password redaction, and LAN loot directory creation |
-| `tests/test_mitm.py` | 25 | Both-direction `arpspoof` argv, tcpdump capture and live-traffic argv/filter parsing, IPv4 neighbor filtering/order, interface eligibility, start/stop with forwarding restore, live-feed reading/log/clear, cleartext harvest argv and target-filtered URL parsing, DNS hosts/wildcard expansion, DNS spoof argv and scoped-answer rejection, selective traffic-filter restart, identical/off-subnet/unresolved endpoint rejection, crash-recovery state, MITM home card |
+| `tests/test_lanops.py` | 8 | Ethernet status/IP/gateway parsing, wired command lines for arp-scan/nmap/SMB/Responder/tcpdump, NetExec credential/exec/upload commands, password redaction, LAN loot directory creation, and the **Poison a host** handoff to a prefilled MITM console |
+| `tests/test_mitm.py` | 28 | Both-direction `arpspoof` argv, tcpdump capture and live-traffic argv/filter parsing, IPv4 neighbor filtering/order, interface eligibility, start/stop with forwarding restore, live-feed reading/log/clear, cleartext harvest argv and target-filtered URL parsing, DNS hosts/wildcard expansion, DNS spoof argv and scoped-answer rejection, selective traffic-filter restart, identical/off-subnet/unresolved endpoint rejection, crash-recovery state, MITM home card, handoff prefill, harvest-hits screen/list/export, and the capture-intel pcap picker |
+| `tests/test_capture_intel.py` | 7 | tshark field argv, DNS/SNI/HTTP/JA3 aggregation, URL construction, summary formatting, loot-scoped pcap listing and rejection, and private `intel-*.json` output from a fake tshark process |
+| `tests/test_hits.py` | 7 | `USER`/`PASS` pairing, urlsnarf dedupe/counts, target filtering, pending-user reset on a new connection, HTTP Basic and URL userinfo decoding, private `hits-*.json` export, and per-hit detail lines |
 | `tests/test_store.py` | 4 | Store catalog normalization, installed/update/size detail text, the simulator catalog, and launching the stock AppStore |
 | `tests/test_spectrum.py` | 22 | Wi-Fi channel aggregation, survey/BSS Load merge, best-channel/interference flags, channel detail, cached preview, monitor-empty managed fallback, managed default/mode toggle, monitor silence recovery, benign-error filtering, channel cursor, interactive AP list, managed warmup, RTL-SDR CSV parsing, session source/band switching, CSV+JSON export and waterfall rendering |
 | `tests/test_gpio_analyzer.py` | 11 | GPIO v1/v2 `gpioinfo` parsing, auto-pin most-active/quiet/no-pin selection, picker/auto screens, edge/frequency/duty math, start/stop, trace window and I2C output parsing |

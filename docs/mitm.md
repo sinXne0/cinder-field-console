@@ -19,12 +19,13 @@ networks you own or have written permission to test.
   without it)
 - `dsniff` and `urlsnarf` for cleartext credential/URL harvesting (optional)
 - `dnsspoof` for forged DNS answers (optional)
+- `tshark` for passive capture intelligence (optional)
 - an interface that already carries IPv4: wired Ethernet, or the internal
   Wi-Fi chip while it is a managed client
 - no monitor interface is ever used
 
 ```sh
-sudo apt install dsniff tcpdump
+sudo apt install dsniff tcpdump tshark
 ```
 
 The service runs as root, so no separate sudo step is needed from the UI.
@@ -45,6 +46,10 @@ The service runs as root, so no separate sudo step is needed from the UI.
 7. **DNS spoof** — turn on, then set **DNS domain** (a name, a list, or `*`)
    and **DNS answer** (defaults to this interface's IPv4 address).
 8. **Start ARP poison** → confirm the scope dialog → type `MITM`.
+
+From **Network → LAN Ops → Poison a host** the target/interface/gateway fields
+are prefilled from the wired link, so a discovery-to-poison flow does not
+require retyping addresses.
 
 The live screen shows the interface, target and gateway MACs, forwarding state,
 uptime, process count, traffic count, harvest count, DNS forge, capture path and
@@ -86,6 +91,45 @@ feed. `p` pauses, `c` clears the screen, and `s` stops the session.
 
 TLS is not decrypted. Only cleartext protocols and HTTP URLs are captured;
 HTTPS payloads stay opaque.
+
+## Harvest triage (hits)
+
+**Harvest hits** turns the raw `dsniff`/`urlsnarf` feed into a short, ranked
+list. It reads the newest harvest log (or the live feed if the log is still
+buffered) and:
+
+- pairs `USER`/`PASS` lines on the same connection, including a pending user
+  that is followed by the next password;
+- decodes HTTP `Authorization: Basic` logins and `user:password@host` URL
+  userinfo;
+- parses urlsnarf common-log lines into method, URL and host;
+- keeps only the poisoned target's client address when a target is known;
+- deduplicates by credential or request and shows a count and endpoint.
+
+Select a row for the full detail, or **Export hits JSON** to write
+`hits-<stamp>.json` under loot (mode `0600`). The export is local-only; nothing
+is uploaded. **Raw harvest feed** jumps back to the unfiltered live text.
+
+## Capture intel
+
+When capture is on, the pcap can be summarized without reading a binary file on
+the device. Open **Capture intel**, pick a pcap (or **Analyze newest**), and
+Cinder runs a passive `tshark` pass over that one file:
+
+| Field | Source |
+|---|---|
+| DNS names | `dns.qry.name` |
+| TLS server names | `tls.handshake.extensions_server_name` |
+| JA3 / JA3S | `tls.handshake.ja3`, `tls.handshake.ja3s` |
+| HTTP hosts | `http.host` |
+| HTTP requests | `http.request.method`, `full_uri`/`uri`, user-agent |
+| Clients | `ip.src`, grouped with the names each client used |
+
+Only pcaps under `loot/mitm` are accepted. The result is written to
+`intel-<stamp>.json` (mode `0600`) and shown as a scrollable summary with the
+top names, fingerprints, requests and clients. `tshark` reads the file; it does
+not decrypt TLS, touch the live interface, or generate traffic. Press `l` on
+the result to jump to **Loot**.
 
 ## DNS spoof
 
@@ -137,6 +181,8 @@ Everything stays under `/var/lib/cinder/loot/mitm`:
 | `harvest-<stamp>.log` | dsniff logins and urlsnarf HTTP lines, plain text |
 | `dns-<stamp>.log` | dnsspoof output when DNS spoof is on |
 | `dns-<stamp>.hosts` | hosts(5) map used for explicit DNS domains |
+| `hits-<stamp>.json` | deduplicated credentials and URLs exported from triage |
+| `intel-<stamp>.json` | DNS/SNI/HTTP/JA3 summary from one capture |
 | `state.json` | only while a session runs; used for crash recovery |
 
 Files are created mode `0600`. Open **Loot** from the MITM menu to browse them
@@ -171,6 +217,9 @@ keep both actions inside scope.
 | capture is off | `tcpdump` is missing or the toggle is off |
 | live traffic is empty | the pair may be idle; also check that `tcpdump` is installed and the target is actually sending IPv4 |
 | harvest feed is empty | no cleartext protocol has been used yet; `dsniff`/`urlsnarf` may be missing |
+| harvest hits is empty | nothing parsed yet; refresh after traffic, or check the raw feed |
+| capture intel is unavailable | `tshark` is missing; `sudo apt install tshark` |
+| capture intel finds nothing | the pcap may be empty or only encrypted payloads; TLS SNI still needs a ClientHello |
 | DNS spoof does nothing | the target may cache answers or use DoH; `dnsspoof` only sees plain UDP/53 |
 | answer rejected | the DNS answer must be IPv4, in scope, and not the target address |
 
@@ -184,6 +233,8 @@ keep both actions inside scope.
 - `urlsnarf` cannot be scoped by BPF; Cinder filters its output to the target
   client address instead, so unrelated LAN URLs are never shown or logged.
 - `dnsspoof` only answers plain DNS; DoH, DoT and cached answers bypass it.
+- Capture intel is heuristic: it aggregates tshark fields and does not decrypt
+  TLS, identify applications, or prove that a host is the real owner of a name.
 - The command construction, parsing, lifecycle and recovery paths are
   host-tested. ARP poisoning itself has not been exercised on hardware in this
   pass; treat the first run as a supervised test.

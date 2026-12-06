@@ -65,9 +65,12 @@ live dashboard background behind the carousel.
 - **MITM Console** for authorized LAN testing: pick a managed interface, target
   and gateway, poison both directions with `arpspoof`, watch the packet summary
   live on screen with `t`, optionally capture the forwarded traffic to a pcap,
-  harvest cleartext logins and HTTP URLs with `dsniff`/`urlsnarf`, and forge DNS
-  answers with `dnsspoof`. Restores IPv4 forwarding when the session stops.
-  Scope and a typed `MITM` confirmation gate the start. See
+  harvest cleartext logins and HTTP URLs with `dsniff`/`urlsnarf`, triage them
+  into deduplicated **Harvest hits**, summarize a capture with passive
+  `tshark` **Capture intel** (DNS/SNI/HTTP/JA3), and forge DNS answers with
+  `dnsspoof`. LAN Ops can hand a discovered host straight in with the target,
+  interface and gateway prefilled. Restores IPv4 forwarding when the session
+  stops. Scope and a typed `MITM` confirmation gate the start. See
   [docs/mitm.md](docs/mitm.md).
 - **Store** module: launches the original CardputerZero AppStore natively on
   the device framebuffer, the same app the stock firmware opens. Store tools
@@ -342,7 +345,7 @@ payloads and logs survive an update.
 - [docs/spectrum.md](docs/spectrum.md) — Wi-Fi airtime/channel analyzer and optional RTL-SDR sweeps.
 - [docs/performance.md](docs/performance.md) — safe OS tuning: GPU memory, bytecode, logs, noatime, boot wait and service pruning.
 - [docs/loot.md](docs/loot.md) — on-device loot browser, previews, deletion and ZIP export.
-- [docs/mitm.md](docs/mitm.md) — ARP poisoning, traffic capture, cleartext harvest, DNS spoof and safe teardown.
+- [docs/mitm.md](docs/mitm.md) — ARP poisoning, traffic capture, cleartext harvest and hits triage, capture intel, DNS spoof and safe teardown.
 - [docs/payload-api.md](docs/payload-api.md) — payload manifest and SDK.
 - [docs/install.md](docs/install.md) — host install, controls and first run.
 - [docs/flashing.md](docs/flashing.md) — image writing and first boot.
@@ -563,8 +566,9 @@ BadUSB live injection requires the typed `BADUSB` confirmation and is intended
 only for systems you own or have written permission to test. The **MITM
 Console** poisons a scoped target and its gateway, requires the typed `MITM`
 confirmation, restores IPv4 forwarding on stop or panic, and writes only under
-`/var/lib/cinder/loot/mitm`. Optional harvest and DNS spoof run inside the same
-session and the same confirmation; the DNS answer is scope-checked separately.
+`/var/lib/cinder/loot/mitm`. Optional harvest, hits triage, capture intel and
+DNS spoof run inside the same session and the same confirmation; the DNS answer
+is scope-checked separately and capture intel only reads a local pcap.
 
 **Evil Portal** intentionally captures submitted form fields. It requires a
 separate typed `PORTAL` confirmation, writes loot only under
