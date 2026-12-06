@@ -1,7 +1,7 @@
 # Flashing the SD card
 
-> **Current image:** 0.35.0 adds the Raspberry Pi Imager path and first-boot
-> Wi-Fi portal. The 0.1.1 application was booted from an updated card on a
+> **Current image:** 0.35.0 adds the first-boot Wi-Fi portal. The 0.1.1
+> application was booted from an updated card on a
 > physical CardputerZero (CM0 Rev 1.0) and reached the dashboard. The 0.33.6
 > application adds the virtual Cardputer web UI (live screen mirror plus a
 > browser keypad), the Wi-Fi Ops suite (PineAP pool, cracking, WPS, EAP,
@@ -40,35 +40,6 @@
 > Verify with `sha256sum -c` before writing, and keep a known-good card as
 > backup.
 
-## Easy install (Raspberry Pi Imager)
-
-Use Raspberry Pi Imager on Windows, macOS or Linux:
-
-1. **App Options → Content Repository → Use custom URL**
-2. Enter `https://sinXne0.github.io/cinder-field-console/imager/os_list.json`
-3. Choose **Cinder Field Console** and the **CardputerZero** device
-4. Select the microSD card and write
-5. Put the card in the Cardputer and power on
-
-On first boot, Cinder offers a Wi-Fi setup AP:
-
-- Join **`Cinder-Setup`** / **`cinder-setup`**
-- Open **`http://192.168.4.1`**
-- Enter the real Wi-Fi SSID, password and device name
-
-Cinder then joins that network and the setup AP turns off. The setup service
-runs only until the device is provisioned (or for 15 minutes), and the normal
-Cinder OTA feed is unchanged.
-
-The image is hosted on Cloudflare R2 at:
-
-```text
-https://download.darkseclabs.com/cinder-cardputerzero-<version>.img.zst
-```
-
-with a `.sha256` file. The Imager manifest is on GitHub Pages; GitHub still
-hosts the source and OTA feed.
-
 ## 1. Build or obtain the image
 
 ```sh
@@ -103,32 +74,6 @@ What the script changes inside the image:
 
 It does not touch the boot partition, firmware, kernel, partition table or
 PARTUUID.
-
-## Publishing an image and Imager manifest
-
-Maintainers can build, hash, upload and publish both the GitHub Release image
-and the Raspberry Pi Imager manifest with:
-
-```sh
-./tools/publish-image.sh
-```
-
-It writes `build/cinder-cardputerzero-<version>.img.zst`, uploads it to the
-Cloudflare R2 bucket, creates the GitHub Release metadata and publishes the
-manifest to:
-
-```text
-https://sinXne0.github.io/cinder-field-console/imager/os_list.json
-```
-
-To build the manifest only:
-
-```sh
-./tools/make-imager-manifest.sh \
-  --image build/cinder-cardputerzero-<version>.img \
-  --version <version> \
-  --out build/release/os_list.json
-```
 
 ## 2. Verify the checksum
 

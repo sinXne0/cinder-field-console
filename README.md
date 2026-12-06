@@ -105,38 +105,7 @@ live dashboard background behind the carousel.
 The browser mirror and virtual keypad are shown in
 [docs/screenshots/25-virtual-web.png](docs/screenshots/25-virtual-web.png).
 
-## Easy install (recommended)
-
-Use **Raspberry Pi Imager** on Windows, macOS or Linux:
-
-1. Open **App Options → Content Repository → Use custom URL** and enter:
-
-   ```text
-   https://sinXne0.github.io/cinder-field-console/imager/os_list.json
-   ```
-
-2. Choose **Cinder Field Console** and the **CardputerZero** device.
-3. Select the microSD card and write.
-4. Put the card in the Cardputer and power on.
-5. On first boot, join Wi-Fi **`Cinder-Setup`** with password **`cinder-setup`**.
-6. Open **`http://192.168.4.1`** on the phone and enter the real Wi-Fi SSID,
-   password and device name. Cinder switches to that network and the setup AP
-   shuts off.
-
-The image itself is hosted at:
-
-```text
-https://download.darkseclabs.com/cinder-cardputerzero-<version>.img.zst
-```
-
-with a matching `.sha256` file. The Imager manifest stays on GitHub Pages,
-and GitHub still hosts the source, changelog and OTA feed.
-
-The image boots straight into Cinder. The first boot runs the Wi-Fi portal; it
-does not require SSH or a config file. OTA updates are unchanged: after the
-network is up, use **System → Updates** as usual.
-
-## Install on a running Kali device
+## Install on a running device
 
 ```sh
 sudo ./packaging/install.sh
