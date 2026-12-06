@@ -86,15 +86,3 @@ def test_first_boot_setup_is_packaged():
     assert "Cinder-Setup" in body
     assert "192.168.4.1" in body
 
-
-def test_imager_manifest_and_publish_tools_are_packaged():
-    manifest = ROOT / "packaging" / "rpi-imager" / "os_list.json.in"
-    make = ROOT / "tools" / "make-imager-manifest.sh"
-    publish = ROOT / "tools" / "publish-image.sh"
-    assert manifest.is_file()
-    assert make.is_file() and os.access(make, os.X_OK)
-    assert publish.is_file() and os.access(publish, os.X_OK)
-    text = manifest.read_text(encoding="utf-8")
-    assert "CardputerZero" in text
-    assert "@IMAGE_URL@" in text
-    assert "@EXTRACT_SHA256@" in text

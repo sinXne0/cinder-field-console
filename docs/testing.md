@@ -243,7 +243,7 @@ Static check:
 | `tests/test_loot.py` | 7 | Loot listing/summary scoping, text/binary preview, outside/symlink refusal, guarded delete, loot screen and System entry |
 | `tests/test_background.py` | 6 | ARASAKA rain pixels, background toggle, 5 fps active, idle slowdown, low-battery/reduced-motion freeze and static caching |
 | `tests/test_wifiscan.py` | 2 | Shared scanner per interface and owner reference counting |
-| `tests/test_packaging.py` | 10 | Tune/post-update scripts executable, bytecode enabled, log-retention cap, no CPU-governor changes, 88XXau driver preference, packaged Kali XFCE/ZeroDesk setup, first-boot Wi-Fi portal and Imager manifest tooling |
+| `tests/test_packaging.py` | 9 | Tune/post-update scripts executable, bytecode enabled, log-retention cap, no CPU-governor changes, 88XXau driver preference, packaged Kali XFCE/ZeroDesk setup and first-boot Wi-Fi portal |
 | `tests/test_lanops.py` | 7 | Ethernet status/IP/gateway parsing, wired command lines for arp-scan/nmap/SMB/Responder/tcpdump, NetExec credential/exec/upload commands, password redaction, and LAN loot directory creation |
 | `tests/test_store.py` | 4 | Store catalog normalization, installed/update/size detail text, the simulator catalog, and launching the stock AppStore |
 | `tests/test_spectrum.py` | 22 | Wi-Fi channel aggregation, survey/BSS Load merge, best-channel/interference flags, channel detail, cached preview, monitor-empty managed fallback, managed default/mode toggle, monitor silence recovery, benign-error filtering, channel cursor, interactive AP list, managed warmup, RTL-SDR CSV parsing, session source/band switching, CSV+JSON export and waterfall rendering |
