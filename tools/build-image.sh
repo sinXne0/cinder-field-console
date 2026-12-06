@@ -2,7 +2,7 @@
 # Build a bootable CINDER SD-card image from a verified Kali + CardputerZero
 # base image, without root on the build host.
 #
-#   ./tools/build-image.sh [--base PATH] [--out PATH] [--xz] [--keep-overlay]
+#   ./tools/build-image.sh [--base PATH] [--out PATH] [--zst|--xz] [--keep-overlay]
 #
 # How it works:
 #   1. qemu-img creates a qcow2 overlay backed by the read-only base image.
@@ -34,6 +34,7 @@ NM_CONF="$ROOT/packaging/networkmanager/99-cinder-wifi.conf"
 BOOT_CONFIG="$BUILD/config.txt"
 FSTAB="$BUILD/fstab"
 MAKE_XZ=0
+MAKE_ZST=0
 KEEP_OVERLAY=0
 
 while [ $# -gt 0 ]; do
@@ -41,6 +42,7 @@ while [ $# -gt 0 ]; do
         --base) BASE="$2"; shift 2 ;;
         --out) OUT="$2"; shift 2 ;;
         --xz) MAKE_XZ=1; shift ;;
+        --zst) MAKE_ZST=1; shift ;;
         --keep-overlay) KEEP_OVERLAY=1; shift ;;
         -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -248,10 +250,17 @@ echo "==> image   $OUT"
 echo "==> size    $((SIZE / 1024 / 1024)) MiB"
 echo "==> sha256  $SUM"
 
-if [ "$MAKE_XZ" -eq 1 ]; then
-    echo "==> compressing (long)"
-    xz -T0 -6 -f "$OUT" > "$OUT.xz.part"
+if [ "$MAKE_ZST" -eq 1 ]; then
+    echo "==> compressing (zstd)"
+    zstd -T0 -12 --long=27 -f "$OUT" -o "$OUT.zst"
+    [ -s "$OUT.zst" ] || { echo "compression produced an empty archive" >&2; exit 1; }
+    sha256sum "$OUT.zst" > "$OUT.zst.sha256"
+    echo "==> archive $OUT.zst"
+elif [ "$MAKE_XZ" -eq 1 ]; then
+    echo "==> compressing (xz)"
+    xz -T0 -6 -c "$OUT" > "$OUT.xz.part"
     mv "$OUT.xz.part" "$OUT.xz"
+    [ -s "$OUT.xz" ] || { echo "compression produced an empty archive" >&2; exit 1; }
     sha256sum "$OUT.xz" > "$OUT.xz.sha256"
     echo "==> archive $OUT.xz"
 fi

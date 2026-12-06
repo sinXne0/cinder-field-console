@@ -17,25 +17,25 @@ MANIFEST="$ROOT/build/release/os_list.json"
 TAG="v${VERSION}"
 R2_BUCKET="${R2_BUCKET:-cinder-downloads}"
 R2_BASE="${R2_BASE:-https://dl.darkseclabs.com/cinder}"
-BASE="cinder-cardputerzero-${VERSION}.img.xz"
+BASE="cinder-cardputerzero-${VERSION}.img.zst"
 
 echo "==> building Cinder $VERSION image"
-OUT_IMAGE="$OUT" "$ROOT/tools/build-image.sh" --xz
+OUT_IMAGE="$OUT" "$ROOT/tools/build-image.sh" --zst
 
 echo "==> building Raspberry Pi Imager manifest"
 "$ROOT/tools/make-imager-manifest.sh" \
     --image "$OUT" \
-    --xz "$OUT.xz" \
+    --archive "$OUT.zst" \
     --version "$VERSION" \
     --url "$R2_BASE/$BASE" \
     --out "$MANIFEST"
 
 echo "==> uploading image to Cloudflare R2 ($R2_BUCKET)"
 npx --yes wrangler r2 object put "$R2_BUCKET/cinder/$BASE" \
-    --file="$OUT.xz" --content-type application/x-xz \
+    --file="$OUT.zst" --content-type application/zstd \
     --content-disposition attachment --remote -y
 npx --yes wrangler r2 object put "$R2_BUCKET/cinder/$BASE.sha256" \
-    --file="$OUT.xz.sha256" --content-type text/plain \
+    --file="$OUT.zst.sha256" --content-type text/plain \
     --content-disposition attachment --remote -y
 
 if gh release view "$TAG" >/dev/null 2>&1; then
@@ -45,7 +45,7 @@ else
     gh release create "$TAG" --title "Cinder $VERSION" \
         --notes "Cinder $VERSION image, manifest and source release."
 fi
-gh release upload "$TAG" "$OUT.xz.sha256" "$MANIFEST" --clobber
+gh release upload "$TAG" "$OUT.zst.sha256" "$MANIFEST" --clobber
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/cinder-pages.XXXXXX")
 cleanup() {

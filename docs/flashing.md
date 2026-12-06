@@ -63,7 +63,7 @@ Cinder OTA feed is unchanged.
 The image is hosted on Cloudflare R2 at:
 
 ```text
-https://dl.darkseclabs.com/cinder/cinder-cardputerzero-<version>.img.xz
+https://dl.darkseclabs.com/cinder/cinder-cardputerzero-<version>.img.zst
 ```
 
 with a `.sha256` file. The Imager manifest is on GitHub Pages; GitHub still
@@ -81,6 +81,8 @@ Outputs:
 |---|---|
 | `build/cinder-cardputerzero.img` | raw SD-card image |
 | `build/cinder-cardputerzero.img.sha256` | checksum |
+| `build/cinder-cardputerzero.img.zst` | compressed copy (with `--zst`, recommended) |
+| `build/cinder-cardputerzero.img.zst.sha256` | archive checksum |
 | `build/cinder-cardputerzero.img.xz` | compressed copy (with `--xz`) |
 | `build/cinder-cardputerzero.img.xz.sha256` | archive checksum |
 | `build/cinder-0.33.6-source.tar.gz` | source, docs, assets and tests |
@@ -111,7 +113,7 @@ and the Raspberry Pi Imager manifest with:
 ./tools/publish-image.sh
 ```
 
-It writes `build/cinder-cardputerzero-<version>.img.xz`, uploads it to the
+It writes `build/cinder-cardputerzero-<version>.img.zst`, uploads it to the
 Cloudflare R2 bucket, creates the GitHub Release metadata and publishes the
 manifest to:
 
@@ -133,9 +135,9 @@ To build the manifest only:
 ```sh
 cd build
 sha256sum -c cinder-cardputerzero.img.sha256
-# if you downloaded the .xz:
-sha256sum -c cinder-cardputerzero.img.xz.sha256
-xz -dk cinder-cardputerzero.img.xz
+# if you downloaded the .zst:
+sha256sum -c cinder-cardputerzero.img.zst.sha256
+zstd -d cinder-cardputerzero.img.zst
 ```
 
 Do not flash a file that fails the checksum.
@@ -146,7 +148,7 @@ Power the device off, remove the microSD card, and use a card reader.
 
 ### Raspberry Pi Imager
 
-Choose **Use custom image** and select the `.img` or `.img.xz`. Select the SD
+Choose **Use custom image** and select the `.img` or `.img.zst`. Select the SD
 card. Write, then eject.
 
 ### dd (Linux/macOS)
