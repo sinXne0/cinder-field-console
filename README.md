@@ -126,7 +126,7 @@ Use **Raspberry Pi Imager** on Windows, macOS or Linux:
 The image itself is hosted at:
 
 ```text
-https://dl.darkseclabs.com/cinder/cinder-cardputerzero-<version>.img.zst
+https://download.darkseclabs.com/cinder-cardputerzero-<version>.img.zst
 ```
 
 with a matching `.sha256` file. The Imager manifest stays on GitHub Pages,

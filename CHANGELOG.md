@@ -21,8 +21,9 @@
 
 - Cinder OTA is unchanged: `System → Updates` still uses the existing feed.
 - ZeroDesk is a third-party Store app. Cinder manages it but does not build it.
-- The image is hosted on Cloudflare R2 at `dl.darkseclabs.com`; the Imager
-  manifest stays on GitHub Pages and GitHub still hosts the source/OTA feed.
+- The image is hosted on Cloudflare R2 and streamed by a Worker at
+  `download.darkseclabs.com`; the Imager manifest stays on GitHub Pages and
+  GitHub still hosts the source/OTA feed.
 
 ## 0.34.2 — 2026-12-05
 

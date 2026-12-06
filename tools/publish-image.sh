@@ -4,7 +4,9 @@
 #
 #   ./tools/publish-image.sh
 #
-# Requires: qemu-img, guestfish, xz, gh (authenticated).
+# Requires: qemu-img, guestfish, zstd, curl, npx/wrangler and gh.
+# The upload key is read from CINDER_UPLOAD_KEY or
+# ~/.config/cinder/r2-upload-key.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -16,8 +18,14 @@ OUT="$ROOT/build/cinder-cardputerzero-${VERSION}.img"
 MANIFEST="$ROOT/build/release/os_list.json"
 TAG="v${VERSION}"
 R2_BUCKET="${R2_BUCKET:-cinder-downloads}"
-R2_BASE="${R2_BASE:-https://dl.darkseclabs.com/cinder}"
+DOWNLOAD_BASE="${DOWNLOAD_BASE:-https://download.darkseclabs.com}"
+UPLOAD_BASE="${UPLOAD_BASE:-https://download.darkseclabs.com}"
 BASE="cinder-cardputerzero-${VERSION}.img.zst"
+UPLOAD_KEY="${CINDER_UPLOAD_KEY:-}"
+if [ -z "$UPLOAD_KEY" ] && [ -f "$HOME/.config/cinder/r2-upload-key" ]; then
+    UPLOAD_KEY=$(cat "$HOME/.config/cinder/r2-upload-key")
+fi
+[ -n "$UPLOAD_KEY" ] || { echo "publish-image: no upload key" >&2; exit 1; }
 
 echo "==> building Cinder $VERSION image"
 OUT_IMAGE="$OUT" "$ROOT/tools/build-image.sh" --zst
@@ -27,13 +35,33 @@ echo "==> building Raspberry Pi Imager manifest"
     --image "$OUT" \
     --archive "$OUT.zst" \
     --version "$VERSION" \
-    --url "$R2_BASE/$BASE" \
+    --url "$DOWNLOAD_BASE/$BASE" \
     --out "$MANIFEST"
 
-echo "==> uploading image to Cloudflare R2 ($R2_BUCKET)"
-npx --yes wrangler r2 object put "$R2_BUCKET/cinder/$BASE" \
-    --file="$OUT.zst" --content-type application/zstd \
-    --content-disposition attachment --remote -y
+echo "==> uploading image chunks to $UPLOAD_BASE"
+CHUNKS=$(mktemp -d "${TMPDIR:-/tmp}/cinder-chunks.XXXXXX")
+cleanup() {
+    rm -rf "$CHUNKS"
+    git -C "$ROOT" worktree remove --force "${PAGES:-/nonexistent}" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM
+split -b 80M -d -a 4 "$OUT.zst" "$CHUNKS/part-"
+export UPLOAD_KEY
+ls "$CHUNKS"/part-* | xargs -P 4 -I{} bash -c '
+    name=$(basename "{}")
+    curl -fsS --retry 3 --max-time 180 -X PUT \
+      -H "x-upload-key: $UPLOAD_KEY" --data-binary @"{}" \
+      "$0/upload?key=chunks/$1/$name" >/dev/null
+' "$UPLOAD_BASE" "$VERSION"
+
+EXPECTED=$(stat -c '%s' "$OUT.zst")
+ACTUAL=$(curl -fsSI --max-time 30 "$DOWNLOAD_BASE/$BASE" | awk -F': ' 'tolower($1)=="content-length"{gsub("\r",""); print $2}')
+[ "$EXPECTED" = "$ACTUAL" ] || {
+    echo "publish-image: download size mismatch ($ACTUAL != $EXPECTED)" >&2
+    exit 1
+}
+echo "==> verified download size $EXPECTED"
+
 npx --yes wrangler r2 object put "$R2_BUCKET/cinder/$BASE.sha256" \
     --file="$OUT.zst.sha256" --content-type text/plain \
     --content-disposition attachment --remote -y
@@ -47,28 +75,24 @@ else
 fi
 gh release upload "$TAG" "$OUT.zst.sha256" "$MANIFEST" --clobber
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/cinder-pages.XXXXXX")
-cleanup() {
-    git -C "$ROOT" worktree remove --force "$TMP" 2>/dev/null || rm -rf "$TMP"
-}
-trap cleanup EXIT INT TERM
+PAGES=$(mktemp -d "${TMPDIR:-/tmp}/cinder-pages.XXXXXX")
 if git -C "$ROOT" fetch origin gh-pages 2>/dev/null; then
-    git -C "$ROOT" worktree add --detach "$TMP" origin/gh-pages >/dev/null
+    git -C "$ROOT" worktree add --detach "$PAGES" origin/gh-pages >/dev/null
 else
-    git -C "$ROOT" worktree add --detach "$TMP" HEAD >/dev/null
-    git -C "$TMP" checkout --orphan gh-pages >/dev/null 2>&1
-    git -C "$TMP" rm -rf . >/dev/null 2>&1 || true
+    git -C "$ROOT" worktree add --detach "$PAGES" HEAD >/dev/null
+    git -C "$PAGES" checkout --orphan gh-pages >/dev/null 2>&1
+    git -C "$PAGES" rm -rf . >/dev/null 2>&1 || true
 fi
-mkdir -p "$TMP/imager"
-cp "$MANIFEST" "$TMP/imager/os_list.json"
-git -C "$TMP" add imager/os_list.json
-if git -C "$TMP" diff --cached --quiet; then
+mkdir -p "$PAGES/imager"
+cp "$MANIFEST" "$PAGES/imager/os_list.json"
+git -C "$PAGES" add imager/os_list.json
+if git -C "$PAGES" diff --cached --quiet; then
     echo "==> imager manifest unchanged"
 else
-    git -C "$TMP" commit -m "imager $VERSION" >/dev/null
-    git -C "$TMP" push origin HEAD:gh-pages
+    git -C "$PAGES" commit -m "imager $VERSION" >/dev/null
+    git -C "$PAGES" push origin HEAD:gh-pages
 fi
 
-echo "==> image   $R2_BASE/$BASE"
+echo "==> image   $DOWNLOAD_BASE/$BASE"
 echo "==> release $TAG"
 echo "==> imager  https://sinXne0.github.io/cinder-field-console/imager/os_list.json"

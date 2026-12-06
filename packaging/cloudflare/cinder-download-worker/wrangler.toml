@@ -1,0 +1,12 @@
+name = "cinder-download"
+main = "index.js"
+compatibility_date = "2026-12-05"
+workers_dev = true
+
+routes = [
+  { pattern = "download.darkseclabs.com", custom_domain = true }
+]
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "cinder-downloads"

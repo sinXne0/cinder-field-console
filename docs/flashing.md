@@ -63,7 +63,7 @@ Cinder OTA feed is unchanged.
 The image is hosted on Cloudflare R2 at:
 
 ```text
-https://dl.darkseclabs.com/cinder/cinder-cardputerzero-<version>.img.zst
+https://download.darkseclabs.com/cinder-cardputerzero-<version>.img.zst
 ```
 
 with a `.sha256` file. The Imager manifest is on GitHub Pages; GitHub still
