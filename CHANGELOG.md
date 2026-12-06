@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.37.0 — 2026-12-06
+
+### Added
+
+- **Cleartext harvest** in the MITM Console. Enable **Harvest creds/URLs**
+  before poisoning to run `dsniff -c` for cleartext logins and `urlsnarf` for
+  HTTP request lines, scoped to the target. Press `h` on the live screen, or
+  open **Harvest feed**, to watch a bounded live feed written to
+  `harvest-<stamp>.log`.
+- **DNS spoof** in the MITM Console. Enable it, set one or more domains (or `*`)
+  and an answer IPv4 address, and Cinder runs `dnsspoof` inside the poisoned
+  session. Explicit domains are written to a hosts(5) file under loot; the
+  answer is checked against **Settings → Scope** and cannot be the target.
+- `tests/test_mitm.py` now covers harvest argv and target-filtered URL parsing,
+  DNS hosts/wildcard expansion, DNS spoof argv and scoped-answer rejection, and
+  selective live-feed filter restarts.
+
+### Changed
+
+- The live traffic screen gained `p` to pause/resume the on-screen feed and `f`
+  to change the BPF filter. Only the feed `tcpdump` restarts; the pcap capture
+  and poisoning continue.
+- The MITM live status and menu show harvest state/count and the active DNS
+  forge, and the safety screen documents both.
+
+### Notes
+
+- TLS is not decrypted and `sslstrip`/`bettercap` are not required. Harvest and
+  DNS spoof only affect cleartext traffic.
+- `urlsnarf` cannot be scoped by BPF, so Cinder filters its output to the target
+  client address and never logs unrelated LAN URLs.
+- The task watchdog used by the KTOX exit path is no longer armed in
+  `test_ktox_app`, which previously let an 8-second `os._exit(0)` truncate a
+  full pytest run.
+
 ## 0.36.1 — 2026-12-06
 
 ### Added

@@ -3,17 +3,22 @@
 **Network → MITM** is a native ARP man-in-the-middle console for authorized
 LAN tests. It poisons a target and its gateway in both directions so their
 IPv4 traffic passes through the CardputerZero, shows the packet summary live on
-the screen, optionally captures that traffic to a pcap, and restores the host
-when the session stops.
+the screen, optionally captures that traffic to a pcap, harvests cleartext
+credentials and HTTP URLs, can forge DNS answers, and restores the host when the
+session stops.
 
 This is an active attack that changes network state. It requires a target
 inside **Settings → Scope**, an explicit confirmation, and the typed token
-`MITM`. Use it only on networks you own or have written permission to test.
+`MITM`. The DNS answer address is also checked against scope. Use it only on
+networks you own or have written permission to test.
 
 ## Requirements
 
 - `arpspoof` from the `dsniff` package
-- `tcpdump` for capture (optional; the session still runs without it)
+- `tcpdump` for capture and the live feed (optional; the session still runs
+  without it)
+- `dsniff` and `urlsnarf` for cleartext credential/URL harvesting (optional)
+- `dnsspoof` for forged DNS answers (optional)
 - an interface that already carries IPv4: wired Ethernet, or the internal
   Wi-Fi chip while it is a managed client
 - no monitor interface is ever used
@@ -35,11 +40,15 @@ The service runs as root, so no separate sudo step is needed from the UI.
    a different gateway.
 5. **Capture traffic** — on by default when `tcpdump` is present. Turn it off
    for a pure poisoning session.
-6. **Start ARP poison** → confirm the scope dialog → type `MITM`.
+6. **Harvest creds/URLs** — turn on to run `dsniff` and `urlsnarf` against the
+   target for the life of the session.
+7. **DNS spoof** — turn on, then set **DNS domain** (a name, a list, or `*`)
+   and **DNS answer** (defaults to this interface's IPv4 address).
+8. **Start ARP poison** → confirm the scope dialog → type `MITM`.
 
 The live screen shows the interface, target and gateway MACs, forwarding state,
-uptime, process count, traffic count, capture path and log path. Updates run once
-a second.
+uptime, process count, traffic count, harvest count, DNS forge, capture path and
+log path. Updates run once a second.
 
 ## Live traffic
 
@@ -49,14 +58,51 @@ the packets crossing the poisoned pair as they happen. A line-buffered
 lines at half-second intervals.
 
 - `up` / `down` scroll; `end` resumes following.
+- `p` pauses or resumes the on-screen feed without touching the capture.
+- `f` changes the BPF filter; only the feed `tcpdump` restarts, not the pcap.
 - `c` clears the on-screen feed. The loot log keeps everything.
 - `s` stops the session and restores forwarding.
 - `Esc` returns to the live status screen; the feed keeps running.
 
-The summary is `tcpdump -n -q -t` filtered to the target, so it shows addresses,
-ports, protocol and length, not payloads. The same lines are appended to
+The summary starts as `tcpdump -n -q -t host TARGET`, so it shows addresses,
+ports, protocol and length, not payloads. Set the filter to an empty string to
+watch all forwarded traffic, or use any tcpdump expression such as
+`udp port 53` or `tcp port 80`. The same lines are appended to
 `traffic-<stamp>.log` in loot, so a capture can be reviewed later even if the
 on-screen ring buffer rolled over.
+
+## Harvest cleartext
+
+Turn on **Harvest creds/URLs** before starting the session. Cinder then runs:
+
+- `dsniff -c -i IFACE host TARGET` for cleartext logins (FTP, Telnet, SMTP,
+  HTTP, POP, IMAP, SNMP, and more). `-c` is needed because poisoned half-duplex
+  routing splits each TCP direction.
+- `urlsnarf -n -i IFACE` for HTTP request lines. urlsnarf has no pcap filter, so
+  Cinder keeps only lines whose client address is the target.
+
+Press `h` on the live screen, or open **Harvest feed**, to watch the combined
+feed. `p` pauses, `c` clears the screen, and `s` stops the session.
+
+TLS is not decrypted. Only cleartext protocols and HTTP URLs are captured;
+HTTPS payloads stay opaque.
+
+## DNS spoof
+
+Turn on **DNS spoof**, then set:
+
+- **DNS domain** — one name, a comma/space separated list, or `*` for every A
+  query. Wildcards such as `*.example.com` are allowed.
+- **DNS answer** — the IPv4 address to return. It defaults to the selected
+  interface address and must be inside **Settings → Scope**.
+
+`*` with the interface address uses `dnsspoof`'s default behavior: every address
+query answered with this device. Any other combination writes a hosts(5) file
+and runs `dnsspoof -i IFACE -f loot/mitm/dns-<stamp>.hosts host TARGET`.
+
+DNS spoofing only redirects name resolution; the victim still has to connect to
+the forged address. Combine it with a listener or the live feed to see where the
+client goes next.
 
 ## What it changes
 
@@ -66,12 +112,16 @@ on-screen ring buffer rolled over.
   - gateway → target, telling the gateway this device is the target;
 - with capture on, starts `tcpdump -i IFACE -n -s 0 -U -w loot/mitm/capture-*.pcap`;
 - starts a second `tcpdump -i IFACE -n -l -q -t host TARGET` whose output feeds
-  the live traffic screen and `traffic-<stamp>.log`.
+  the live traffic screen and `traffic-<stamp>.log`;
+- with harvest on, starts `dsniff -c` and `urlsnarf` and tee their output to the
+  harvest feed and `harvest-<stamp>.log`;
+- with DNS spoof on, writes a hosts file if needed and starts `dnsspoof`
+  scoped to the target, logging to `dns-<stamp>.log`.
 
-On **Stop session** (or the `s` key on the live screen), Cinder terminates the
-processes, restores the previous `ip_forward` value and closes the log. The
-same teardown runs from `panic-stop` on service shutdown and from a
-crash-recovery state file on the next start.
+On **Stop session** (or the `s` key on the live screen), Cinder terminates every
+process, flushes and closes each feed, restores the previous `ip_forward` value
+and closes the log. The same teardown runs from `panic-stop` on service shutdown
+and from a crash-recovery state file on the next start.
 
 Stopping is always safe to do first if the pair loses connectivity.
 
@@ -84,10 +134,13 @@ Everything stays under `/var/lib/cinder/loot/mitm`:
 | `mitm-<stamp>.log` | commands, endpoints, forwarding changes, stop reason |
 | `capture-<stamp>.pcap` | forwarded traffic when capture is on |
 | `traffic-<stamp>.log` | line summary of the live feed, plain text |
+| `harvest-<stamp>.log` | dsniff logins and urlsnarf HTTP lines, plain text |
+| `dns-<stamp>.log` | dnsspoof output when DNS spoof is on |
+| `dns-<stamp>.hosts` | hosts(5) map used for explicit DNS domains |
 | `state.json` | only while a session runs; used for crash recovery |
 
-Open **Loot** from the MITM menu to browse the files on the device. To read the
-capture on a computer:
+Files are created mode `0600`. Open **Loot** from the MITM menu to browse them
+on the device. To read the capture on a computer:
 
 ```sh
 tshark -r capture-*.pcap
@@ -95,9 +148,9 @@ tshark -r capture-*.pcap
 ```
 
 The capture contains forwarded traffic only. HTTPS stays encrypted; this
-console does not perform TLS interception, DNS spoofing or SSL stripping.
-Pair it with **LAN Ops → Responder** when the engagement calls for NTLM hash
-capture, and keep both actions inside scope.
+console does not perform TLS interception or SSL stripping. Pair it with
+**LAN Ops → Responder** when the engagement calls for NTLM hash capture, and
+keep both actions inside scope.
 
 ## Stop conditions
 
@@ -117,14 +170,20 @@ capture, and keep both actions inside scope.
 | `processes stopped unexpectedly` | read the session log under `loot/mitm`; the interface or adapter probably went away |
 | capture is off | `tcpdump` is missing or the toggle is off |
 | live traffic is empty | the pair may be idle; also check that `tcpdump` is installed and the target is actually sending IPv4 |
+| harvest feed is empty | no cleartext protocol has been used yet; `dsniff`/`urlsnarf` may be missing |
+| DNS spoof does nothing | the target may cache answers or use DoH; `dnsspoof` only sees plain UDP/53 |
+| answer rejected | the DNS answer must be IPv4, in scope, and not the target address |
 
 ## Limitations
 
 - IPv4 only. IPv6 neighbour discovery is not poisoned.
 - The internal Wi-Fi chip must be a managed client; monitor interfaces are
   excluded.
-- No built-in DNS/HTTP spoofing, TLS interception or credential capture beyond
-  the pcap. Those remain separate tools.
+- No TLS interception or SSL stripping. Harvest and DNS spoof only work on
+  cleartext traffic.
+- `urlsnarf` cannot be scoped by BPF; Cinder filters its output to the target
+  client address instead, so unrelated LAN URLs are never shown or logged.
+- `dnsspoof` only answers plain DNS; DoH, DoT and cached answers bypass it.
 - The command construction, parsing, lifecycle and recovery paths are
   host-tested. ARP poisoning itself has not been exercised on hardware in this
   pass; treat the first run as a supervised test.

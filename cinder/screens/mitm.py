@@ -21,6 +21,10 @@ class MitmScreen(ListScreen):
         self.target = ""
         self.gateway = ""
         self.capture = True
+        self.dns = False
+        self.dns_domain = "*"
+        self.dns_ip = ""
+        self.harvest = False
         self._defaults()
 
     def _defaults(self) -> None:
@@ -29,8 +33,21 @@ class MitmScreen(ListScreen):
         if self.iface not in names:
             self.iface = names[0] if names else ""
             self.gateway = mitm.gateway(self.iface) if self.iface else ""
+            self.dns_ip = ""
         elif not self.gateway:
             self.gateway = mitm.gateway(self.iface) if self.iface else ""
+        if not self._valid_ip(self.dns_ip):
+            row = mitm.interface(self.iface) if self.iface else {}
+            if row.get("ipv4"):
+                self.dns_ip = row["ipv4"]
+
+    @staticmethod
+    def _valid_ip(value: str) -> bool:
+        try:
+            ipaddress.IPv4Address(value)
+        except ValueError:
+            return False
+        return True
 
     def on_enter(self) -> None:
         self.refresh()
@@ -63,6 +80,22 @@ class MitmScreen(ListScreen):
         capture = "on · pcap to loot" if self.capture else "off"
         if not tools["tcpdump"]:
             capture = "off · tcpdump missing"
+        dns_ready = bool(tools.get("dnsspoof"))
+        harvest_ready = bool(tools.get("dsniff") or tools.get("urlsnarf"))
+        if running and sess is not None:
+            dns_detail = (f"{sess.dns_domains} -> {sess.dns_ip}"
+                          if sess.dns else "off")
+            if sess.harvest:
+                harvest_detail = (
+                    f"live · {mitm.harvest_total()} lines"
+                    if mitm.harvest_active() else
+                    f"{mitm.harvest_total()} lines · stopped")
+            else:
+                harvest_detail = "off"
+        else:
+            dns_detail = (f"{self.dns_domain or '*'} -> {self.dns_ip or 'no IP'}"
+                          if self.dns else "off")
+            harvest_detail = "on · start to capture" if self.harvest else "off"
         items = [
             MenuItem("Start ARP poison", detail,
                      status="available" if start_ok else "unavailable",
@@ -90,6 +123,51 @@ class MitmScreen(ListScreen):
                      f"{mitm.traffic_total()} packets · on screen"
                      if running and sess and sess.traffic else
                      "start a session to watch packets",
+                     status="available" if running and sess and sess.traffic
+                     else "unavailable",
+                     enabled=bool(running and sess and sess.traffic),
+                     reason="" if running and sess and sess.traffic
+                     else "no live feed",
+                     icon="logs"),
+            MenuItem("Harvest creds/URLs", harvest_detail,
+                     status="available" if (not running and harvest_ready)
+                     else "unavailable",
+                     enabled=bool(not running and harvest_ready),
+                     reason=("stop the session first" if running else
+                             "install dsniff/urlsnarf"),
+                     icon="logs"),
+            MenuItem("Harvest feed",
+                     f"{mitm.harvest_total()} lines · on screen"
+                     if running and sess and sess.harvest else
+                     "start a session with harvest on",
+                     status="available" if running and sess and sess.harvest
+                     else "unavailable",
+                     enabled=bool(running and sess and sess.harvest),
+                     reason="" if running and sess and sess.harvest
+                     else "no harvest feed",
+                     icon="logs"),
+            MenuItem("DNS spoof", dns_detail,
+                     status="available" if (not running and dns_ready)
+                     else "unavailable",
+                     enabled=bool(not running and dns_ready),
+                     reason=("stop the session first" if running else
+                             "dnsspoof missing (install dsniff)"),
+                     icon="net"),
+            MenuItem("DNS domain", self.dns_domain or "*",
+                     status="available" if (not running and self.dns)
+                     else "degraded",
+                     enabled=bool(not running and self.dns),
+                     reason="enable DNS spoof first",
+                     icon="code"),
+            MenuItem("DNS answer", self.dns_ip or "not set",
+                     status="available" if (not running and self.dns)
+                     else "degraded",
+                     enabled=bool(not running and self.dns),
+                     reason="enable DNS spoof first",
+                     icon="net"),
+            MenuItem("Traffic filter",
+                     sess.traffic_filter if running and sess else
+                     "change it while running",
                      status="available" if running and sess and sess.traffic
                      else "unavailable",
                      enabled=bool(running and sess and sess.traffic),
@@ -131,6 +209,36 @@ class MitmScreen(ListScreen):
             self.app.invalidate()
         elif item.label == "Live traffic":
             self.app.push(MitmTrafficScreen(self.app))
+        elif item.label == "Harvest creds/URLs":
+            if mitm.running():
+                self.app.toast("Stop the session to change harvest")
+                return
+            self.harvest = not self.harvest
+            self.refresh()
+            self.app.invalidate()
+        elif item.label == "Harvest feed":
+            self.app.push(MitmHarvestScreen(self.app))
+        elif item.label == "DNS spoof":
+            if mitm.running():
+                self.app.toast("Stop the session to change DNS spoof")
+                return
+            self.dns = not self.dns
+            self.refresh()
+            self.app.invalidate()
+        elif item.label == "DNS domain":
+            self.app.prompt("DNS spoof domain", "Domain or *",
+                            self.dns_domain, self._set_dns_domain, max_len=64)
+        elif item.label == "DNS answer":
+            self.app.prompt("DNS answer IP", "Answer IPv4",
+                            self.dns_ip, self._set_dns_ip, max_len=15)
+        elif item.label == "Traffic filter":
+            if not mitm.running():
+                self.app.toast("Start a session first")
+                return
+            sess = mitm.session()
+            current = sess.traffic_filter if sess else ""
+            self.app.prompt("Traffic filter", "BPF (empty = all)",
+                            current, self._set_filter, max_len=120)
         elif item.label == "ARP neighbors":
             self.app.push(MitmNeighborsScreen(self.app, self.iface))
         elif item.label == "Loot folder":
@@ -143,6 +251,38 @@ class MitmScreen(ListScreen):
         self.iface = name
         self.target = ""
         self.gateway = mitm.gateway(name)
+        row = mitm.interface(name)
+        if row.get("ipv4"):
+            self.dns_ip = row["ipv4"]
+        self.refresh()
+        self.app.invalidate()
+
+    def _set_dns_domain(self, text: str) -> None:
+        value = " ".join(text.replace(",", " ").split())
+        if not value:
+            self.app.toast("enter a domain or *")
+            return
+        self.dns_domain = value
+        self.refresh()
+        self.app.invalidate()
+
+    def _set_dns_ip(self, text: str) -> None:
+        value = text.strip()
+        if not self._valid_ip(value):
+            self.app.toast("enter an IPv4 address")
+            return
+        self.dns_ip = value
+        self.refresh()
+        self.app.invalidate()
+
+    def _set_filter(self, text: str) -> None:
+        try:
+            label = mitm.set_traffic_filter(text)
+        except mitm.MitmError as exc:
+            self.app.toast(str(exc))
+            return
+        self.app.log.event("mitm", "filter", detail=label)
+        self.app.toast(f"Traffic filter: {label[:40]}")
         self.refresh()
         self.app.invalidate()
 
@@ -176,13 +316,29 @@ class MitmScreen(ListScreen):
                 "Close", lambda: None, danger=True,
             )
             return
+        if self.dns:
+            answer = self.app.scope.check(self.dns_ip)
+            if not answer.allowed:
+                self.app.confirm(
+                    "Blocked by scope",
+                    f"The DNS answer {self.dns_ip} is outside the configured "
+                    f"scope.\n\n{answer.reason}\n\nAdd it in Settings \u2192 Scope "
+                    "before spoofing DNS.",
+                    "Close", lambda: None, danger=True,
+                )
+                return
+        tools = mitm.available()
         purpose = (
             f"ARP-poison {self.target} and {self.gateway} on {self.iface} so "
             f"their IPv4 traffic passes through this device"
             + (", capture it to a pcap in loot"
-               if self.capture and mitm.available()["tcpdump"] else "")
+               if self.capture and tools["tcpdump"] else "")
             + (" and show the packet summary live on screen"
-               if mitm.available()["tcpdump"] else "")
+               if tools["tcpdump"] else "")
+            + (", capture cleartext credentials and URLs"
+               if self.harvest and (tools["dsniff"] or tools["urlsnarf"]) else "")
+            + (f", and forge DNS for {self.dns_domain} to {self.dns_ip}"
+               if self.dns else "")
             + ". This breaks connectivity for the pair until stopped."
         )
         self.app.require_active(self.target, purpose, self._run,
@@ -191,14 +347,19 @@ class MitmScreen(ListScreen):
     def _run(self) -> None:
         try:
             mitm.start(self.app.paths, self.iface, self.target, self.gateway,
-                       capture=self.capture)
+                       capture=self.capture, harvest=self.harvest,
+                       dns=self.dns, dns_domains=self.dns_domain,
+                       dns_ip=self.dns_ip)
         except mitm.MitmError as exc:
             self.app.log.event("mitm", "error", detail=str(exc))
             self.app.toast(str(exc))
             self.refresh()
             return
         self.app.log.event("mitm", "start", target=self.target,
-                           detail=f"{self.iface} via {self.gateway}")
+                           detail=f"{self.iface} via {self.gateway}"
+                                  + (f" dns {self.dns_domain}->{self.dns_ip}"
+                                     if self.dns else "")
+                                  + (" harvest" if self.harvest else ""))
         self.refresh()
         self.app.push(MitmRunScreen(self.app))
 
@@ -342,7 +503,8 @@ class MitmRunScreen(TextScreen):
         self._was_running = mitm.running()
 
     def hints(self):
-        return [("t", "Traffic"), ("s", "Stop"), ("l", "Loot"), ("esc", "Back")]
+        return [("t", "Traffic"), ("h", "Harvest"), ("s", "Stop"), ("l", "Loot"),
+                ("esc", "Back")]
 
     def on_tick(self, now: float) -> bool:
         if now - self._last < 1.0:
@@ -368,6 +530,9 @@ class MitmRunScreen(TextScreen):
         if event.key == "t":
             self.app.push(MitmTrafficScreen(self.app))
             return True
+        if event.key == "h":
+            self.app.push(MitmHarvestScreen(self.app))
+            return True
         return super().on_key(event)
 
 
@@ -378,22 +543,28 @@ class MitmTrafficScreen(TextScreen):
         super().__init__(app, "MITM traffic", [], "Network / MITM / Traffic")
         self._last = 0.0
         self._signature = None
+        self._paused = False
         self._refresh_lines()
 
     def hints(self):
-        return [("up/down", "Scroll"), ("c", "Clear"), ("s", "Stop"),
-                ("esc", "Back")]
+        return [("up/down", "Scroll"), ("p", "Pause" if not self._paused else "Resume"),
+                ("f", "Filter"), ("c", "Clear"), ("s", "Stop"), ("esc", "Back")]
 
     def _refresh_lines(self) -> None:
         lines = mitm.traffic_copy()
         self._signature = (mitm.traffic_total(), len(lines))
+        header = []
+        sess = mitm.session()
+        if sess is not None and sess.traffic_filter:
+            header = [f"# filter {sess.traffic_filter}",
+                      "# p pause · f filter · c clear", ""]
         if lines:
-            self.set_lines(lines)
+            self.set_lines(header + lines)
             return
         if mitm.traffic_active():
-            self.set_lines(["# waiting for traffic...",
-                            "The pair is poisoned; the feed starts when",
-                            "the target sends or receives IPv4 packets."])
+            self.set_lines(header + ["# waiting for traffic...",
+                                     "The pair is poisoned; the feed starts when",
+                                     "the target sends or receives IPv4 packets."])
         elif mitm.running():
             self.set_lines(["!traffic feed unavailable",
                             "tcpdump is missing or the feed stopped.",
@@ -403,7 +574,7 @@ class MitmTrafficScreen(TextScreen):
                             "Start ARP poison first."])
 
     def on_tick(self, now: float) -> bool:
-        if now - self._last < 0.5:
+        if self._paused or now - self._last < 0.5:
             return False
         self._last = now
         signature = (mitm.traffic_total(), len(mitm.traffic_copy()))
@@ -413,6 +584,23 @@ class MitmTrafficScreen(TextScreen):
         return False
 
     def on_key(self, event) -> bool:
+        if event.key == "p":
+            self._paused = not self._paused
+            self.app.toast("Traffic feed paused" if self._paused
+                           else "Traffic feed resumed")
+            if not self._paused:
+                self._signature = None
+                self._refresh_lines()
+            return True
+        if event.key == "f":
+            if not mitm.running():
+                self.app.toast("Start a session first")
+                return True
+            sess = mitm.session()
+            current = sess.traffic_filter if sess else ""
+            self.app.prompt("Traffic filter", "BPF (empty = all)",
+                            current, self._set_filter, max_len=120)
+            return True
         if event.key == "c":
             mitm.traffic_clear()
             self._signature = None
@@ -422,6 +610,83 @@ class MitmTrafficScreen(TextScreen):
         if event.key == "s":
             mitm.stop()
             self.app.log.event("mitm", "stop", detail="traffic screen")
+            self.app.toast("MITM stopped; IPv4 forwarding restored")
+            self._refresh_lines()
+            return True
+        return super().on_key(event)
+
+    def _set_filter(self, text: str) -> None:
+        try:
+            label = mitm.set_traffic_filter(text)
+        except mitm.MitmError as exc:
+            self.app.toast(str(exc))
+            return
+        self.app.log.event("mitm", "filter", detail=label)
+        self.app.toast(f"Traffic filter: {label[:40]}")
+        self._signature = None
+        self._refresh_lines()
+
+
+class MitmHarvestScreen(TextScreen):
+    """Cleartext credentials and HTTP URLs sniffed from the target."""
+
+    def __init__(self, app):
+        super().__init__(app, "MITM harvest", [], "Network / MITM / Harvest")
+        self._last = 0.0
+        self._signature = None
+        self._paused = False
+        self._refresh_lines()
+
+    def hints(self):
+        return [("up/down", "Scroll"), ("p", "Pause" if not self._paused else "Resume"),
+                ("c", "Clear"), ("s", "Stop"), ("esc", "Back")]
+
+    def _refresh_lines(self) -> None:
+        lines = mitm.harvest_copy()
+        self._signature = (mitm.harvest_total(), len(lines))
+        if lines:
+            self.set_lines(lines)
+            return
+        if mitm.harvest_active():
+            self.set_lines(["# waiting for cleartext...",
+                            "dsniff watches for logins and urlsnarf",
+                            "logs HTTP requests from the target."])
+        elif mitm.running():
+            self.set_lines(["!harvest unavailable",
+                            "dsniff/urlsnarf are missing or the sniffer",
+                            "exited. Read the session log in Loot."])
+        else:
+            self.set_lines(["# no session",
+                            "Start ARP poison with harvest on."])
+
+    def on_tick(self, now: float) -> bool:
+        if self._paused or now - self._last < 0.5:
+            return False
+        self._last = now
+        signature = (mitm.harvest_total(), len(mitm.harvest_copy()))
+        if signature == self._signature:
+            return False
+        self._refresh_lines()
+        return False
+
+    def on_key(self, event) -> bool:
+        if event.key == "p":
+            self._paused = not self._paused
+            self.app.toast("Harvest feed paused" if self._paused
+                           else "Harvest feed resumed")
+            if not self._paused:
+                self._signature = None
+                self._refresh_lines()
+            return True
+        if event.key == "c":
+            mitm.harvest_clear()
+            self._signature = None
+            self._refresh_lines()
+            self.app.toast("Harvest feed cleared; loot log kept")
+            return True
+        if event.key == "s":
+            mitm.stop()
+            self.app.log.event("mitm", "stop", detail="harvest screen")
             self.app.toast("MITM stopped; IPv4 forwarding restored")
             self._refresh_lines()
             return True
@@ -449,6 +714,17 @@ SAFETY = [
     "Traffic is not decrypted; HTTPS stays",
     "encrypted unless the client is attacked",
     "separately.",
+    "",
+    "# harvest",
+    "dsniff logs cleartext logins and",
+    "urlsnarf logs HTTP requests from the",
+    "target, both written to loot. TLS is",
+    "not decrypted.",
+    "",
+    "# dns spoof",
+    "dnsspoof forges A replies so chosen",
+    "domains resolve to the answer IP.",
+    "Wildcards such as * are allowed.",
     "",
     "# authorization",
     "Targets must be inside Settings -> Scope",

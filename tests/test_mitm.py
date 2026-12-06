@@ -60,12 +60,51 @@ def test_capture_argv_writes_a_pcap():
 
 
 def test_traffic_argv_is_a_line_buffered_summary():
-    argv = mitm.traffic_argv("eth0", "10.0.0.5")
+    argv = mitm.traffic_argv("eth0", "host 10.0.0.5 and port 443")
     assert argv[:2] == ["tcpdump", "-i"]
     assert "eth0" in argv
     assert "-l" in argv and "-q" in argv and "-t" in argv
-    assert argv[argv.index("host") + 1] == "10.0.0.5"
+    assert "10.0.0.5" in argv and "443" in argv
     assert "-w" not in argv
+
+
+def test_traffic_argv_accepts_empty_filter():
+    argv = mitm.traffic_argv("eth0", "")
+    assert argv == ["tcpdump", "-i", "eth0", "-n", "-l", "-q", "-t"]
+
+
+def test_harvest_argv_scopes_dsniff_to_target():
+    argv = mitm.harvest_argv("eth0", "10.0.0.5")
+    assert set(argv) == {"dsniff", "urlsnarf"}
+    assert argv["dsniff"][:4] == ["stdbuf", "-oL", "-eL", "dsniff"]
+    assert "-c" in argv["dsniff"]
+    assert argv["dsniff"][-2:] == ["host", "10.0.0.5"]
+    assert argv["urlsnarf"][:4] == ["stdbuf", "-oL", "-eL", "urlsnarf"]
+    assert "-i" in argv["urlsnarf"] and "eth0" in argv["urlsnarf"]
+
+
+def test_dnsspoof_argv_with_and_without_hosts():
+    bare = mitm.dnsspoof_argv("eth0", "10.0.0.5")
+    assert bare[:4] == ["stdbuf", "-oL", "-eL", "dnsspoof"]
+    assert "-f" not in bare
+    assert bare[-2:] == ["host", "10.0.0.5"]
+    hosted = mitm.dnsspoof_argv("eth0", "10.0.0.5", "/tmp/h.hosts")
+    assert hosted[hosted.index("-f") + 1] == "/tmp/h.hosts"
+
+
+def test_dns_hosts_text_expands_wildcards_and_commas():
+    text = mitm.dns_hosts_text("*.example.com, login.test", "10.0.0.10")
+    assert text == "10.0.0.10 *.example.com\n10.0.0.10 login.test\n"
+    assert mitm.dns_hosts_text("   ", "10.0.0.10") == ""
+
+
+def test_normalize_filter_rejects_bad_quoting():
+    assert mitm.normalize_filter("  host   10.0.0.5  ") == "host 10.0.0.5"
+    assert mitm.normalize_filter("") == ""
+    with pytest.raises(mitm.MitmError, match="invalid filter"):
+        mitm.normalize_filter("host 'unterminated")
+    with pytest.raises(mitm.MitmError, match="too long"):
+        mitm.normalize_filter("a" * 201)
 
 
 def test_traffic_loop_fills_feed_and_log(tmp_path):
@@ -190,6 +229,153 @@ def test_traffic_clear_empties_the_feed(monkeypatch):
     mitm._SESSION = mitm.Session(traffic_lines=mitm.deque(["a", "b"]))
     mitm.traffic_clear()
     assert mitm.traffic_copy() == []
+
+
+def test_feed_is_bounded_and_logged(tmp_path):
+    saved = tmp_path / "feed.log"
+    feed = mitm.Feed(str(saved), maxlen=3)
+    for index in range(5):
+        feed.add(f"line {index}")
+    assert feed.snapshot() == ["line 2", "line 3", "line 4"]
+    assert feed.count == 5
+    feed.close()
+    assert saved.read_text(encoding="utf-8").splitlines() == [
+        "line 0", "line 1", "line 2", "line 3", "line 4"]
+
+
+def test_urls_loop_keeps_only_the_target():
+    class Paths:
+        pass
+
+    feed = mitm.Feed("", maxlen=10)
+    reader = FakeReader(7, ["urlsnarf"], [
+        '10.0.0.5 - - [05/Dec/2026:10:00:00] "GET http://a/ HTTP/1.1"',
+        '10.0.0.9 - - [05/Dec/2026:10:00:01] "GET http://b/ HTTP/1.1"',
+    ])
+    mitm._urls_loop(reader, feed, "10.0.0.5")
+    lines = feed.snapshot()
+    assert len(lines) == 1
+    assert "http://a/" in lines[0]
+    assert lines[0].startswith("[url] 10.0.0.5")
+
+
+def test_harvest_helpers_read_the_session_feed():
+    feed = mitm.Feed("", maxlen=10)
+    feed.add("[dsniff] user:pass")
+    mitm._SESSION = mitm.Session(running=True, harvest=True, harvest_feed=feed,
+                                 harvest_procs=[FakeReader(1, [])])
+    assert mitm.harvest_copy() == ["[dsniff] user:pass"]
+    assert mitm.harvest_total() == 1
+    assert mitm.harvest_active() is True
+    mitm.harvest_clear()
+    assert mitm.harvest_copy() == []
+
+
+def test_set_traffic_filter_restarts_only_the_feed(monkeypatch):
+    writes: list[str] = []
+    readers: list[FakeReader] = []
+
+    def spawn_reader(argv):
+        proc = FakeReader(5000 + len(readers), argv, [])
+        readers.append(proc)
+        return proc
+
+    monkeypatch.setattr(mitm, "_spawn_reader", spawn_reader)
+    monkeypatch.setattr(mitm, "_write_forward",
+                        lambda value: writes.append(value) or True)
+    first = FakeReader(4000, ["tcpdump"], [])
+    sess = mitm.Session(running=True, traffic=True, iface="eth0",
+                        traffic_proc=first, traffic_filter="host 10.0.0.5")
+    mitm._SESSION = sess
+
+    label = mitm.set_traffic_filter("udp port 53")
+    assert label == "udp port 53"
+    assert first.terminated is True
+    assert sess.traffic_filter == "udp port 53"
+    assert readers and readers[0].argv[-3:] == ["udp", "port", "53"]
+
+    cleared = mitm.set_traffic_filter("")
+    assert cleared == "all traffic"
+    assert sess.traffic_filter == ""
+    assert sess.traffic_proc is readers[1]
+    assert "53" not in sess.traffic_proc.argv
+    assert writes == []  # the poison/forwarding is untouched
+
+
+def test_dns_summary_reports_the_forge():
+    mitm._SESSION = mitm.Session(dns=True, dns_domains="*.test",
+                                 dns_ip="10.0.0.10")
+    assert mitm.dns_summary() == "*.test -> 10.0.0.10"
+    mitm._SESSION = mitm.Session()
+    assert mitm.dns_summary() == ""
+
+
+def test_start_with_harvest_and_dns(monkeypatch, tmp_path):
+    class Paths:
+        data = tmp_path
+
+    procs: list[FakeProc] = []
+    readers: list[FakeReader] = []
+    writes: list[str] = []
+
+    def spawn(argv, handle):
+        proc = FakeProc(1000 + len(procs), argv)
+        procs.append(proc)
+        return proc
+
+    def spawn_reader(argv):
+        proc = FakeReader(2000 + len(readers), argv, [])
+        readers.append(proc)
+        return proc
+
+    monkeypatch.setattr(mitm, "_spawn", spawn)
+    monkeypatch.setattr(mitm, "_spawn_reader", spawn_reader)
+    monkeypatch.setattr(mitm, "_iface_exists", lambda name: True)
+    monkeypatch.setattr(mitm, "tool", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(mitm, "resolve_mac", lambda iface, ip: "aa:bb:cc:dd:ee:ff")
+    monkeypatch.setattr(mitm, "_read_forward", lambda: "0")
+    monkeypatch.setattr(mitm, "_write_forward",
+                        lambda value: writes.append(value) or True)
+    monkeypatch.setattr(mitm, "interface",
+                        lambda name: {"ipv4": "10.0.0.10",
+                                      "cidr": "10.0.0.10/24"})
+
+    session = mitm.start(Paths(), "eth0", "10.0.0.5", "10.0.0.1",
+                         harvest=True, dns=True,
+                         dns_domains="*.example.com", dns_ip="10.0.0.10")
+    assert session.harvest is True
+    assert session.dns is True
+    assert session.dns_domains == "*.example.com"
+    assert session.dns_ip == "10.0.0.10"
+    assert session.harvest_saved.endswith(".log")
+    assert session.dns_saved.endswith(".log")
+    hosts = tmp_path / "loot" / "mitm"
+    assert list(hosts.glob("dns-*.hosts"))
+    # traffic + dsniff + urlsnarf + dnsspoof readers
+    assert len(readers) == 4
+    assert any("dsniff" in reader.argv for reader in readers)
+    assert any("urlsnarf" in reader.argv for reader in readers)
+    assert any("dnsspoof" in reader.argv for reader in readers)
+
+    mitm.stop()
+    assert session.harvest is False and session.dns is False
+    assert session.harvest_procs == []
+    assert session.dns_proc is None
+
+
+def test_start_rejects_dns_answer_equal_to_target(monkeypatch, tmp_path):
+    class Paths:
+        data = tmp_path
+
+    monkeypatch.setattr(mitm, "_iface_exists", lambda name: True)
+    monkeypatch.setattr(mitm, "tool", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(mitm, "resolve_mac", lambda iface, ip: "aa:bb:cc:dd:ee:ff")
+    monkeypatch.setattr(mitm, "interface",
+                        lambda name: {"ipv4": "10.0.0.10",
+                                      "cidr": "10.0.0.10/24"})
+    with pytest.raises(mitm.MitmError, match="cannot be the target"):
+        mitm.start(Paths(), "eth0", "10.0.0.5", "10.0.0.1",
+                   dns=True, dns_ip="10.0.0.5")
 
 
 def test_start_rejects_identical_endpoints(monkeypatch, tmp_path):

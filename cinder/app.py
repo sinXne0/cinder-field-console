@@ -115,7 +115,8 @@ class App:
             "net": cap("net", "Network tools", ["ping", "curl"], hardware=True,
                        note="active probes require confirmation"),
             "mitm": cap("mitm", "ARP MITM", ["arpspoof"], hardware=True,
-                        note="ARP poison with optional tcpdump capture; "
+                        note="ARP poison with optional tcpdump capture, "
+                             "dsniff/urlsnarf harvest and dnsspoof; "
                              "scope and typed confirmation"),
             "ir": Capability("ir", "Infrared", "degraded",
                              "receive verified on /dev/lirc1; send needs lircd remotes",

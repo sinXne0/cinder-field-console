@@ -152,5 +152,7 @@ def test_run_exits_on_ctrl_q(tmp_path, monkeypatch):
 
     monkeypatch.setattr(evdev, "EvdevKeyboard", FakeKeyboard)
     monkeypatch.setattr(canvas, "Display", FakeDisplay)
+    # The real watchdog sleeps then calls os._exit(0); never arm it in tests.
+    monkeypatch.setattr(ktox_app, "_force_exit_later", lambda *a, **k: None)
     assert ktox_app._run(None, True, tmp_path / "frame.jpg",
                          tmp_path / "input.sock") == 0
