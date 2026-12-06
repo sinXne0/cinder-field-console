@@ -105,18 +105,111 @@ live dashboard background behind the carousel.
 The browser mirror and virtual keypad are shown in
 [docs/screenshots/25-virtual-web.png](docs/screenshots/25-virtual-web.png).
 
-## Install on a running device
+## Install
+
+CINDER installs on top of an existing Kali Linux CardputerZero. It is an
+application, not an operating-system image: if the device is still on stock
+firmware, boot a CardputerZero Kali image first. CINDER does not flash the SD
+card or change the kernel, firmware or boot configuration, and it updates in
+place with OTA.
+
+### Requirements
+
+- CardputerZero booting Kali Linux with a shell (the tested release is Kali
+  Rolling 2026.3 with the CardputerZero graft)
+- systemd
+- Python 3.9+ and Pillow: `python3`, `python3-pil`
+- `git` to fetch the source
+- optional: `python3-numpy` for a faster framebuffer path
+
+Optional packages for LoRa, IR, RF Ops, Wi-Fi Ops and monitor-capable USB
+adapters are listed in [docs/install.md](docs/install.md). CINDER runs without
+them and reports a missing tool instead of faking success.
+
+### 1. Get the source
+
+```sh
+git clone https://github.com/sinXne0/cinder-field-console.git
+cd cinder-field-console
+```
+
+A source tarball from the releases page works the same way.
+
+### 2. Install the dependencies
+
+```sh
+sudo apt update
+sudo apt install -y git python3 python3-pil python3-numpy
+```
+
+On a stock CardputerZero Kali image most of these are already present.
+
+### 3. Install and start
 
 ```sh
 sudo ./packaging/install.sh
 sudo systemctl start cinder
 ```
 
-This installs to `/opt/cinder`, disables the desktop display manager, and
-enables `cinder.service` on tty1. It requires `python3` and `python3-pil`
-(`python3-numpy` is optional but recommended). It also enables
-`cinder-setup.service`; if Wi-Fi is already configured it marks the device
-provisioned and exits, otherwise it offers the same first-boot AP.
+The installer:
+
+1. copies the application to `/opt/cinder`;
+2. creates `/var/lib/cinder` and `/var/log/cinder`;
+3. installs `cinder.service` and `cinder-setup.service`;
+4. disables the desktop display manager and `getty@tty1`;
+5. enables CINDER on tty1;
+6. applies safe OS tuning (`gpu_mem=64`, log retention, root `noatime`);
+7. prepares the headless Kali desktop only when ZeroDesk is installed.
+
+Reboot once after the first install so `gpu_mem=64` takes effect:
+
+```sh
+sudo reboot
+```
+
+### 4. First boot and Wi-Fi
+
+CINDER comes up fullscreen on tty1. If the device has no saved Wi-Fi, the
+first-boot setup service starts a temporary access point:
+
+1. On a phone or laptop, join **`Cinder-Setup`** (password **`cinder-setup`**).
+2. Open **`http://192.168.4.1`**.
+3. Enter the Wi-Fi SSID, password and device name, then save.
+
+The device joins that network and the setup AP turns off. If Wi-Fi is already
+configured, the setup service exits immediately. You can also configure Wi-Fi
+from the **Wi-Fi** screen on the device.
+
+### 5. Check the install
+
+```sh
+systemctl status cinder
+journalctl -u cinder -f
+```
+
+On the device, **Help / Recovery → Run diagnostics** checks the framebuffer,
+keyboard, tools and storage. Open **Settings → Virtual web UI** to read the
+browser mirror address (`http://cinder.local:8081`, default password `admin`).
+
+### 6. Update or remove
+
+Update in place with **System → Updates** on the device; settings, payloads and
+loot are kept.
+
+```sh
+# remove CINDER, keep settings and loot
+sudo ./packaging/uninstall.sh
+
+# remove everything, including /var/lib/cinder and /var/log/cinder
+sudo ./packaging/uninstall.sh --purge
+
+# restore the desktop afterwards, if you want it
+sudo systemctl enable --now lightdm
+```
+
+Full details, including optional packages and the base-image notes, are in
+[docs/install.md](docs/install.md). If CINDER does not start, see
+[docs/troubleshooting.md](docs/troubleshooting.md).
 
 ## Run from a checkout (host simulator)
 
