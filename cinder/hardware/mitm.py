@@ -22,6 +22,7 @@ import signal
 import subprocess
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -260,6 +261,14 @@ def capture_argv(iface: str, path: Path) -> list[str]:
     return ["tcpdump", "-i", iface, "-n", "-s", "0", "-U", "-w", str(path)]
 
 
+def traffic_argv(iface: str, target: str = "") -> list[str]:
+    """Line-buffered summary of the forwarded traffic for the live screen."""
+    argv = ["tcpdump", "-i", iface, "-n", "-l", "-q", "-t"]
+    if target:
+        argv += ["host", target]
+    return argv
+
+
 def _read_forward() -> str:
     value = _read("/proc/sys/net/ipv4/ip_forward", "0")
     return value if value in ("0", "1") else "0"
@@ -284,6 +293,53 @@ def _spawn(argv: list[str], log_handle):
     )
 
 
+def _spawn_reader(argv: list[str]):
+    """tcpdump with a pipe, so the live screen can read its summary lines."""
+    return subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        bufsize=1,
+        start_new_session=True,
+    )
+
+
+def _traffic_loop(sess: "Session") -> None:
+    """Drain the traffic tcpdump into the bounded feed and the loot log."""
+    proc = sess.traffic_proc
+    if proc is None or proc.stdout is None:
+        return
+    handle = None
+    if sess.traffic_saved:
+        try:
+            handle = Path(sess.traffic_saved).open("a", encoding="utf-8")
+            os.chmod(sess.traffic_saved, 0o600)
+        except OSError:
+            handle = None
+    try:
+        for raw in proc.stdout:
+            line = raw.rstrip("\r\n")
+            if not line:
+                continue
+            sess.traffic_lines.append(line)
+            sess.traffic_count += 1
+            if handle is not None:
+                handle.write(line + "\n")
+                if sess.traffic_count % 25 == 0:
+                    handle.flush()
+    except Exception:
+        pass
+    finally:
+        if handle is not None:
+            try:
+                handle.flush()
+                handle.close()
+            except Exception:
+                pass
+
+
 @dataclass
 class Session:
     iface: str = ""
@@ -300,6 +356,14 @@ class Session:
     running: bool = False
     procs: list = field(default_factory=list, repr=False)
     log_handle: object = field(default=None, repr=False)
+    traffic: bool = False
+    traffic_filter: str = "target"
+    traffic_proc: object = field(default=None, repr=False)
+    traffic_thread: object = field(default=None, repr=False)
+    traffic_lines: deque = field(default_factory=lambda: deque(maxlen=400),
+                                 repr=False)
+    traffic_count: int = 0
+    traffic_saved: str = ""
 
     @property
     def uptime(self) -> float:
@@ -325,6 +389,32 @@ def short_status() -> str:
     return "ARP poison"
 
 
+def traffic_copy() -> list[str]:
+    """Snapshot of the live feed, newest last."""
+    sess = _SESSION
+    if sess is None:
+        return []
+    return list(sess.traffic_lines)
+
+
+def traffic_total() -> int:
+    sess = _SESSION
+    return sess.traffic_count if sess else 0
+
+
+def traffic_active() -> bool:
+    sess = _SESSION
+    if sess is None or not sess.running or not sess.traffic:
+        return False
+    return sess.traffic_proc is not None and sess.traffic_proc.poll() is None
+
+
+def traffic_clear() -> None:
+    sess = _SESSION
+    if sess is not None:
+        sess.traffic_lines.clear()
+
+
 def _validate(iface: str, target: str, gw: str) -> None:
     if not iface or not _iface_exists(iface):
         raise MitmError("pick a network interface")
@@ -342,7 +432,7 @@ def _validate(iface: str, target: str, gw: str) -> None:
 
 
 def start(paths, iface: str, target: str, gw: str,
-          capture: bool = True) -> Session:
+          capture: bool = True, traffic: bool = True) -> Session:
     """Start poisoning both directions.  Raises MitmError on failure."""
     global _SESSION
     with _LOCK:
@@ -375,6 +465,7 @@ def start(paths, iface: str, target: str, gw: str,
             raise MitmError(f"cannot resolve gateway {gw}")
 
         use_capture = bool(capture) and tool("tcpdump") is not None
+        use_traffic = bool(traffic) and tool("tcpdump") is not None
         root = loot_dir(paths)
         stamp = _stamp()
         log_path = root / f"mitm-{stamp}.log"
@@ -403,6 +494,14 @@ def start(paths, iface: str, target: str, gw: str,
                 os.chmod(sess.capture_path, 0o600)
             except OSError:
                 pass
+        if use_traffic:
+            sess.traffic = True
+            sess.traffic_saved = str(root / f"traffic-{stamp}.log")
+            try:
+                Path(sess.traffic_saved).touch(mode=0o600, exist_ok=True)
+                os.chmod(sess.traffic_saved, 0o600)
+            except OSError:
+                pass
 
         header = [
             f"# Cinder MITM {time.strftime('%Y-%m-%d %H:%M:%S')}",
@@ -411,6 +510,7 @@ def start(paths, iface: str, target: str, gw: str,
             f"# gateway   {gw} {gateway_mac}",
             f"# forward   {previous} -> 1",
             f"# capture   {sess.capture_path or 'off'}",
+            f"# traffic   {sess.traffic_saved or 'off'}",
             "",
         ]
         handle.write("\n".join(header) + "\n")
@@ -426,6 +526,15 @@ def start(paths, iface: str, target: str, gw: str,
                 handle.write("$ " + " ".join(argv) + "\n")
                 handle.flush()
                 sess.procs.append(_spawn(argv, handle))
+            if use_traffic:
+                argv = traffic_argv(iface, target)
+                handle.write("$ " + " ".join(argv) + "\n")
+                handle.flush()
+                sess.traffic_proc = _spawn_reader(argv)
+                sess.traffic_thread = threading.Thread(
+                    target=_traffic_loop, args=(sess,), daemon=True,
+                    name="cinder-mitm-traffic")
+                sess.traffic_thread.start()
         except OSError as exc:
             _teardown(sess, "spawn failed: " + str(exc))
             raise MitmError(f"cannot start arpspoof: {exc}")
@@ -435,12 +544,18 @@ def start(paths, iface: str, target: str, gw: str,
         if dead:
             _teardown(sess, "a process exited during startup")
             raise MitmError("arpspoof/tcpdump exited during startup; see the loot log")
+        if sess.traffic_proc is not None and sess.traffic_proc.poll() is not None:
+            sess.traffic = False
+            sess.traffic_lines.append("!traffic feed exited during startup")
+            handle.write("# traffic feed exited during startup\n")
+            handle.flush()
 
         _SESSION = sess
         atexit.register(stop)
         state = {
             "pid": os.getpid(),
-            "pids": [proc.pid for proc in sess.procs],
+            "pids": [proc.pid for proc in sess.procs]
+            + ([sess.traffic_proc.pid] if sess.traffic_proc else []),
             "iface": iface,
             "target": target,
             "gateway": gw,
@@ -477,6 +592,25 @@ def _teardown(sess: Session, reason: str = "") -> None:
             except Exception:
                 pass
     sess.procs = []
+    traffic = sess.traffic_proc
+    if traffic is not None:
+        try:
+            traffic.terminate()
+        except Exception:
+            pass
+        try:
+            traffic.wait(timeout=2)
+        except Exception:
+            try:
+                traffic.kill()
+            except Exception:
+                pass
+        sess.traffic_proc = None
+    thread = sess.traffic_thread
+    if thread is not None:
+        thread.join(timeout=2)
+        sess.traffic_thread = None
+    sess.traffic = False
     if sess.previous_forward in ("0", "1"):
         _write_forward(sess.previous_forward)
     sess.running = False
@@ -543,6 +677,12 @@ def status_lines(paths=None) -> list[str]:
         rows.append(f"log        {sess.log_path}")
         if sess.running and not alive:
             rows.append("!processes stopped unexpectedly")
+        if sess.traffic:
+            state = "live" if traffic_active() else (
+                "stopped" if sess.running else "idle")
+            rows.append(f"traffic    {state} · {sess.traffic_count} packets")
+            if sess.traffic_saved:
+                rows.append(f"feed log   {sess.traffic_saved}")
         rows.append("")
     rows += ["# tools"]
     for name, ok in available().items():

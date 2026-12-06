@@ -63,10 +63,10 @@ live dashboard background behind the carousel.
   write to `/var/lib/cinder/loot/lanops`. Passwords are redacted from saved
   LAN output.
 - **MITM Console** for authorized LAN testing: pick a managed interface, target
-  and gateway, poison both directions with `arpspoof`, optionally capture the
-  forwarded traffic to a pcap, and restore IPv4 forwarding when the session
-  stops. Scope and a typed `MITM` confirmation gate the start. See
-  [docs/mitm.md](docs/mitm.md).
+  and gateway, poison both directions with `arpspoof`, watch the packet summary
+  live on screen with `t`, optionally capture the forwarded traffic to a pcap,
+  and restore IPv4 forwarding when the session stops. Scope and a typed `MITM`
+  confirmation gate the start. See [docs/mitm.md](docs/mitm.md).
 - **Store** module: launches the original CardputerZero AppStore natively on
   the device framebuffer, the same app the stock firmware opens. Store tools
   (QR sign-in, permissions, package repair, background installs and service)

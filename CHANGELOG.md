@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.36.1 — 2026-12-06
+
+### Added
+
+- **Live MITM traffic** on the device. Press `t` on the MITM live screen, or
+  open **Live traffic** in the MITM menu, to watch the packets crossing the
+  poisoned pair. A line-buffered `tcpdump` feeds a 400-line ring buffer that
+  follows the newest lines twice a second.
+- `tests/test_mitm.py` covers the traffic argv, feed parsing, loot log and
+  clearing the on-screen buffer.
+
+### Changed
+
+- Each session now writes `traffic-<stamp>.log` under `loot/mitm` with the same
+  summary lines, independent of the pcap capture toggle.
+- The MITM live screen shows the feed state and packet count.
+
 ## 0.36.0 — 2026-12-06
 
 ### Added

@@ -33,6 +33,12 @@ class FakeProc:
         self._code = -9
 
 
+class FakeReader(FakeProc):
+    def __init__(self, pid: int, argv: list[str], lines: list[str] | None = None):
+        super().__init__(pid, argv)
+        self.stdout = iter(lines or [])
+
+
 @pytest.fixture(autouse=True)
 def clean_session():
     mitm._SESSION = None
@@ -51,6 +57,35 @@ def test_capture_argv_writes_a_pcap():
     assert argv[:5] == ["tcpdump", "-i", "eth0", "-n", "-s"]
     assert argv[argv.index("-w") + 1] == "/tmp/a.pcap"
     assert "-U" in argv
+
+
+def test_traffic_argv_is_a_line_buffered_summary():
+    argv = mitm.traffic_argv("eth0", "10.0.0.5")
+    assert argv[:2] == ["tcpdump", "-i"]
+    assert "eth0" in argv
+    assert "-l" in argv and "-q" in argv and "-t" in argv
+    assert argv[argv.index("host") + 1] == "10.0.0.5"
+    assert "-w" not in argv
+
+
+def test_traffic_loop_fills_feed_and_log(tmp_path):
+    class Paths:
+        data = tmp_path
+
+    key = mitm.capture_argv("eth0", tmp_path / "unused.pcap")  # any argv
+    saved = tmp_path / "traffic.log"
+    sess = mitm.Session(iface="eth0", traffic=True, traffic_saved=str(saved),
+                        traffic_proc=FakeReader(7, key,
+                                                ["10.0.0.5.443 > 10.0.0.1.5000: tcp 0",
+                                                 "10.0.0.1.5000 > 10.0.0.5.443: tcp 0"]))
+    mitm._traffic_loop(sess)
+    assert list(sess.traffic_lines) == [
+        "10.0.0.5.443 > 10.0.0.1.5000: tcp 0",
+        "10.0.0.1.5000 > 10.0.0.5.443: tcp 0",
+    ]
+    assert sess.traffic_count == 2
+    assert saved.read_text(encoding="utf-8").count("\n") == 2
+    assert stat.S_IMODE(os.stat(saved).st_mode) == 0o600
 
 
 def test_neighbors_filter_and_order(monkeypatch):
@@ -102,6 +137,7 @@ def test_start_and_stop_lifecycle(monkeypatch, tmp_path):
         data = tmp_path
 
     procs: list[FakeProc] = []
+    readers: list[FakeReader] = []
     writes: list[str] = []
 
     def spawn(argv, handle):
@@ -109,7 +145,14 @@ def test_start_and_stop_lifecycle(monkeypatch, tmp_path):
         procs.append(proc)
         return proc
 
+    def spawn_reader(argv):
+        proc = FakeReader(2000 + len(readers), argv,
+                          ["10.0.0.5.443 > 10.0.0.1.5000: tcp 0"])
+        readers.append(proc)
+        return proc
+
     monkeypatch.setattr(mitm, "_spawn", spawn)
+    monkeypatch.setattr(mitm, "_spawn_reader", spawn_reader)
     monkeypatch.setattr(mitm, "_iface_exists", lambda name: True)
     monkeypatch.setattr(mitm, "tool", lambda name: "/usr/bin/" + name)
     monkeypatch.setattr(mitm, "resolve_mac", lambda iface, ip: "aa:bb:cc:dd:ee:ff")
@@ -123,18 +166,30 @@ def test_start_and_stop_lifecycle(monkeypatch, tmp_path):
     session = mitm.start(Paths(), "eth0", "10.0.0.5", "10.0.0.1")
     assert session.running is True
     assert len(session.procs) == 3
+    assert len(readers) == 1
     assert writes == ["1"]
     assert mitm.running() is True
     assert session.capture_path.endswith(".pcap")
+    assert session.traffic is True
+    assert session.traffic_saved.endswith(".log")
     assert (mitm.loot_dir(Paths()) / "state.json").is_file()
     assert stat.S_IMODE(os.stat(session.log_path).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(session.capture_path).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(session.traffic_saved).st_mode) == 0o600
 
     mitm.stop()
     assert mitm.running() is False
     assert writes[-1] == "0"
     assert all(proc.terminated for proc in procs)
+    assert readers[0].terminated is True
+    assert session.traffic is False
     assert not (mitm.loot_dir(Paths()) / "state.json").exists()
+
+
+def test_traffic_clear_empties_the_feed(monkeypatch):
+    mitm._SESSION = mitm.Session(traffic_lines=mitm.deque(["a", "b"]))
+    mitm.traffic_clear()
+    assert mitm.traffic_copy() == []
 
 
 def test_start_rejects_identical_endpoints(monkeypatch, tmp_path):

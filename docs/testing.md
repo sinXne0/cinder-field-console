@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | not installed on the host; the image provides it |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **355 passed, 0 failed**.
+Result: **358 passed, 0 failed**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 355 tests cover
+### What the 358 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -245,7 +245,7 @@ Static check:
 | `tests/test_wifiscan.py` | 2 | Shared scanner per interface and owner reference counting |
 | `tests/test_packaging.py` | 9 | Tune/post-update scripts executable, bytecode enabled, log-retention cap, no CPU-governor changes, 88XXau driver preference, packaged Kali XFCE/ZeroDesk setup and first-boot Wi-Fi portal |
 | `tests/test_lanops.py` | 7 | Ethernet status/IP/gateway parsing, wired command lines for arp-scan/nmap/SMB/Responder/tcpdump, NetExec credential/exec/upload commands, password redaction, and LAN loot directory creation |
-| `tests/test_mitm.py` | 10 | Both-direction `arpspoof` argv, tcpdump argv, IPv4 neighbor filtering/order, interface eligibility, start/stop with forwarding restore, identical/off-subnet/unresolved endpoint rejection, crash-recovery state, MITM home card |
+| `tests/test_mitm.py` | 13 | Both-direction `arpspoof` argv, tcpdump capture and live-traffic argv, IPv4 neighbor filtering/order, interface eligibility, start/stop with forwarding restore, live-feed parsing/log/clear, identical/off-subnet/unresolved endpoint rejection, crash-recovery state, MITM home card |
 | `tests/test_store.py` | 4 | Store catalog normalization, installed/update/size detail text, the simulator catalog, and launching the stock AppStore |
 | `tests/test_spectrum.py` | 22 | Wi-Fi channel aggregation, survey/BSS Load merge, best-channel/interference flags, channel detail, cached preview, monitor-empty managed fallback, managed default/mode toggle, monitor silence recovery, benign-error filtering, channel cursor, interactive AP list, managed warmup, RTL-SDR CSV parsing, session source/band switching, CSV+JSON export and waterfall rendering |
 | `tests/test_gpio_analyzer.py` | 11 | GPIO v1/v2 `gpioinfo` parsing, auto-pin most-active/quiet/no-pin selection, picker/auto screens, edge/frequency/duty math, start/stop, trace window and I2C output parsing |

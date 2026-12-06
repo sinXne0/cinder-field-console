@@ -86,6 +86,16 @@ class MitmScreen(ListScreen):
                      status="available" if self.gateway else "degraded",
                      icon="net"),
             MenuItem("Capture traffic", capture, status="available", icon="ir"),
+            MenuItem("Live traffic",
+                     f"{mitm.traffic_total()} packets · on screen"
+                     if running and sess and sess.traffic else
+                     "start a session to watch packets",
+                     status="available" if running and sess and sess.traffic
+                     else "unavailable",
+                     enabled=bool(running and sess and sess.traffic),
+                     reason="" if running and sess and sess.traffic
+                     else "no live feed",
+                     icon="logs"),
             MenuItem("ARP neighbors", f"hosts seen on {self.iface or 'no interface'}",
                      status="available", icon="logs"),
             MenuItem("Loot folder", str(mitm.loot_dir(self.app.paths)),
@@ -119,6 +129,8 @@ class MitmScreen(ListScreen):
             self.capture = not self.capture
             self.refresh()
             self.app.invalidate()
+        elif item.label == "Live traffic":
+            self.app.push(MitmTrafficScreen(self.app))
         elif item.label == "ARP neighbors":
             self.app.push(MitmNeighborsScreen(self.app, self.iface))
         elif item.label == "Loot folder":
@@ -167,8 +179,10 @@ class MitmScreen(ListScreen):
         purpose = (
             f"ARP-poison {self.target} and {self.gateway} on {self.iface} so "
             f"their IPv4 traffic passes through this device"
-            + (", and capture it to a pcap in loot"
+            + (", capture it to a pcap in loot"
                if self.capture and mitm.available()["tcpdump"] else "")
+            + (" and show the packet summary live on screen"
+               if mitm.available()["tcpdump"] else "")
             + ". This breaks connectivity for the pair until stopped."
         )
         self.app.require_active(self.target, purpose, self._run,
@@ -328,7 +342,7 @@ class MitmRunScreen(TextScreen):
         self._was_running = mitm.running()
 
     def hints(self):
-        return [("s", "Stop"), ("l", "Loot"), ("esc", "Back")]
+        return [("t", "Traffic"), ("s", "Stop"), ("l", "Loot"), ("esc", "Back")]
 
     def on_tick(self, now: float) -> bool:
         if now - self._last < 1.0:
@@ -350,6 +364,66 @@ class MitmRunScreen(TextScreen):
             return True
         if event.key == "l":
             self.app.push(LootScreen(self.app))
+            return True
+        if event.key == "t":
+            self.app.push(MitmTrafficScreen(self.app))
+            return True
+        return super().on_key(event)
+
+
+class MitmTrafficScreen(TextScreen):
+    """Scrolling summary of the packets crossing the poisoned pair."""
+
+    def __init__(self, app):
+        super().__init__(app, "MITM traffic", [], "Network / MITM / Traffic")
+        self._last = 0.0
+        self._signature = None
+        self._refresh_lines()
+
+    def hints(self):
+        return [("up/down", "Scroll"), ("c", "Clear"), ("s", "Stop"),
+                ("esc", "Back")]
+
+    def _refresh_lines(self) -> None:
+        lines = mitm.traffic_copy()
+        self._signature = (mitm.traffic_total(), len(lines))
+        if lines:
+            self.set_lines(lines)
+            return
+        if mitm.traffic_active():
+            self.set_lines(["# waiting for traffic...",
+                            "The pair is poisoned; the feed starts when",
+                            "the target sends or receives IPv4 packets."])
+        elif mitm.running():
+            self.set_lines(["!traffic feed unavailable",
+                            "tcpdump is missing or the feed stopped.",
+                            "Read the session log in Loot."])
+        else:
+            self.set_lines(["# no session",
+                            "Start ARP poison first."])
+
+    def on_tick(self, now: float) -> bool:
+        if now - self._last < 0.5:
+            return False
+        self._last = now
+        signature = (mitm.traffic_total(), len(mitm.traffic_copy()))
+        if signature == self._signature:
+            return False
+        self._refresh_lines()
+        return False
+
+    def on_key(self, event) -> bool:
+        if event.key == "c":
+            mitm.traffic_clear()
+            self._signature = None
+            self._refresh_lines()
+            self.app.toast("Traffic feed cleared; loot log kept")
+            return True
+        if event.key == "s":
+            mitm.stop()
+            self.app.log.event("mitm", "stop", detail="traffic screen")
+            self.app.toast("MITM stopped; IPv4 forwarding restored")
+            self._refresh_lines()
             return True
         return super().on_key(event)
 
