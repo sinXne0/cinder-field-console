@@ -23,6 +23,7 @@ from urllib import request
 from ..version import __version__
 
 MANIFEST_NAME = "version.json"
+MAX_ARTIFACT_BYTES = 512 * 1024 * 1024
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -66,6 +67,13 @@ def verify_sha256(path: Path, expected: str) -> bool:
     return digest.hexdigest().lower() == str(expected).strip().lower()
 
 
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def download(base_url: str, artifact: str, sha256: str, dest_dir: Path,
              timeout: float = 180.0) -> Path:
     """Download the artifact to ``dest_dir`` and verify its checksum."""
@@ -77,48 +85,126 @@ def download(base_url: str, artifact: str, sha256: str, dest_dir: Path,
     target = dest_dir / name
     tmp = target.with_suffix(target.suffix + ".part")
     url = base_url.rstrip("/") + "/" + artifact
-    with request.urlopen(url, timeout=timeout) as resp, open(tmp, "wb") as fh:
-        shutil.copyfileobj(resp, fh)
-    if not verify_sha256(tmp, sha256):
+    written = 0
+    try:
+        with request.urlopen(url, timeout=timeout) as resp, open(tmp, "wb") as fh:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > MAX_ARTIFACT_BYTES:
+                    raise ValueError(
+                        f"artifact exceeds the {MAX_ARTIFACT_BYTES} byte "
+                        "download limit")
+                fh.write(chunk)
+        if not verify_sha256(tmp, sha256):
+            raise ValueError("checksum mismatch; downloaded file was rejected")
+        tmp.replace(target)
+    except Exception:
         tmp.unlink(missing_ok=True)
-        raise ValueError("checksum mismatch; downloaded file was rejected")
-    tmp.replace(target)
+        raise
     return target
 
 
 def _safe_members(tar: tarfile.TarFile, root: Path) -> None:
-    """Reject any archive member that would escape ``root``."""
+    """Reject archive members that could escape ``root``."""
     root_resolved = root.resolve()
+
+    def inside(path: Path) -> bool:
+        return path == root_resolved or root_resolved in path.parents
+
     for member in tar.getmembers():
         dest = (root / member.name).resolve()
-        if not (dest == root_resolved or root_resolved in dest.parents):
+        if not inside(dest):
             raise ValueError(f"archive member escapes target: {member.name!r}")
+        if member.issym():
+            if not inside((dest.parent / member.linkname).resolve()):
+                raise ValueError(
+                    f"archive symlink escapes target: {member.name!r}")
+        elif member.islnk():
+            if not inside((root / member.linkname).resolve()):
+                raise ValueError(
+                    f"archive hardlink escapes target: {member.name!r}")
+        elif member.isdev() or member.isfifo():
+            raise ValueError(
+                f"archive member is not a regular file: {member.name!r}")
+
+
+def _extract(tarball: Path, dest: Path) -> None:
+    with tarfile.open(tarball, "r:*") as tar:
+        _safe_members(tar, dest)
+        # PEP 706 filters are available on Python 3.12+; keep the manual
+        # checks above as the fallback for older runtimes.
+        if hasattr(tarfile, "data_filter"):
+            tar.extractall(dest, filter="data")
+        else:
+            tar.extractall(dest)
+
+
+def _stamp() -> str:
+    return time.strftime("%Y%m%d-%H%M%S")
+
+
+def _unique(path: Path) -> Path:
+    """Return ``path`` or the first free ``path-N`` sibling."""
+    if not path.exists():
+        return path
+    for index in range(2, 100):
+        candidate = path.with_name(f"{path.name}-{index}")
+        if not candidate.exists():
+            return candidate
+    raise ValueError(f"could not find a free name for {path}")
 
 
 def apply(tarball: Path, root: Path) -> Path:
-    """Back up ``root`` and extract the verified tarball over it.
+    """Stage and swap in the verified tarball without touching ``root``.
+
+    Extracting over a running install replaces files underneath the live
+    Python process (and can crash it on a mapped asset).  Instead, extract
+    into a hidden sibling, rename the old tree to the backup, then move the
+    staged tree into place.  Both renames are atomic on one filesystem.
 
     Returns the backup directory so a failed update can be restored.
     """
-    if not root.is_dir():
+    if root.is_symlink() or not root.is_dir():
         raise ValueError(f"install root missing: {root}")
-    backup = root.parent / f"cinder-backup-{time.strftime('%Y%m%d-%H%M%S')}"
-    shutil.copytree(root, backup, symlinks=True)
+    staging = _unique(root.parent / f".{root.name}-update-{_stamp()}")
+    backup = _unique(root.parent / f"{root.name}-backup-{_stamp()}")
+    staging.mkdir(parents=True)
     try:
-        with tarfile.open(tarball, "r:*") as tar:
-            _safe_members(tar, root)
-            tar.extractall(root)
+        _extract(tarball, staging)
+        if not (staging / "cinder" / "version.py").is_file():
+            raise ValueError("update archive is missing cinder/version.py")
+        root.rename(backup)
+        try:
+            staging.rename(root)
+        except OSError:
+            # Put the old install back before propagating the failure.
+            backup.rename(root)
+            raise
     except Exception:
-        # Restore the previous install before propagating the failure.
-        _restore(backup, root)
+        shutil.rmtree(staging, ignore_errors=True)
         raise
     return backup
 
 
 def _restore(backup: Path, root: Path) -> None:
+    if not backup.is_dir():
+        raise ValueError(f"backup missing: {backup}")
+    retired = _unique(root.parent / f".{root.name}-restore-{_stamp()}")
+    moved = False
     if root.exists():
-        shutil.rmtree(root)
-    shutil.move(str(backup), str(root))
+        root.rename(retired)
+        moved = True
+    try:
+        backup.rename(root)
+    except OSError:
+        if moved:
+            retired.rename(root)
+        raise
+    if moved:
+        shutil.rmtree(retired, ignore_errors=True)
 
 
 def restore(backup: Path, root: Path) -> None:
@@ -147,7 +233,7 @@ def prune_downloads(dest_dir: Path, keep: int = 2) -> list[Path]:
     """Keep only the newest ``keep`` downloaded source archives."""
     keep = max(1, keep)
     tarballs = sorted(dest_dir.glob("cinder-*-source.tar.gz"),
-                      key=lambda path: path.stat().st_mtime, reverse=True)
+                      key=_mtime, reverse=True)
     removed: list[Path] = []
     for old in tarballs[keep:]:
         for candidate in (old, Path(str(old) + ".sha256")):

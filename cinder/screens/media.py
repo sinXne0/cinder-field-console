@@ -16,6 +16,13 @@ from .base import ListScreen, TextScreen
 from .run import run_output
 
 
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def _capture_dir(app) -> Path:
     path = app.paths.data / "captures"
     path.mkdir(parents=True, exist_ok=True)
@@ -139,7 +146,7 @@ class CapturesScreen(ListScreen):
     def refresh(self) -> None:
         items = []
         try:
-            files = sorted(self.directory.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
+            files = sorted(self.directory.iterdir(), key=_mtime, reverse=True)
         except OSError:
             files = []
         for path in files:

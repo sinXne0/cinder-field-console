@@ -289,8 +289,14 @@ def loot_files(install: Install | None, limit: int = 200) -> list[dict]:
         paths = [path for path in install.loot.rglob("*") if path.is_file()]
     except OSError:
         return []
-    paths.sort(key=lambda path: path.stat().st_mtime if path.exists() else 0,
-               reverse=True)
+
+    def mtime(path: Path) -> float:
+        try:
+            return path.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    paths.sort(key=mtime, reverse=True)
     for path in paths[:limit]:
         try:
             rel = path.relative_to(install.loot).as_posix()

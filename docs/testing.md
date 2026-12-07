@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | not installed on the host; the image provides it |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **395 passed, 0 failed**.
+Result: **400 passed, 0 failed**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 395 tests cover
+### What the 400 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -264,7 +264,7 @@ Static check:
 | `tests/test_wifi_target.py` | 7 | scan/saved target conversion, WiFi payload filtering, live-scan/saved-target navigation, target menu, connected-client list, target context in the SDK |
 | `tests/test_badusb.py` | 7 | DuckyScript key mapping, categorized scripts, dry-run parsing, upload validation, local webhook validation/storage, Payloads-module integration |
 | `tests/test_terminal.py` | 4 | PTY key encoding, ANSI stripping, CRLF/UTF-8 buffering, scrollback keys |
-| `tests/test_update.py` | 8 | OTA feed, version ordering, checksum, manifest validation, artifact safety, pruning and rollback |
+| `tests/test_update.py` | 13 | OTA feed, version ordering, checksum, manifest validation, artifact safety, staged atomic apply, escaping paths and symlinks, a missing package tree, bounded downloads, pruning and atomic rollback |
 | `tests/test_ui.py` | 24 | Every module constructs and renders at 320×170, category carousel fit/animation, category switching and direct selection, help, updates, capability/recovery screens, live-scan screen, Wi-Fi-first boot |
 
 The tests do not require `/dev/fb0`, `/dev/input`, root, a radio or a network

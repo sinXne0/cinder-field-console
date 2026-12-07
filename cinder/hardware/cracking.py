@@ -40,6 +40,13 @@ def cracked_dir(paths) -> Path:
     return attacklab.loot_root(paths) / "cracked"
 
 
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
 def wordlist_dirs(paths) -> list[Path]:
     return [Path(paths.data) / "wordlists"]
 
@@ -65,8 +72,7 @@ def discover_captures(paths) -> list[Path]:
         for path in rows:
             if path.is_file() and path.suffix.lower() in CAPTURE_SUFFIXES:
                 found[str(path.resolve())] = path
-    return sorted(found.values(), key=lambda path: path.stat().st_mtime
-                  if path.exists() else 0, reverse=True)
+    return sorted(found.values(), key=_mtime, reverse=True)
 
 
 def discover_wordlists(paths) -> list[Path]:

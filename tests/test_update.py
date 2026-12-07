@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
+import tarfile
 
 import pytest
 
@@ -89,6 +91,102 @@ def test_prune_backups_keeps_newest(tmp_path):
     assert update.latest_backup(root).name == names[2]
 
 
+def _tarball(path, files: dict[str, str]):
+    with tarfile.open(path, "w:gz") as tar:
+        for name, text in files.items():
+            data = text.encode("utf-8")
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return path
+
+
+def test_apply_stages_and_swaps_without_stale_files(tmp_path):
+    root = tmp_path / "cinder"
+    (root / "cinder").mkdir(parents=True)
+    (root / "cinder" / "version.py").write_text("old", encoding="utf-8")
+    (root / "stale.txt").write_text("stale", encoding="utf-8")
+    tarball = _tarball(tmp_path / "new.tar.gz", {
+        "cinder/version.py": "new",
+        "new.txt": "new",
+    })
+
+    backup = update.apply(tarball, root)
+
+    assert (root / "cinder" / "version.py").read_text() == "new"
+    assert (root / "new.txt").read_text() == "new"
+    assert not (root / "stale.txt").exists()
+    assert (backup / "cinder" / "version.py").read_text() == "old"
+    assert (backup / "stale.txt").exists()
+    assert not list(tmp_path.glob(".cinder-update-*"))
+
+
+def test_apply_rejects_an_escaping_member_and_keeps_the_install(tmp_path):
+    root = tmp_path / "cinder"
+    root.mkdir()
+    (root / "keep.txt").write_text("keep", encoding="utf-8")
+    tarball = _tarball(tmp_path / "bad.tar.gz", {"../escape.txt": "bad"})
+
+    with pytest.raises(ValueError, match="escapes target"):
+        update.apply(tarball, root)
+
+    assert (root / "keep.txt").read_text() == "keep"
+    assert not (tmp_path / "escape.txt").exists()
+    assert not list(tmp_path.glob(".cinder-update-*"))
+    assert not list(tmp_path.glob("cinder-backup-*"))
+
+
+def test_apply_rejects_an_escaping_symlink(tmp_path):
+    root = tmp_path / "cinder"
+    root.mkdir()
+    (root / "keep.txt").write_text("keep", encoding="utf-8")
+    tarball = tmp_path / "link.tar.gz"
+    with tarfile.open(tarball, "w:gz") as tar:
+        info = tarfile.TarInfo("cinder/escape")
+        info.type = tarfile.SYMTYPE
+        info.linkname = "../../etc/passwd"
+        tar.addfile(info)
+
+    with pytest.raises(ValueError, match="symlink escapes"):
+        update.apply(tarball, root)
+
+    assert (root / "keep.txt").read_text() == "keep"
+    assert not list(tmp_path.glob(".cinder-update-*"))
+
+
+def test_apply_requires_the_package_tree(tmp_path):
+    root = tmp_path / "cinder"
+    root.mkdir()
+    (root / "keep.txt").write_text("keep", encoding="utf-8")
+    tarball = _tarball(tmp_path / "wrong.tar.gz", {"README.md": "x"})
+
+    with pytest.raises(ValueError, match="missing cinder/version.py"):
+        update.apply(tarball, root)
+
+    assert (root / "keep.txt").read_text() == "keep"
+    assert not list(tmp_path.glob(".cinder-update-*"))
+
+
+def test_download_rejects_an_oversized_artifact(monkeypatch, tmp_path):
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(update.request, "urlopen",
+                        lambda url, timeout=0: Response(b"x" * 100))
+    monkeypatch.setattr(update, "MAX_ARTIFACT_BYTES", 10)
+    dest = tmp_path / "downloads"
+
+    with pytest.raises(ValueError, match="download limit"):
+        update.download("https://example.test/feed",
+                        "cinder-0.1.0-source.tar.gz", "a" * 64, dest)
+
+    assert not list(dest.iterdir())
+
+
 def test_restore_replaces_tree(tmp_path):
     root = tmp_path / "cinder"
     root.mkdir()
@@ -99,3 +197,4 @@ def test_restore_replaces_tree(tmp_path):
     update.restore(backup, root)
     assert (root / "version").read_text() == "old"
     assert not backup.exists()
+    assert not list(tmp_path.glob(".cinder-restore-*"))

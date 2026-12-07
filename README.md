@@ -299,8 +299,9 @@ card.
 
 CINDER updates itself from a small, self-hosted release feed — a `version.json`
 manifest plus a source tarball and its SHA-256. Nothing happens automatically:
-each step is confirmed, the download is checksum-verified, and the previous
-install is backed up before the new one is extracted.
+each step is confirmed, the download is checksum-verified, and the new tree is
+staged and checked before a single atomic swap. The previous install becomes
+the rollback backup, so the running console is never overwritten file by file.
 
 **Publish a release**
 

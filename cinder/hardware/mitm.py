@@ -1161,7 +1161,8 @@ def log_tail(sess: Session, lines: int = 18) -> list[str]:
 def loot_files(paths) -> list[Path]:
     root = loot_dir(paths)
     try:
-        return sorted((p for p in root.iterdir() if p.is_file()),
-                      key=lambda p: p.stat().st_mtime, reverse=True)
+        rows = [p for p in root.iterdir() if p.is_file()]
     except OSError:
         return []
+    rows.sort(key=_mtime, reverse=True)
+    return rows

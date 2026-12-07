@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.38.3 — 2026-12-06
+
+### Fixed
+
+- **OTA apply no longer extracts over the live install.** The verified tarball
+  is staged in a hidden sibling, checked for `cinder/version.py`, then swapped
+  into place with two atomic renames while the old tree becomes the backup.
+  This avoids the BUS crash seen when replacing files under the running Python
+  process and removes stale files that an in-place overlay left behind.
+  Rollback uses the same swap.
+- **Update downloads are bounded** at 512 MB, and a failed or oversized
+  download removes its `.part` file so a bad feed cannot fill the SD card.
+- **Archive extraction is stricter.** Symlink, hardlink, device and FIFO
+  members that escape the staging tree are rejected, and Python 3.12+ also
+  applies the PEP 706 `data` filter.
+- **File listings tolerate disappearing files** in cracking captures, KTOX
+  loot, MITM loot and Media captures; a concurrent delete no longer loses the
+  whole list or raises during sorting. Download pruning uses the same guarded
+  mtime lookup.
+
+### Added
+
+- Tests for staged apply, escaping archive members, a missing package tree,
+  oversized downloads, atomic restore and backup ordering.
+
 ## 0.38.2 — 2026-12-06
 
 ### Fixed
