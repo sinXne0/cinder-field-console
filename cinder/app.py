@@ -671,18 +671,15 @@ class App:
             entries = os.listdir("/proc")
         except OSError:
             return None
+        # Resolve the panel device at most once per scan.  The old code called
+        # ``realpath("/dev/fb0")`` twice for *every* fd in *every* process,
+        # which made the poller scan cost more than 100 ms a second.
+        real_fb = None
         for entry in entries:
             if not entry.isdigit():
                 continue
             pid = int(entry)
             if pid == me:
-                continue
-            try:
-                cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode(
-                    "utf-8", "replace")
-            except OSError:
-                continue
-            if not cmd or "zerodesk-cp0" in cmd:
                 continue
             try:
                 fds = os.listdir(f"/proc/{pid}/fd")
@@ -693,15 +690,31 @@ class App:
                     target = os.readlink(f"/proc/{pid}/fd/{fd}")
                 except OSError:
                     continue
-                owns_fb = target in ("/dev/fb0", "/dev/fb_lcd")
-                if not owns_fb:
+                if target in ("/dev/fb0", "/dev/fb_lcd"):
+                    owns_fb = True
+                elif target.startswith("/dev/"):
+                    if real_fb is None:
+                        real_fb = os.path.realpath("/dev/fb0")
                     try:
-                        owns_fb = (os.path.realpath(target)
-                                   == os.path.realpath("/dev/fb0"))
+                        owns_fb = os.path.realpath(target) == real_fb
                     except OSError:
                         owns_fb = False
-                if owns_fb and self._fb_fd_writes(pid, fd):
-                    return pid
+                else:
+                    # Sockets, pipes, regular files and anon inodes cannot be
+                    # the framebuffer.
+                    continue
+                if not owns_fb or not self._fb_fd_writes(pid, fd):
+                    continue
+                # Reading cmdline is comparatively costly, so only do it for a
+                # process that actually holds the panel.
+                try:
+                    cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(
+                        b"\0", b" ").decode("utf-8", "replace")
+                except OSError:
+                    cmd = ""
+                if "zerodesk-cp0" in cmd:
+                    continue
+                return pid
         return None
 
     # ------------------------------------------------------------------

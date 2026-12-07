@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.38.8 — 2026-12-06
+
+### Performance
+
+- **The framebuffer-owner poller is about four times cheaper.** The `/proc`
+  scan that detects a native app taking over the panel resolved `/dev/fb0`
+  twice for every file descriptor in every process, and read every process's
+  command line before looking at its descriptors. It now resolves the panel at
+  most once per scan, skips non-device descriptors immediately, and only reads
+  a command line when a process actually holds the framebuffer. On the device
+  the scan fell from roughly 110 ms to 25 ms per second, taking the idle
+  system-monitor thread from about 11% of a core to under 3%.
+- Detection behaviour is unchanged: CINDER, ZeroDesk and read-only framebuffer
+  handles are still ignored, and the UI still pauses for a real fullscreen
+  owner.
+
+### Added
+
+- Regression test asserting the scan resolves the panel device once, not once
+  per descriptor.
+
 ## 0.38.7 — 2026-12-06
 
 ### Performance

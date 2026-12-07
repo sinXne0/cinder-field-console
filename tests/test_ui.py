@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import struct
 
 import pytest
@@ -317,3 +318,47 @@ def test_fb_owner_poll_skips_cinder_launched_app(app, monkeypatch):
 def test_simulator_does_not_start_system_poller(app):
     app.start_poller()
     assert app._poller is None
+
+
+def test_fb_owner_scan_resolves_panel_once(app, monkeypatch):
+    """The /proc scan must not realpath /dev/fb0 for every fd it examines."""
+    real_listdir = os.listdir
+    real_readlink = os.readlink
+    real_realpath = os.path.realpath
+    realpath_calls: list[str] = []
+    fd_map = {
+        "/proc/101/fd": ["0", "1", "2", "3"],
+        "/proc/102/fd": ["5", "6", "7"],
+    }
+    link_map = {
+        "/proc/101/fd/0": "socket:[1]",
+        "/proc/101/fd/1": "pipe:[2]",
+        "/proc/101/fd/2": "/dev/null",
+        "/proc/101/fd/3": "/var/log/cinder/session.log",
+        "/proc/102/fd/5": "/dev/tty1",
+        "/proc/102/fd/6": "/dev/fb0",
+    }
+
+    def listdir(path):
+        if path == "/proc":
+            return ["101", "102", "notapid"]
+        if path in fd_map:
+            return fd_map[path]
+        return real_listdir(path)
+
+    def readlink(path):
+        if path in link_map:
+            return link_map[path]
+        return real_readlink(path)
+
+    def realpath(path):
+        realpath_calls.append(path)
+        return real_realpath(path)
+
+    monkeypatch.setattr("cinder.app.os.listdir", listdir)
+    monkeypatch.setattr("cinder.app.os.readlink", readlink)
+    monkeypatch.setattr("cinder.app.os.path.realpath", realpath)
+    monkeypatch.setattr(app, "_fb_fd_writes", lambda pid, fd: True)
+
+    assert app._external_fb_pid() == 102
+    assert realpath_calls.count("/dev/fb0") == 1
