@@ -182,8 +182,8 @@ def scan(seconds: int = 8, job=None) -> list[BTDevice]:
         out = ""
         err = ""
         for attempt in range(3):
-            rc, out, err = run(["btmgmt", "--timeout", str(seconds), "find"],
-                               timeout=seconds + 6)
+            _rc, out, err = run(["btmgmt", "--timeout", str(seconds), "find"],
+                                timeout=seconds + 6)
             rows = parse_btmgmt_scan(out)
             if rows:
                 break
@@ -197,7 +197,7 @@ def scan(seconds: int = 8, job=None) -> list[BTDevice]:
     if not rows and tool("bluetoothctl"):
         if job:
             job.log(f"$ bluetoothctl --timeout {seconds} scan on")
-        rc, out, _ = run(["bluetoothctl", "--timeout", str(seconds), "scan", "on"],
+        _rc, out, _ = run(["bluetoothctl", "--timeout", str(seconds), "scan", "on"],
                          timeout=seconds + 4)
         for line in out.splitlines():
             if "Device " in line:

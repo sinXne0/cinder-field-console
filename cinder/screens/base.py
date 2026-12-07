@@ -72,7 +72,7 @@ class ListScreen(Screen):
     """A selectable menu with optional filtering, refresh and async loading."""
 
     empty_text = "No entries."
-    key_hints = [("up/down", "Move"), ("enter", "Open"), ("esc", "Back")]
+    key_hints = (("up/down", "Move"), ("enter", "Open"), ("esc", "Back"))
 
     def __init__(self, app):
         super().__init__(app)
@@ -214,7 +214,7 @@ class TextScreen(Screen):
         self.app.invalidate()
 
     def visible(self) -> int:
-        x0, y0, x1, y1 = self.body_rect()
+        _x0, y0, _x1, y1 = self.body_rect()
         return max(1, (y1 - y0) // theme.LINE_H)
 
     def hints(self):

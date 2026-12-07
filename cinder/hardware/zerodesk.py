@@ -79,7 +79,7 @@ def control(action: str) -> tuple[bool, str]:
 def logs(lines: int = 60) -> list[str]:
     if not installed():
         return ["ZeroDesk is not installed."]
-    rc, out, err = run(["journalctl", "-u", SERVICE, "-n", str(lines),
+    _rc, out, err = run(["journalctl", "-u", SERVICE, "-n", str(lines),
                         "--no-pager", "-o", "short-iso"], timeout=10)
     text = (out or err).strip()
     return text.splitlines() if text else ["no journal entries yet"]

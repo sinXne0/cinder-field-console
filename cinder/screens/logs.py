@@ -76,7 +76,8 @@ class SessionListScreen(ListScreen):
     title = "Session history"
     breadcrumb = "Logs / History"
     empty_text = "No session logs."
-    key_hints = [("up/down", "Move"), ("enter", "View"), ("d", "Delete"), ("r", "Refresh")]
+    key_hints = (("up/down", "Move"), ("enter", "View"), ("d", "Delete"),
+                 ("r", "Refresh"))
 
     def on_enter(self) -> None:
         self.refresh()
@@ -121,7 +122,8 @@ class ArtifactsScreen(ListScreen):
     title = "Payload artifacts"
     breadcrumb = "Logs / Artifacts"
     empty_text = "No payload artifacts."
-    key_hints = [("up/down", "Move"), ("enter", "View"), ("d", "Delete"), ("r", "Refresh")]
+    key_hints = (("up/down", "Move"), ("enter", "View"), ("d", "Delete"),
+                 ("r", "Refresh"))
 
     def __init__(self, app, root: Path):
         super().__init__(app)

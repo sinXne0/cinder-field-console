@@ -36,8 +36,8 @@ class StoreCatalogScreen(ListScreen):
     breadcrumb = "Store"
     subtitle = "CardputerZero Store"
     empty_text = "No Store apps found."
-    key_hints = [("arrows", "Move"), ("enter", "Open"), ("s", "Search"),
-                 ("t", "Tools"), ("esc", "Back")]
+    key_hints = (("arrows", "Move"), ("enter", "Open"), ("s", "Search"),
+                 ("t", "Tools"), ("esc", "Back"))
 
     def __init__(self, app):
         super().__init__(app)

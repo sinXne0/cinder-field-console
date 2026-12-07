@@ -35,8 +35,12 @@ def _version_key(version: str) -> tuple[int, ...]:
 
 
 def _fetch_json(url: str, timeout: float = 10.0) -> dict:
+    limit = 1_000_000
     with request.urlopen(url, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+        raw = resp.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("update manifest is too large")
+    return json.loads(raw.decode("utf-8"))
 
 
 def manifest_url(base_url: str) -> str:
@@ -263,7 +267,7 @@ def _module_available(name: str) -> bool:
     try:
         return subprocess.run(
             ["modinfo", name], stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, timeout=10,
+            stderr=subprocess.DEVNULL, timeout=10, check=False,
         ).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -285,7 +289,7 @@ def _start_kali_desktop_setup(root: Path) -> str:
         result = subprocess.run(
             ["systemd-run", "--unit=cinder-kali-desktop-setup", "--collect",
              "--no-block", str(script)],
-            capture_output=True, text=True, timeout=15,
+            capture_output=True, text=True, timeout=15, check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
         return f"could not start Kali desktop setup: {exc}"

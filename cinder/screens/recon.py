@@ -788,8 +788,8 @@ class ReconClientScreen(ReconDeviceListScreen):
 
 class ReconAPDetailScreen(Screen):
     title = "Access Point Data"
-    actions = ["Connected Clients", "Targeted Payload", "SCALPEL handshake",
-               "Client probe SSIDs"]
+    actions = ("Connected Clients", "Targeted Payload", "SCALPEL handshake",
+               "Client probe SSIDs")
 
     def __init__(self, app, ap: recon.AP):
         super().__init__(app)
@@ -907,7 +907,7 @@ class ReconAPDetailScreen(Screen):
 
 class ReconClientDetailScreen(Screen):
     title = "Client Data"
-    actions = ["Targeted Payload", "Probed SSIDs", "AP details"]
+    actions = ("Targeted Payload", "Probed SSIDs", "AP details")
 
     def __init__(self, app, row: recon.Client):
         super().__init__(app)

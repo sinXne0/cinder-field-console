@@ -56,7 +56,8 @@ class Canvas:
         for paragraph in str(text).split("\n"):
             words = paragraph.split(" ")
             line = ""
-            for word in words:
+            for chunk in words:
+                word = chunk
                 trial = word if not line else line + " " + word
                 if self.text_width(trial, size, bold, mono) <= width:
                     line = trial

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import resource
+import shutil
 import signal
 import subprocess
 import time
@@ -71,6 +72,15 @@ class PayloadRunner:
             job.log("!active payload was not confirmed")
             return 4
         argv = ["python3", "-u", str(entry)]
+        # Apply resource limits with prlimit(1) where available.  preexec_fn
+        # would run Python between fork and exec while the job thread (and the
+        # rest of Cinder) is live; prlimit does the same work in C.
+        limiter = self._prlimit_argv()
+        preexec = None
+        if limiter:
+            argv = limiter + ["--"] + argv
+        else:
+            preexec = self._limits
         job.log("$ " + " ".join(argv))
         try:
             proc = subprocess.Popen(
@@ -84,7 +94,9 @@ class PayloadRunner:
                 bufsize=1,
                 errors="replace",
                 start_new_session=True,
-                preexec_fn=self._limits,
+                # Only reached when prlimit(1) is unavailable; prlimit is the
+                # normal path and keeps all Python out of the fork window.
+                preexec_fn=preexec,  # noqa: PLW1509
             )
         except OSError as exc:
             job.log(f"!{exc}")
@@ -93,7 +105,7 @@ class PayloadRunner:
         assert proc.stdout is not None
         try:
             while True:
-                line = proc.stdout.readline()
+                line = proc.stdout.readline(65536)
                 if line:
                     self._consume(job, line.rstrip("\n"))
                 if job.cancel_event.is_set():
@@ -135,6 +147,20 @@ class PayloadRunner:
             if shutil.which(name) is None and not Path(name).exists():
                 return False, name
         return True, ""
+
+    def _prlimit_argv(self) -> list[str]:
+        """Return a ``prlimit`` prefix that applies the payload limits."""
+        tool = shutil.which("prlimit")
+        if not tool:
+            return []
+        memory = max(64, self.settings.payload_memory_mb) * 1024 * 1024
+        return [
+            tool,
+            f"--as={memory}",
+            "--cpu=300",
+            f"--fsize={64 * 1024 * 1024}",
+            "--nofile=128",
+        ]
 
     def _limits(self) -> None:
         try:

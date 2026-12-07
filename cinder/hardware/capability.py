@@ -66,6 +66,7 @@ def run(argv: list[str], timeout: float = 8.0, input_text: str | None = None) ->
             text=True,
             timeout=timeout,
             errors="replace",
+            check=False,
         )
         return proc.returncode, proc.stdout, proc.stderr
     except FileNotFoundError:

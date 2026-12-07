@@ -14,8 +14,8 @@ class LootScreen(ListScreen):
     breadcrumb = "System / Loot"
     subtitle = "Local captures, handshakes, portal logs and payload output."
     empty_text = "No loot yet. Run a capture, portal or payload."
-    key_hints = [("up/down", "Move"), ("enter", "View"),
-                 ("d", "Delete"), ("p", "Path"), ("r", "Refresh")]
+    key_hints = (("up/down", "Move"), ("enter", "View"),
+                 ("d", "Delete"), ("p", "Path"), ("r", "Refresh"))
 
     def on_enter(self) -> None:
         self.refresh()

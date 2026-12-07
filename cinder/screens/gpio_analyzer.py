@@ -20,8 +20,8 @@ class PinPickerScreen(ListScreen):
     breadcrumb = "Tools / Logic"
     subtitle = "Pick a discovered pin if you do not want Auto mode."
     empty_text = "No readable input pins found."
-    key_hints = [("up/down", "Move"), ("enter", "Open"),
-                 ("r", "Refresh"), ("esc", "Back")]
+    key_hints = (("up/down", "Move"), ("enter", "Open"),
+                 ("r", "Refresh"), ("esc", "Back"))
 
     def on_enter(self) -> None:
         self.refresh()

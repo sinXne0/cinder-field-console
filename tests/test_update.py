@@ -187,6 +187,20 @@ def test_download_rejects_an_oversized_artifact(monkeypatch, tmp_path):
     assert not list(dest.iterdir())
 
 
+def test_manifest_rejects_an_oversized_document(monkeypatch):
+    class Response(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(update.request, "urlopen",
+                        lambda url, timeout=0: Response(b"{" + b"x" * 1_000_100))
+    with pytest.raises(ValueError, match="too large"):
+        update._fetch_json("https://example.test/version.json")
+
+
 def test_restore_replaces_tree(tmp_path):
     root = tmp_path / "cinder"
     root.mkdir()

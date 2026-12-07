@@ -129,9 +129,9 @@ def discover(root: Path | str | None = None) -> Install | None:
         candidates = [Path(env)] if env else []
         candidates += [Path(value) for value in CANDIDATE_DIRS]
     seen: set[str] = set()
-    for candidate in candidates:
+    for entry in candidates:
         try:
-            candidate = candidate.expanduser().resolve()
+            candidate = entry.expanduser().resolve()
             is_dir = candidate.is_dir()
         except OSError:
             continue
@@ -206,8 +206,8 @@ def service_states() -> dict[str, str]:
     states = {name: "unknown" for name in SERVICE_NAMES}
     if tool("systemctl") is None:
         return states
-    rc, out, _ = run(["systemctl", "is-active"] + list(SERVICE_NAMES),
-                     timeout=6)
+    _rc, out, _ = run(["systemctl", "is-active"] + list(SERVICE_NAMES),
+                      timeout=6)
     lines = (out or "").splitlines()
     for name, state in zip(SERVICE_NAMES, lines):
         states[name] = state.strip() or "unknown"

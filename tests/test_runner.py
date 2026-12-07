@@ -7,6 +7,7 @@ from pathlib import Path
 
 from cinder.config import Paths, Settings
 from cinder.jobs import Job
+from cinder.payloads import runner as runner_module
 from cinder.payloads.runner import PayloadRunner
 from cinder.payloads.store import PayloadStore
 
@@ -118,3 +119,18 @@ def test_missing_entry_is_reported(tmp_path):
     code = PayloadRunner(paths, Settings()).run(payload, job, dry_run=True)
     assert code == 2
     assert "not found" in "\n".join(job.lines)
+
+
+def test_payload_limits_prefer_prlimit(tmp_path, monkeypatch):
+    runner = PayloadRunner(make_paths(tmp_path), Settings())
+
+    monkeypatch.setattr(runner_module.shutil, "which", lambda name: None)
+    assert runner._prlimit_argv() == []
+
+    monkeypatch.setattr(runner_module.shutil, "which",
+                        lambda name: "/usr/bin/prlimit")
+    argv = runner._prlimit_argv()
+    assert argv[0] == "/usr/bin/prlimit"
+    assert any(arg.startswith("--as=") for arg in argv)
+    assert "--cpu=300" in argv
+    assert "--nofile=128" in argv

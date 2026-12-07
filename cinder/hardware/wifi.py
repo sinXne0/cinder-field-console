@@ -49,8 +49,8 @@ def interfaces() -> list[str]:
     rc, out, _ = run(["iw", "dev"], timeout=2)
     result = []
     if rc == 0:
-        for line in out.splitlines():
-            line = line.strip()
+        for raw in out.splitlines():
+            line = raw.strip()
             if line.startswith("Interface "):
                 result.append(line.split()[1])
     return result
@@ -109,7 +109,7 @@ def cached_networks(iface: str | None = None) -> list[WifiNetwork]:
             "--rescan", "no"]
     if iface:
         argv += ["ifname", iface]
-    rc, out, err = run(argv, timeout=8)
+    rc, out, _err = run(argv, timeout=8)
     if rc != 0:
         return []
     return _parse_nmcli_networks(out)
@@ -128,7 +128,7 @@ def scan_networks(iface: str | None = None) -> list[WifiNetwork]:
             "dev", "wifi", "list", "--rescan", "yes"]
     if iface:
         argv += ["ifname", iface]
-    rc, out, err = run(argv, timeout=18)
+    rc, out, _err = run(argv, timeout=18)
     if rc != 0:
         return []
     return _parse_nmcli_networks(out)
@@ -294,16 +294,16 @@ def parse_survey(text: str) -> list[Survey]:
         mf = re.search(r"frequency:\s*(\d+)\s*MHz", block)
         if mf is None:
             continue
-        def number(pattern: str) -> int:
+        def number(block: str, pattern: str) -> int:
             match = re.search(pattern, block)
             return int(match.group(1)) if match else 0
         rows.append(Survey(
             frequency=int(mf.group(1)),
-            noise=number(r"noise:\s*(-?\d+)\s*dBm"),
-            active_ms=number(r"channel active time:\s*(\d+)\s*ms"),
-            busy_ms=number(r"channel busy time:\s*(\d+)\s*ms"),
-            receive_ms=number(r"channel receive time:\s*(\d+)\s*ms"),
-            transmit_ms=number(r"channel transmit time:\s*(\d+)\s*ms"),
+            noise=number(block, r"noise:\s*(-?\d+)\s*dBm"),
+            active_ms=number(block, r"channel active time:\s*(\d+)\s*ms"),
+            busy_ms=number(block, r"channel busy time:\s*(\d+)\s*ms"),
+            receive_ms=number(block, r"channel receive time:\s*(\d+)\s*ms"),
+            transmit_ms=number(block, r"channel transmit time:\s*(\d+)\s*ms"),
             in_use="[in use]" in block,
         ))
     return rows

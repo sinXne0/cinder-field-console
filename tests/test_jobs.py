@@ -44,6 +44,15 @@ def test_silent_command_sees_cancel_before_output():
     assert any("terminated" in line for line in job.lines)
 
 
+def test_stream_command_bounds_a_huge_stdout_line():
+    job = Collector()
+    code = stream_command(
+        job, [sys.executable, "-c", "print('x' * 200_000)"], timeout=10)
+    assert code == 0
+    assert job.lines
+    assert all(len(line) <= 65536 for line in job.lines)
+
+
 def test_output_file_size_cap_stops_a_silent_command(tmp_path):
     job = Collector()
     path = tmp_path / "capture.bin"

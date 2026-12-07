@@ -2,7 +2,36 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from cinder.hardware import apps
+
+
+def test_launch_credentials_drop_to_kali_without_preexec(monkeypatch):
+    import cinder.app as app_module
+
+    fake_user = SimpleNamespace(pw_name="kali", pw_uid=1000, pw_gid=1000)
+    monkeypatch.setattr(app_module.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(app_module.pwd, "getpwnam", lambda name: fake_user)
+    monkeypatch.setattr(app_module.os, "getgrouplist",
+                        lambda name, gid: [1000, 4, 24])
+    assert app_module._launch_credentials() == {
+        "user": 1000, "group": 1000, "extra_groups": [1000, 4, 24],
+    }
+
+    monkeypatch.setattr(app_module.os, "geteuid", lambda: 1000)
+    assert app_module._launch_credentials() == {}
+
+
+def test_launch_credentials_without_kali_user(monkeypatch):
+    import cinder.app as app_module
+
+    def missing(name):
+        raise KeyError(name)
+
+    monkeypatch.setattr(app_module.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(app_module.pwd, "getpwnam", missing)
+    assert app_module._launch_credentials() == {}
 
 
 def test_installed_apps_parse_and_skip_hidden(tmp_path, monkeypatch):

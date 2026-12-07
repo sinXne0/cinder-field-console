@@ -223,7 +223,7 @@ def _handshake_in_capture(path: Path) -> bool:
     john = _tool_path("wpapcap2john", "/usr/sbin/wpapcap2john", "/usr/bin/wpapcap2john")
     if not john:
         return False
-    rc, out, err = run([john, str(path)], timeout=25)
+    _rc, out, err = run([john, str(path)], timeout=25)
     text = (out or "") + "\n" + (err or "")
     return "$WPAPSK$" in text or "WPA*01*" in text
 

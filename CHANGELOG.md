@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.38.6 — 2026-12-06
+
+### Fixed
+
+- **Launching apps and the browser terminal no longer risks a fork deadlock.**
+  Privilege drops and PTY setup used `preexec_fn` while Cinder's web UI, radio
+  readers and job watchers were running. They now use Popen's
+  `user`/`group`/`extra_groups` arguments and `setsid -c`, which are applied in
+  C before exec.
+- **Payload resource limits are applied by `prlimit` when available.** The old
+  in-child path remains only as a fallback for systems without util-linux.
+- **Command and payload stdout lines are capped at 64 KiB.** A tool that emits
+  a huge line without a newline can no longer grow memory without bound.
+- **Update manifests and Store catalogs are size-capped before parsing**, so a
+  bad feed or API response cannot allocate unbounded memory.
+- Wi-Fi survey parsing binds each survey block explicitly instead of relying on
+  a late-bound loop variable.
+
+### Changed
+
+- Screen key-hint and action lists are immutable tuples, and exceptions raised
+  inside handlers now chain their original cause.
+- Ignored return values and rebound loop variables were cleaned up across the
+  hardware adapters and screens.
+
+### Added
+
+- Regression tests for the privilege-drop helper, payload limit arguments,
+  bounded long stdout lines and oversized update manifests.
+
 ## 0.38.5 — 2026-12-06
 
 ### Fixed

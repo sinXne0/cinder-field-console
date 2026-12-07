@@ -134,7 +134,8 @@ class CapturesScreen(ListScreen):
     title = "Captures"
     breadcrumb = "Media / Captures"
     empty_text = "No captures yet."
-    key_hints = [("up/down", "Move"), ("enter", "Details"), ("d", "Delete"), ("r", "Refresh")]
+    key_hints = (("up/down", "Move"), ("enter", "Details"), ("d", "Delete"),
+                 ("r", "Refresh"))
 
     def __init__(self, app, directory: Path):
         super().__init__(app)

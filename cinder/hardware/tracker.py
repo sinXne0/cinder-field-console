@@ -273,7 +273,7 @@ def scan(seconds: int = 8, job=None) -> list[TrackerDevice]:
         if job:
             job.log("!" + why)
         return []
-    handle = tempfile.NamedTemporaryFile(prefix="cinder-btmon-", suffix=".txt",
+    handle = tempfile.NamedTemporaryFile(prefix="cinder-btmon-", suffix=".txt",  # noqa: SIM115
                                         delete=False)
     path = Path(handle.name)
     handle.close()

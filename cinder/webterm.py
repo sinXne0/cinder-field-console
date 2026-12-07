@@ -12,8 +12,10 @@ import codecs
 import fcntl
 import os
 import pty
+import pwd
 import re
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -74,37 +76,48 @@ class WebTerminal:
             "PYTHONUNBUFFERED": "1",
         })
 
-        def child_setup() -> None:
-            os.setsid()
+        launch_as: dict[str, object] = {}
+        workdir = "/home/kali" if os.path.isdir("/home/kali") else None
+        if os.geteuid() == 0:
             try:
-                fcntl.ioctl(0, termios.TIOCSCTTY, 0)
-            except OSError:
-                pass
-            if os.geteuid() == 0:
-                import pwd
+                user = pwd.getpwnam("kali")
+            except KeyError:
+                user = None
+            if user is not None:
+                env.update({
+                    "HOME": user.pw_dir,
+                    "USER": "kali",
+                    "LOGNAME": "kali",
+                    "SHELL": "/bin/bash",
+                })
+                workdir = user.pw_dir
                 try:
-                    user = pwd.getpwnam("kali")
-                    env["HOME"] = user.pw_dir
-                    env["USER"] = "kali"
-                    env["LOGNAME"] = "kali"
-                    env["SHELL"] = "/bin/bash"
-                    os.chdir(user.pw_dir)
-                    try:
-                        os.initgroups(user.pw_name, user.pw_gid)
-                    except OSError:
-                        os.setgroups([])
-                    os.setgid(user.pw_gid)
-                    os.setuid(user.pw_uid)
-                except (KeyError, OSError):
-                    pass
+                    groups = os.getgrouplist(user.pw_name, user.pw_gid)
+                except OSError:
+                    groups = [user.pw_gid]
+                launch_as = {
+                    "user": user.pw_uid,
+                    "group": user.pw_gid,
+                    "extra_groups": groups,
+                }
 
+        # Run the shell under setsid(1), which creates the session and claims
+        # the PTY as its controlling terminal in a fresh process.  Doing this
+        # in preexec_fn would run Python between fork and exec while Cinder's
+        # other threads are live, which can deadlock.
+        setsid = shutil.which("setsid")
+        if setsid:
+            argv = [setsid, "-c", "/bin/bash", "-l", "-i"]
+            session_kwargs: dict[str, object] = {}
+        else:
+            argv = ["/bin/bash", "-l", "-i"]
+            session_kwargs = {"start_new_session": True}
         try:
             self.proc = subprocess.Popen(
-                ["/bin/bash", "-l", "-i"],
+                argv,
                 stdin=slave, stdout=slave, stderr=slave,
-                env=env, cwd="/home/kali" if os.path.isdir("/home/kali") else None,
-                preexec_fn=child_setup,
-                close_fds=True,
+                env=env, cwd=workdir, close_fds=True,
+                **session_kwargs, **launch_as,
             )
         except OSError as exc:
             os.close(master)

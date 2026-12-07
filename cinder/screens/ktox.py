@@ -93,7 +93,7 @@ class KtoxScreen(ListScreen):
         elif item.label == "Install KTOX":
             self._install()
         elif item.label == "Install Apps shortcut":
-            ok, message = ktox.install_app_shortcut()
+            _ok, message = ktox.install_app_shortcut()
             self.app.toast(message[:44])
             self._build()
         elif item.label == "Install / update":

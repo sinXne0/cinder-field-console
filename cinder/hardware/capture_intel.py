@@ -84,7 +84,7 @@ def _scoped(path, paths) -> Path:
     try:
         resolved = candidate.resolve()
     except OSError as exc:
-        raise CaptureIntelError(f"cannot resolve the capture: {exc}")
+        raise CaptureIntelError(f"cannot resolve the capture: {exc}") from exc
     if resolved != base and base not in resolved.parents:
         raise CaptureIntelError("capture is outside the MITM loot folder")
     if not resolved.is_file():
@@ -360,7 +360,7 @@ def analyze(job, pcap, paths, timeout: float = 120.0) -> dict | None:
             start_new_session=True,
         )
     except OSError as exc:
-        raise CaptureIntelError(f"cannot start tshark: {exc}")
+        raise CaptureIntelError(f"cannot start tshark: {exc}") from exc
 
     errors: list[str] = []
 
@@ -416,7 +416,7 @@ def analyze(job, pcap, paths, timeout: float = 120.0) -> dict | None:
         out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
         os.chmod(out, 0o600)
     except OSError as exc:
-        raise CaptureIntelError(f"cannot write {out}: {exc}")
+        raise CaptureIntelError(f"cannot write {out}: {exc}") from exc
     result["file"] = str(out)
     for line in format_lines(result):
         job.log(line)

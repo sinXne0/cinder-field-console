@@ -30,6 +30,30 @@ def _tail(path: Path, limit: int = 2400) -> str:
     return text[-limit:]
 
 
+def _launch_credentials() -> dict[str, object]:
+    """Return Popen kwargs that drop a launched app to the ``kali`` user.
+
+    Cinder runs the web UI, radio readers and job watchers in threads, so
+    running Python in ``preexec_fn`` between fork and exec could deadlock on a
+    lock held by another thread.  Popen applies these arguments in C instead.
+    """
+    if os.geteuid() != 0:
+        return {}
+    try:
+        user = pwd.getpwnam("kali")
+    except KeyError:
+        return {}
+    try:
+        groups = os.getgrouplist(user.pw_name, user.pw_gid)
+    except OSError:
+        groups = [user.pw_gid]
+    return {
+        "user": user.pw_uid,
+        "group": user.pw_gid,
+        "extra_groups": groups,
+    }
+
+
 class App:
     def __init__(self, sim: bool = False, stdin: bool = False, snapshot: Path | None = None,
                  data_dir: Path | None = None):
@@ -687,20 +711,12 @@ class App:
             "XDG_RUNTIME_DIR": "/run/user/1000",
             "TERM": "linux",
         })
-        demote = None
-        if os.geteuid() == 0:
-            try:
-                user = pwd.getpwnam("kali")
-            except KeyError:
-                user = None
-            if user is not None:
-                def demote() -> None:
-                    try:
-                        os.initgroups(user.pw_name, user.pw_gid)
-                    except OSError:
-                        os.setgroups([])
-                    os.setgid(user.pw_gid)
-                    os.setuid(user.pw_uid)
+        # Drop privileges through Popen instead of ``preexec_fn``: Cinder runs
+        # the web UI, radio readers and job watchers in threads, and running
+        # Python code between fork and exec can deadlock on a lock held by
+        # another thread.  The user/group/extra_groups arguments are applied
+        # in C before exec.
+        launch_as = _launch_credentials()
         workdir = cwd if cwd and os.path.isdir(cwd) else "/home/kali"
         env["PWD"] = workdir
         log_path = self.paths.logs / "apps.log"
@@ -721,7 +737,7 @@ class App:
                 stdout=log_handle or subprocess.DEVNULL,
                 stderr=subprocess.STDOUT if log_handle is not None
                 else subprocess.DEVNULL,
-                start_new_session=True, preexec_fn=demote,
+                start_new_session=True, **launch_as,
             )
         except OSError as exc:
             if log_handle is not None:

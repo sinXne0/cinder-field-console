@@ -205,7 +205,7 @@ def _write(path: Path, value: str) -> None:
 def _run(argv: list[str]) -> tuple[int, str]:
     try:
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=12,
-                              errors="replace")
+                              errors="replace", check=False)
         return proc.returncode, (proc.stdout + proc.stderr).strip()
     except (OSError, subprocess.TimeoutExpired) as exc:
         return 126, str(exc)
@@ -285,7 +285,8 @@ def ensure_gadget(job) -> None:
     try:
         udc = sorted(Path("/sys/class/udc").iterdir())[0].name
     except (OSError, IndexError):
-        raise RuntimeError("no USB device controller; is the switch in SLAVE mode?")
+        raise RuntimeError(
+            "no USB device controller; is the switch in SLAVE mode?") from None
     try:
         _write(GADGET_DIR / "UDC", udc)
     except OSError as exc:
@@ -391,7 +392,7 @@ def run_script(path: Path, paths: Paths, job, dry_run: bool = False) -> int:
     loot.mkdir(parents=True, exist_ok=True)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     transcript = loot / f"{stamp}-{path.stem}.log"
-    handle = open(transcript, "w", encoding="utf-8")
+    handle = open(transcript, "w", encoding="utf-8")  # noqa: SIM115 - closed in finally
     job = _TeeJob(job, handle)
     job.log(f"# BadUSB {path.name}")
     job.log(f"# transcript {transcript}")

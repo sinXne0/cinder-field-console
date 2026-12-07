@@ -328,14 +328,14 @@ def parse_i2cdetect(text: str) -> list[tuple[int, str]]:
             continue
         base = int(match.group(1), 16)
         for column, token in enumerate(match.group(2).split()):
-            token = token.strip()
-            if token in ("--", "00"):
+            cell = token.strip()
+            if cell in ("--", "00"):
                 continue
-            if token.upper() == "UU":
+            if cell.upper() == "UU":
                 rows.append((base + column, "in use"))
                 continue
             try:
-                address = int(token, 16)
+                address = int(cell, 16)
             except ValueError:
                 continue
             rows.append((address, I2C_NAMES.get(address, "unknown")))

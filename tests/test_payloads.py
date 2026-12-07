@@ -75,7 +75,7 @@ def test_import_zip_rejects_unsafe_path(tmp_path):
         }))
         zf.writestr("evil/../../etc/passwd", "nope")
     store = PayloadStore(make_paths(tmp_path))
-    ok, message = store.import_path(str(src))
+    ok, _message = store.import_path(str(src))
     assert not ok
     assert not (tmp_path / "data" / "payloads" / "evil").exists()
 

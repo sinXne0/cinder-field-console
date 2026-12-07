@@ -144,7 +144,7 @@ class PayloadsScreen(ListScreen):
 class PayloadGroupScreen(ListScreen):
     """One payload category, keeping the top level short."""
 
-    key_hints = [("up/down", "Move"), ("enter", "Open"), ("esc", "Back")]
+    key_hints = (("up/down", "Move"), ("enter", "Open"), ("esc", "Back"))
 
     def __init__(self, app, store: PayloadStore, title: str, rows: list[Payload]):
         super().__init__(app)
@@ -161,7 +161,7 @@ class PayloadGroupScreen(ListScreen):
 
 class PayloadDetailScreen(ListScreen):
     breadcrumb = "Payloads / Detail"
-    key_hints = [("up/down", "Move"), ("enter", "Run"), ("esc", "Back")]
+    key_hints = (("up/down", "Move"), ("enter", "Run"), ("esc", "Back"))
 
     def __init__(self, app, store: PayloadStore, payload: Payload, edit: bool = False,
                  target: dict | None = None):

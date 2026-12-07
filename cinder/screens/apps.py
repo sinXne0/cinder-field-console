@@ -155,7 +155,7 @@ class StoreScreen(ListScreen):
         self.set_items(items, keep=True)
 
     def _stop_background(self) -> None:
-        ok, message = zerodesk.stop_background_installs()
+        _ok, message = zerodesk.stop_background_installs()
         self.app.toast(message)
         self.refresh()
 
@@ -177,7 +177,7 @@ class StoreScreen(ListScreen):
         elif item.label == "Installed apps":
             self.app.push(AppsScreen(self.app))
         elif item.label == "Fix store permissions":
-            ok, message = zerodesk.ensure_permissions()
+            _ok, message = zerodesk.ensure_permissions()
             self.app.toast(message)
         elif item.label == "Repair package state":
             self.app.confirm(
@@ -186,7 +186,7 @@ class StoreScreen(ListScreen):
                 "any background install to finish first.", "Repair", self._repair,
                 danger=True)
         elif item.label == "Stop app screen flicker":
-            ok, message = zerodesk.stop_raspyjack_windows()
+            _ok, message = zerodesk.stop_raspyjack_windows()
             self.app.toast(message)
             self.refresh()
         elif item.label == "Background installs":

@@ -308,7 +308,7 @@ def normalize_filter(expression: str) -> str:
     try:
         shlex.split(value)
     except ValueError as exc:
-        raise MitmError(f"invalid filter: {exc}")
+        raise MitmError(f"invalid filter: {exc}") from exc
     return value
 
 
@@ -357,7 +357,7 @@ def _traffic_loop(sess: "Session") -> None:
     handle = None
     if sess.traffic_saved:
         try:
-            handle = Path(sess.traffic_saved).open("a", encoding="utf-8")
+            handle = Path(sess.traffic_saved).open("a", encoding="utf-8")  # noqa: SIM115
             os.chmod(sess.traffic_saved, 0o600)
         except OSError:
             handle = None
@@ -398,7 +398,7 @@ class Feed:
         self.lines = deque(self.lines or [], maxlen=self.maxlen)
         if self.saved:
             try:
-                self._handle = Path(self.saved).open("a", encoding="utf-8")
+                self._handle = Path(self.saved).open("a", encoding="utf-8")  # noqa: SIM115
                 os.chmod(self.saved, 0o600)
             except OSError:
                 self._handle = None
@@ -720,7 +720,7 @@ def set_traffic_filter(expression: str) -> str:
     try:
         sess.traffic_proc = _spawn_reader(traffic_argv(sess.iface, value))
     except OSError as exc:
-        raise MitmError(f"cannot restart the traffic feed: {exc}")
+        raise MitmError(f"cannot restart the traffic feed: {exc}") from exc
     sess.traffic_filter = value
     sess.traffic_thread = threading.Thread(
         target=_traffic_loop, args=(sess,), daemon=True,
@@ -736,7 +736,7 @@ def _validate(iface: str, target: str, gw: str) -> None:
         target_ip = ipaddress.IPv4Address(target)
         gateway_ip = ipaddress.IPv4Address(gw)
     except ValueError:
-        raise MitmError("target and gateway must be IPv4 addresses")
+        raise MitmError("target and gateway must be IPv4 addresses") from None
     if target_ip == gateway_ip:
         raise MitmError("target and gateway must differ")
     if target_ip.is_multicast or gateway_ip.is_multicast:
@@ -794,7 +794,7 @@ def start(paths, iface: str, target: str, gw: str,
             try:
                 dns_ip_value = str(ipaddress.IPv4Address(dns_ip or own))
             except ValueError:
-                raise MitmError("DNS answer must be an IPv4 address")
+                raise MitmError("DNS answer must be an IPv4 address") from None
             if dns_ip_value == target:
                 raise MitmError("DNS answer cannot be the target")
             if dns_domains_value != "*" or dns_ip_value != own:
@@ -809,7 +809,7 @@ def start(paths, iface: str, target: str, gw: str,
             handle = log_path.open("a", encoding="utf-8")
             os.chmod(log_path, 0o600)
         except OSError as exc:
-            raise MitmError(f"cannot write {log_path}: {exc}")
+            raise MitmError(f"cannot write {log_path}: {exc}") from exc
 
         previous = _read_forward()
         if not _write_forward("1"):
@@ -863,7 +863,7 @@ def start(paths, iface: str, target: str, gw: str,
                 except OSError as exc:
                     handle.close()
                     _write_forward(previous)
-                    raise MitmError(f"cannot write {sess.dns_hosts}: {exc}")
+                    raise MitmError(f"cannot write {sess.dns_hosts}: {exc}") from exc
 
         header = [
             f"# Cinder MITM {time.strftime('%Y-%m-%d %H:%M:%S')}",
@@ -942,7 +942,7 @@ def start(paths, iface: str, target: str, gw: str,
                 sess.dns_thread.start()
         except OSError as exc:
             _teardown(sess, "spawn failed: " + str(exc))
-            raise MitmError(f"cannot start the MITM tools: {exc}")
+            raise MitmError(f"cannot start the MITM tools: {exc}") from exc
 
         time.sleep(0.35)
         dead = [proc for proc in sess.procs if proc.poll() is not None]
@@ -1068,7 +1068,6 @@ def _teardown(sess: Session, reason: str = "") -> None:
 
 
 def stop() -> Session | None:
-    global _SESSION
     with _LOCK:
         sess = _SESSION
         if sess is None:

@@ -138,7 +138,7 @@ def stream_command(job: Job, argv: list[str], timeout: float = 30.0,
     assert proc.stdout is not None
     try:
         while True:
-            line = proc.stdout.readline()
+            line = proc.stdout.readline(65536)
             if line:
                 job.log(line.rstrip("\n"))
             if stop["flag"]:

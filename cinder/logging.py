@@ -22,7 +22,7 @@ class SessionLog:
         self.retention_days = retention_days
         name = _dt.datetime.now().strftime("session-%Y%m%d-%H%M%S.log")
         self.path = directory / name
-        self._fh = open(self.path, "a", encoding="utf-8", buffering=1)
+        self._fh = open(self.path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115 - session lifetime
         self.event("session", "started", pid=os.getpid())
 
     def event(self, kind: str, message: str, **fields: object) -> None:

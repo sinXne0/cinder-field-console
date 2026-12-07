@@ -369,7 +369,7 @@ class OutputScreen(TextScreen):
 
     def draw_body(self, c: Canvas) -> None:
         super().draw_body(c)
-        x0, y0, x1, y1 = self.body_rect()
+        x0, _y0, x1, y1 = self.body_rect()
         if self.running and self.job is not None:
             bar_y = y1 - 7
             progress(c, x0, bar_y, x1 - x0, self.job.progress_value)

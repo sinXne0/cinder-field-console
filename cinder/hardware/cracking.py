@@ -212,7 +212,7 @@ def _convert_to_22000(capture: Path, job) -> Path | None:
     target = capture.with_suffix(".22000")
     if target.exists() and target.stat().st_size:
         return target
-    rc, out, err = run([tool_path, "-o", str(target), str(capture)], timeout=120)
+    _rc, out, err = run([tool_path, "-o", str(target), str(capture)], timeout=120)
     for line in ((out or "") + "\n" + (err or "")).splitlines():
         if line.strip():
             job.log(line.rstrip())
@@ -256,7 +256,7 @@ def crack(paths, capture: Path, wordlist: Path, job,
         argv = ["hashcat", "-m", "22000", "--force", "--status",
                 "--status-timer", "10", "-o", str(out_file), str(target),
                 str(wordlist)]
-        rc, lines = _run(argv, job, timeout)
+        _rc, lines = _run(argv, job, timeout)
         key = parse_hashcat(lines)
         if not key and out_file.exists():
             try:
@@ -270,7 +270,7 @@ def crack(paths, capture: Path, wordlist: Path, job,
             job.log("!aircrack-ng is missing")
             return CrackResult(error="aircrack-ng missing")
         argv = ["aircrack-ng", "-w", str(wordlist), str(capture)]
-        rc, lines = _run(argv, job, timeout)
+        _rc, lines = _run(argv, job, timeout)
         key = parse_aircrack(lines)
         chosen = "aircrack-ng"
 

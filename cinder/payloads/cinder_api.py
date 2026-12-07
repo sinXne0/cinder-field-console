@@ -203,7 +203,7 @@ def run(argv: list[str], timeout: float = 10.0, active: bool = False,
         return CommandResult(0, "", "[dry-run] command not executed")
     try:
         proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
-                              errors="replace")
+                              errors="replace", check=False)
     except FileNotFoundError:
         return CommandResult(127, "", f"{argv[0]}: not found")
     except subprocess.TimeoutExpired:

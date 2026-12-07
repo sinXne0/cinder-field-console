@@ -97,7 +97,7 @@ class Client:
                 urllib.request.HTTPCookieProcessor(jar))
             try:
                 with opener.open(BASE + path, timeout=15) as response:
-                    response.read()
+                    response.read(64 << 10)
             except (urllib.error.URLError, OSError) as exc:
                 raise StoreError(f"ZeroDesk sign-in failed: {exc}") from exc
             self.opener = opener
@@ -134,7 +134,9 @@ class Client:
             job.log("+ fetching CardputerZero Store catalog")
         query = "?refresh=1" if force else ""
         with self._open("/api/store/catalog" + query, timeout=120) as response:
-            raw = response.read()
+            raw = response.read((16 << 20) + 1)
+        if len(raw) > 16 << 20:
+            raise StoreError("Store catalog is too large")
         try:
             data = json.loads(raw.decode("utf-8"))
         except ValueError as exc:
