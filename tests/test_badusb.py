@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from cinder.app import App
 from cinder.hardware import badusb, ducky_upload
 from cinder.jobs import Job
@@ -39,6 +41,27 @@ def test_script_dirs_and_examples(tmp_path):
         assert categories["prank"] >= 2
         assert badusb.copy_examples(app.paths) == len(names)
         assert len(badusb.script_files(app.paths)) >= len(names)
+    finally:
+        app.shutdown()
+
+
+def test_script_entries_survive_a_vanished_file(tmp_path, monkeypatch):
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        rows = badusb.script_entries(app.paths)
+        target = next(path for path, builtin, _ in rows if builtin)
+        real_is_file = Path.is_file
+
+        def flaky(path, *args, **kwargs):
+            if path == target:
+                raise FileNotFoundError(path)
+            return real_is_file(path, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "is_file", flaky)
+        names = {path.name for path, builtin, _ in badusb.script_entries(app.paths)
+                 if builtin}
+        assert target.name not in names
+        assert names
     finally:
         app.shutdown()
 

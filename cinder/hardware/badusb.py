@@ -100,10 +100,18 @@ def script_entries(paths: Paths) -> list[tuple[Path, bool, str]]:
                                (builtin_script_dir(paths), True)):
         if not directory.is_dir():
             continue
-        for path in sorted(directory.rglob("*")):
-            if not path.is_file() or path.suffix.lower() not in SCRIPT_SUFFIXES:
+        try:
+            candidates = sorted(directory.rglob("*"))
+        except OSError:
+            continue
+        for path in candidates:
+            try:
+                if (not path.is_file()
+                        or path.suffix.lower() not in SCRIPT_SUFFIXES):
+                    continue
+                rel = path.relative_to(directory)
+            except (OSError, ValueError):
                 continue
-            rel = path.relative_to(directory)
             category = rel.parts[0] if len(rel.parts) > 1 else "general"
             key = (category, path.name)
             if key in seen:
@@ -149,10 +157,18 @@ def copy_examples(paths: Paths) -> int:
     copied = 0
     if not builtin.is_dir():
         return 0
-    for path in builtin.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in SCRIPT_SUFFIXES:
+    try:
+        candidates = list(builtin.rglob("*"))
+    except OSError:
+        return 0
+    for path in candidates:
+        try:
+            if (not path.is_file()
+                    or path.suffix.lower() not in SCRIPT_SUFFIXES):
+                continue
+            dest = target / path.relative_to(builtin)
+        except (OSError, ValueError):
             continue
-        dest = target / path.relative_to(builtin)
         if dest.exists():
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)

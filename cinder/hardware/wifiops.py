@@ -38,9 +38,17 @@ def loot_files(paths) -> list[dict]:
     if not root.is_dir():
         return rows
     try:
-        files = sorted(path for path in root.rglob("*") if path.is_file())
+        candidates = list(root.rglob("*"))
     except OSError:
         return rows
+    files: list[Path] = []
+    for path in candidates:
+        try:
+            if path.is_file():
+                files.append(path)
+        except OSError:
+            continue
+    files.sort()
     for path in files[-200:]:
         try:
             rel = path.relative_to(root).as_posix()

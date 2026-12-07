@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.38.5 — 2026-12-06
+
+### Fixed
+
+- **Loot and script listings no longer empty out when a file disappears
+  mid-scan.** Cracking capture/wordlist discovery, Kismet loot, Wi-Fi Ops
+  WPS/EAP loot and the BadUSB script list now skip a vanished entry instead
+  of raising or dropping the whole list.
+
+### Added
+
+- Tests for listings that survive a file vanishing mid-scan.
+
 ## 0.38.4 — 2026-12-06
 
 ### Fixed
@@ -16,8 +29,8 @@
 
 ### Added
 
-- Tests for typing Z/X/C/F in the terminal, arrow-key passthrough, and the
-  per-line buffer caps.
+- Tests for typed Z/X/C/F letters, arrow passthrough and the per-line buffer
+  caps.
 
 ## 0.38.3 — 2026-12-06
 

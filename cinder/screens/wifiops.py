@@ -32,6 +32,46 @@ def _onoff(value) -> str:
     return "on" if value else "off"
 
 
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _file_size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _loot_rows(root: Path, limit: int = 40) -> list[str]:
+    """Newest loot files with sizes, skipping anything that vanished."""
+    if not root.is_dir():
+        return []
+    try:
+        candidates = list(root.rglob("*"))
+    except OSError:
+        return []
+    rows: list[Path] = []
+    for path in candidates:
+        try:
+            if path.is_file():
+                rows.append(path)
+        except OSError:
+            continue
+    rows.sort(key=_mtime, reverse=True)
+    out: list[str] = []
+    for path in rows[:limit]:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        out.append(f"{path.name}  {_size(size)}")
+    return out
+
+
 class WifiOpsScreen(ListScreen):
     title = "Wi-Fi Ops"
     breadcrumb = "Wi-Fi / Ops"
@@ -432,8 +472,7 @@ class WordlistScreen(ListScreen):
         self.on_pick = on_pick
         items = []
         for index, path in enumerate(wordlists):
-            detail = "current" if index == current else _size(
-                path.stat().st_size if path.exists() else 0)
+            detail = "current" if index == current else _size(_file_size(path))
             items.append(MenuItem(path.name, detail, status="available",
                                   icon="logs", data=index))
         self.set_items(items, keep=False)
@@ -508,12 +547,9 @@ class WpsToolsScreen(ListScreen):
             self.app.push(AttackTargetsScreen(self.app))
         elif item.label == "WPS loot":
             root = wps.loot_dir(self.app.paths)
-            files = sorted(path for path in root.rglob("*") if path.is_file()) \
-                if root.is_dir() else []
             self.app.push(TextScreen(self.app, "WPS loot", [
                 "# WPS loot", str(root), "",
-            ] + ([f"{path.name}  {_size(path.stat().st_size)}" for path in files[-40:]]
-                 or ["empty"]), "Wi-Fi / Ops / WPS"))
+            ] + (_loot_rows(root) or ["empty"]), "Wi-Fi / Ops / WPS"))
         elif item.label == "Capability":
             self.app.push(TextScreen(self.app, "WPS capability", [
                 "# WPS tools",
@@ -570,12 +606,9 @@ class EapScreen(ListScreen):
                             self._ssid, max_len=32)
         elif item.label == "Loot":
             root = eap.loot_root(self.app.paths)
-            files = sorted(path for path in root.rglob("*") if path.is_file()) \
-                if root.is_dir() else []
             self.app.push(TextScreen(self.app, "EAP loot", [
                 "# EAP loot", str(root), "",
-            ] + ([f"{path.name}  {_size(path.stat().st_size)}" for path in files[-40:]]
-                 or ["empty"]), "Wi-Fi / Ops / EAP"))
+            ] + (_loot_rows(root) or ["empty"]), "Wi-Fi / Ops / EAP"))
         elif item.label == "Capability":
             self.app.push(TextScreen(self.app, "EAP capability", [
                 "# WPA-Enterprise",

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cinder.hardware import apnet, cracking, eap, pineap, recon, wps, wifiops
+from cinder.hardware import apnet, cracking, eap, kismet, pineap, recon, wps, wifiops
 
 
 class Job:
@@ -68,6 +68,55 @@ def test_cracking_discovery_and_parse(tmp_path, monkeypatch):
     result = cracking.crack(paths, capture, wordlist, Job(), "auto", 30)
     assert result.found and result.key == "hunter2"
     assert (cracking.cracked_dir(paths) / "test.txt").is_file()
+
+
+def test_cracking_discovery_survives_a_vanished_file(tmp_path, monkeypatch):
+    paths = SimpleNamespace(data=tmp_path)
+    root = tmp_path / "loot" / "handshakes"
+    root.mkdir(parents=True)
+    keep = root / "keep.pcap"
+    gone = root / "gone.pcap"
+    keep.write_bytes(b"pcap")
+    gone.write_bytes(b"pcap")
+
+    assert {p.name for p in cracking.discover_captures(paths)} == {
+        "keep.pcap", "gone.pcap"}
+
+    real_is_file = Path.is_file
+
+    def flaky(path, *args, **kwargs):
+        if path == gone:
+            raise FileNotFoundError(path)
+        return real_is_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", flaky)
+    names = {p.name for p in cracking.discover_captures(paths)}
+    assert names == {"keep.pcap"}
+
+
+def test_kismet_loot_survives_a_vanished_file(tmp_path, monkeypatch):
+    paths = SimpleNamespace(data=tmp_path)
+    root = kismet.loot_root(paths)
+    root.mkdir(parents=True)
+    keep = root / "keep.kismet"
+    gone = root / "gone.kismet"
+    keep.write_bytes(b"x")
+    gone.write_bytes(b"x")
+
+    text = "\n".join(kismet.lines(paths))
+    assert "keep.kismet" in text and "gone.kismet" in text
+
+    real_is_file = Path.is_file
+
+    def flaky(path, *args, **kwargs):
+        if path == gone:
+            raise FileNotFoundError(path)
+        return real_is_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_file", flaky)
+    text = "\n".join(kismet.lines(paths))
+    assert "keep.kismet" in text
+    assert "gone.kismet" not in text
 
 
 def test_wps_commands_and_parser():
@@ -146,6 +195,30 @@ def test_wifiops_dashboard_http(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_loot_rows_tolerates_disappearing_files(tmp_path, monkeypatch):
+    from cinder.screens import wifiops as screen
+
+    root = tmp_path / "loot"
+    root.mkdir()
+    keep = root / "keep.pcap"
+    gone = root / "gone.pcap"
+    keep.write_bytes(b"x")
+    gone.write_bytes(b"yy")
+    assert len(screen._loot_rows(root)) == 2
+
+    real_stat = Path.stat
+
+    def flaky(path, *args, **kwargs):
+        if path == gone:
+            raise FileNotFoundError(path)
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", flaky)
+    rows = screen._loot_rows(root)
+    assert len(rows) == 1
+    assert "keep.pcap" in rows[0]
 
 
 def test_wifiops_screens_construct(tmp_path):

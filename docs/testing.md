@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | not installed on the host; the image provides it |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **403 passed, 0 failed**.
+Result: **407 passed, 0 failed**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 403 tests cover
+### What the 407 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -238,7 +238,7 @@ Static check:
 | `tests/test_ktox_app.py` | 8 | Native KTOX key mapping/input datagrams, frame composition and shims, snapshot mode, Apps shortcut/ensure entry, the in-app installer panel/job, Ctrl+Q exit and KTOX process-group cleanup |
 | `tests/test_ktox.py` | 7 | KTOX discovery/version, loot listing and safe previews, status/capability, radio-busy refusal, service start/stop logging, installer clone/copy/unit logic and screen construction |
 | `tests/test_webui.py` | 20 | Browser key mapping/modifiers, PNG frame encoding/caching, password hashing/defaults, login/logout and session-gated HTTP, key injection into the input loop, panic endpoint, login rate limiting, unknown routes, the Settings password entry, public sign-in shell, web-driven Home/list navigation, address filtering, address caching, canvas shell, loot ZIP export, Kali terminal PTY, terminal line cap and busy-port fallback |
-| `tests/test_wifiops.py` | 7 | PineAP pool/config, NAT/filter rules, capture discovery/cracking parsers, WPS commands/parsers, EAP config, dashboard HTTP/token/download, Wi-Fi Ops screen construction |
+| `tests/test_wifiops.py` | 10 | PineAP pool/config, NAT/filter rules, capture discovery/cracking parsers, vanished-file discovery, WPS commands/parsers, WPS loot listing, EAP config, Kismet loot listing, dashboard HTTP/token/download, Wi-Fi Ops screen construction |
 | `tests/test_recon.py` | 21 | Radiotap/802.11 parsing, AP/client/probe tables, per-AP client filtering, managed `iw scan` fallback, NetworkManager fallback/merge, managed interface prep, deaf-adapter USB rebind, once-per-boot warmup and driver-reload fallback, interface pick/default preference, monitor detection via `iw`, Prepare monitor item, managed start fallback, cached AP mode, channel plans, JSON export, recon screens and graph, monitor restore-to-managed |
 | `tests/test_loot.py` | 7 | Loot listing/summary scoping, text/binary preview, outside/symlink refusal, guarded delete, loot screen and System entry |
 | `tests/test_background.py` | 6 | ARASAKA rain pixels, background toggle, 5 fps active, idle slowdown, low-battery/reduced-motion freeze and static caching |
@@ -262,7 +262,7 @@ Static check:
 | `tests/test_wifi_scan.py` | 12 | `iw scan` beacon/BSS Load/width parsing, survey airtime/noise parsing, 5 GHz frequency-to-channel mapping, security classification, signal mapping, OUI lookup, nmcli escaping, scanner liveness, nmcli fallback when iw scan is busy |
 | `tests/test_scalpel.py` | 12 | WPA/WPA2 security gate, `airmon-ng` parsing, scoped `airodump-ng`/`aireplay-ng` commands, monitor detection, handshake detection, typed `SCALPEL` authorization, loot path, capture result messages/toasts, export naming, simulator screens |
 | `tests/test_wifi_target.py` | 7 | scan/saved target conversion, WiFi payload filtering, live-scan/saved-target navigation, target menu, connected-client list, target context in the SDK |
-| `tests/test_badusb.py` | 7 | DuckyScript key mapping, categorized scripts, dry-run parsing, upload validation, local webhook validation/storage, Payloads-module integration |
+| `tests/test_badusb.py` | 8 | DuckyScript key mapping, categorized scripts, vanished-script tolerance, dry-run parsing, upload validation, local webhook validation/storage, Payloads-module integration |
 | `tests/test_terminal.py` | 6 | PTY key encoding, typed Z/X/C/F letters, arrow passthrough, runaway-line cap, ANSI stripping, CRLF/UTF-8 buffering, scrollback keys |
 | `tests/test_update.py` | 13 | OTA feed, version ordering, checksum, manifest validation, artifact safety, staged atomic apply, escaping paths and symlinks, a missing package tree, bounded downloads, pruning and atomic rollback |
 | `tests/test_ui.py` | 24 | Every module constructs and renders at 320×170, category carousel fit/animation, category switching and direct selection, help, updates, capability/recovery screens, live-scan screen, Wi-Fi-first boot |

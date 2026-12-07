@@ -101,13 +101,34 @@ def run(paths, iface: str, duration: int, job) -> bool:
         radio.release("kismet")
 
 
+def _files(root: Path) -> list[Path]:
+    """List regular files under ``root``, skipping entries that vanish."""
+    try:
+        candidates = list(root.rglob("*"))
+    except OSError:
+        return []
+    rows: list[Path] = []
+    for path in candidates:
+        try:
+            if path.is_file():
+                rows.append(path)
+        except OSError:
+            continue
+    return rows
+
+
 def lines(paths) -> list[str]:
     root = loot_root(paths)
     rows = ["# Kismet", f"tool    {'ready' if available() else 'missing'}",
             f"loot    {root}", ""]
     if root.is_dir():
-        files = sorted(path for path in root.rglob("*") if path.is_file())
-        rows += [f"{path.name}  {path.stat().st_size} bytes" for path in files[-20:]]
+        entries = []
+        for path in _files(root)[-20:]:
+            try:
+                entries.append(f"{path.name}  {path.stat().st_size} bytes")
+            except OSError:
+                continue
+        rows += entries
     if not rows[-1].startswith("/"):
         rows.append("")
     rows += ["Use a monitor-capable adapter. Kismet writes",

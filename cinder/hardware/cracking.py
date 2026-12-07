@@ -66,12 +66,18 @@ def discover_captures(paths) -> list[Path]:
         if not root.is_dir():
             continue
         try:
-            rows = root.rglob("*")
+            candidates = list(root.rglob("*"))
         except OSError:
             continue
-        for path in rows:
-            if path.is_file() and path.suffix.lower() in CAPTURE_SUFFIXES:
-                found[str(path.resolve())] = path
+        for path in candidates:
+            try:
+                if (not path.is_file()
+                        or path.suffix.lower() not in CAPTURE_SUFFIXES):
+                    continue
+                key = str(path.resolve())
+            except OSError:
+                continue
+            found[key] = path
     return sorted(found.values(), key=_mtime, reverse=True)
 
 
@@ -81,19 +87,31 @@ def discover_wordlists(paths) -> list[Path]:
         if not root.is_dir():
             continue
         try:
-            rows = root.iterdir()
+            candidates = list(root.iterdir())
         except OSError:
             continue
-        for path in rows:
-            if path.is_file() and path.suffix.lower() in WORDLIST_SUFFIXES:
-                found[str(path.resolve())] = path
+        for path in candidates:
+            try:
+                if (not path.is_file()
+                        or path.suffix.lower() not in WORDLIST_SUFFIXES):
+                    continue
+                key = str(path.resolve())
+            except OSError:
+                continue
+            found[key] = path
     for path in SYSTEM_WORDLISTS:
-        if path.is_file():
-            found.setdefault(str(path), path)
+        try:
+            if path.is_file():
+                found.setdefault(str(path), path)
+        except OSError:
+            continue
     if not any(path.suffix != ".gz" for path in found.values()):
         gz = Path("/usr/share/wordlists/rockyou.txt.gz")
-        if gz.is_file():
-            found[str(gz)] = gz
+        try:
+            if gz.is_file():
+                found[str(gz)] = gz
+        except OSError:
+            pass
     return sorted(found.values(), key=lambda path: (path.suffix == ".gz", path.name.lower()))
 
 
