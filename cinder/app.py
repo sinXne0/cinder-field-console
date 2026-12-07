@@ -7,6 +7,7 @@ import os
 import pwd
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -101,7 +102,10 @@ class App:
         self.rfsurvey_session = None
         self.jobs: list = []
         self.external_fb_pid: int | None = None
-        self._last_fb_check = 0.0
+        self._rf_lock = threading.Lock()
+        self._battery_cache = ("", 0.0)
+        self._poll_stop = threading.Event()
+        self._poller: threading.Thread | None = None
         self.theme = None
         self.webui = None
         self._probe_capabilities()
@@ -339,35 +343,45 @@ class App:
     def battery_text(self) -> str:
         if self.sim:
             return "82%"
+        now = time.monotonic()
+        cached, stamp = self._battery_cache
+        if stamp and now - stamp < 5.0:
+            return cached
+        result = ""
         for base in Path("/sys/class/power_supply").glob("*"):
             cap_file = base / "capacity"
             if cap_file.exists():
                 try:
-                    return cap_file.read_text().strip() + "%"
+                    result = cap_file.read_text().strip() + "%"
                 except OSError:
-                    return "--%"
-        return ""
+                    result = "--%"
+                break
+        self._battery_cache = (result, now)
+        return result
 
     def update_rf_state(self, force: bool = False) -> None:
-        now = time.monotonic()
-        if not force and now - self._last_rf < 5.0:
-            return
-        self._last_rf = now
-        if self.sim:
-            self.rf_state = "RF STA"
-            return
-        rc, out, _ = run(["iw", "dev"], timeout=1.5)
-        if rc != 0:
-            self.rf_state = "RF OFF"
-            return
-        if "type monitor" in out:
-            self.rf_state = "RF MON"
-        elif "type AP" in out:
-            self.rf_state = "RF AP"
-        elif "type managed" in out:
-            self.rf_state = "RF STA"
-        else:
-            self.rf_state = "RF OFF"
+        # The background poller refreshes this too, but screens may request a
+        # forced refresh.  Serialise so two ``iw`` runs cannot overlap.
+        with self._rf_lock:
+            now = time.monotonic()
+            if not force and now - self._last_rf < 5.0:
+                return
+            self._last_rf = now
+            if self.sim:
+                self.rf_state = "RF STA"
+                return
+            rc, out, _ = run(["iw", "dev"], timeout=1.5)
+            if rc != 0:
+                self.rf_state = "RF OFF"
+                return
+            if "type monitor" in out:
+                self.rf_state = "RF MON"
+            elif "type AP" in out:
+                self.rf_state = "RF AP"
+            elif "type managed" in out:
+                self.rf_state = "RF STA"
+            else:
+                self.rf_state = "RF OFF"
 
     def note_tx(self, label: str = "") -> None:
         self.tx_count += 1
@@ -552,6 +566,7 @@ class App:
                 self.log.event("webui", "start_failed", error=str(exc))
                 self.toast("web UI failed: " + str(exc)[:32])
         self.update_rf_state(force=True)
+        self.start_poller()
         last_draw = 0.0
         try:
             while self.running:
@@ -588,14 +603,9 @@ class App:
                             "Apps / Launch"))
                     elif name:
                         self.toast(f"{name} exited")
-                now = time.monotonic()
-                if now - self._last_fb_check >= 1.0:
-                    self._last_fb_check = now
-                    external = self._external_fb_pid()
-                    if external != self.external_fb_pid:
-                        self.external_fb_pid = external
-                        self.log.event("app", "fb_owner", pid=external or 0)
-                        self.dirty = True
+                # ``_external_fb_pid`` is refreshed by the system poller; this
+                # loop only consumes the cached owner.  Scanning /proc here
+                # used to block drawing for tens of milliseconds every second.
                 if self.external_fb_pid is not None:
                     time.sleep(0.05)
                     continue
@@ -612,7 +622,8 @@ class App:
                 now = time.monotonic()
                 if now - self._last_clock > 1.0:
                     self._last_clock = now
-                    self.update_rf_state()
+                    # RF state is refreshed by the poller; the periodic redraw
+                    # keeps the clock, battery and TX counters current.
                     self.dirty = True
                 screen = self.screen
                 if screen is not None and screen.on_tick(now):
@@ -692,6 +703,58 @@ class App:
                 if owns_fb and self._fb_fd_writes(pid, fd):
                     return pid
         return None
+
+    # ------------------------------------------------------------------
+    # background system polling
+    # ------------------------------------------------------------------
+    def start_poller(self) -> None:
+        """Refresh slow system state off the draw loop.
+
+        Scanning ``/proc`` for a framebuffer owner and spawning ``iw`` used to
+        happen inline, stalling input and animation for tens of milliseconds.
+        A single daemon thread keeps both values fresh; the UI only reads the
+        cached result.
+        """
+        if self.sim or self._poller is not None:
+            return
+        self._poll_stop.clear()
+        self._poller = threading.Thread(
+            target=self._poll_system, name="cinder-sysmon", daemon=True)
+        self._poller.start()
+
+    def stop_poller(self) -> None:
+        self._poll_stop.set()
+        thread, self._poller = self._poller, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
+
+    def _poll_fb_owner(self) -> None:
+        """Check for a foreign fullscreen app and publish the result."""
+        if self.suspended_app is not None or self._poll_stop.is_set():
+            # Cinder launched this app itself; the main loop tracks its exit.
+            return
+        external = self._external_fb_pid()
+        if self._poll_stop.is_set() or external == self.external_fb_pid:
+            return
+        self.external_fb_pid = external
+        self.log.event("app", "fb_owner", pid=external or 0)
+        self.dirty = True
+
+    def _poll_system(self) -> None:
+        last_fb = 0.0
+        while not self._poll_stop.wait(0.2):
+            try:
+                now = time.monotonic()
+                if now - last_fb >= 1.0:
+                    last_fb = now
+                    self._poll_fb_owner()
+                if self.suspended_app is None and self.external_fb_pid is None:
+                    # While another app owns the panel the old loop skipped
+                    # this probe; keep that behaviour.
+                    self.update_rf_state()
+            except Exception:
+                # A monitor hiccup must never take the UI down.
+                continue
 
     def launch_fullscreen(self, argv: list[str], name: str = "",
                           cwd: str | None = None) -> bool:
@@ -777,6 +840,7 @@ class App:
         c.text((x + 10, y + 10), text, theme.TEXT_FONT, theme.TEXT, anchor="lm")
 
     def shutdown(self) -> None:
+        self.stop_poller()
         self.stop_webui()
         session = getattr(self, "wardrive_session", None)
         if session is not None:

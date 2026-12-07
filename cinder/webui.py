@@ -315,7 +315,9 @@ class FrameMirror:
 
     def update(self, image: Image.Image) -> None:
         try:
-            frame = image.convert("RGB")
+            # ``Display.present`` hands over a stable RGB snapshot; only
+            # convert when a caller supplies another mode.
+            frame = image if image.mode == "RGB" else image.convert("RGB")
         except Exception:
             return
         with self.lock:

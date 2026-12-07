@@ -35,8 +35,27 @@ class Canvas:
 
     def text(self, xy, text: str, size: int = theme.BODY_FONT, fill=None,
              bold: bool = False, anchor: str | None = None, mono: bool = False) -> None:
-        self.draw.text(xy, text, font=self.fonts.get(size, bold, mono),
-                       fill=theme.TEXT if fill is None else fill, anchor=anchor)
+        colour = theme.TEXT if fill is None else fill
+        font = self.fonts.get(size, bold, mono)
+        if not text or not isinstance(text, str) or "\n" in text:
+            self.draw.text(xy, text, font=font, fill=colour, anchor=anchor)
+            return
+        # Rasterise once and reuse the mask; drawing the mask is much cheaper
+        # than asking FreeType to render the glyphs again on every frame.
+        x, y = xy
+        ix, iy = int(x), int(y)
+        start = (x - ix, y - iy)
+        try:
+            mask, offset = self.fonts.mask(text, size, bold, mono,
+                                           anchor or "la", start)
+        except Exception:
+            self.draw.text(xy, text, font=font, fill=colour, anchor=anchor)
+            return
+        ink, _fill = self.draw._getink(colour)
+        if ink is None:
+            return
+        self.draw.draw.draw_bitmap(
+            (ix + offset[0], iy + offset[1]), mask, ink)
 
     def text_width(self, text: str, size: int = theme.BODY_FONT, bold: bool = False,
                    mono: bool = False) -> int:
@@ -46,28 +65,47 @@ class Canvas:
             ellipsis: str = "\u2026", mono: bool = False) -> str:
         if self.text_width(text, size, bold, mono) <= width:
             return text
-        while text and self.text_width(text + ellipsis, size, bold, mono) > width:
-            text = text[:-1]
-        return text + ellipsis
+        # Find the longest prefix that fits with the ellipsis.  A binary search
+        # avoids the old character-by-character loop, which measured O(n)
+        # prefixes on every call (very visible for long, changing labels).
+        low, high, best = 0, len(text), -1
+        while low <= high:
+            mid = (low + high) // 2
+            if self.text_width(text[:mid] + ellipsis, size, bold, mono) <= width:
+                best = mid
+                low = mid + 1
+            else:
+                high = mid - 1
+        if best < 0:
+            return ellipsis
+        return text[:best] + ellipsis
 
     def wrap(self, text: str, width: int, size: int = theme.BODY_FONT,
              bold: bool = False, mono: bool = False) -> list[str]:
         out: list[str] = []
+        measure = self.text_width
         for paragraph in str(text).split("\n"):
             words = paragraph.split(" ")
             line = ""
             for chunk in words:
                 word = chunk
                 trial = word if not line else line + " " + word
-                if self.text_width(trial, size, bold, mono) <= width:
+                if measure(trial, size, bold, mono) <= width:
                     line = trial
                 else:
                     if line:
                         out.append(line)
-                    while self.text_width(word, size, bold, mono) > width and len(word) > 1:
-                        cut = len(word)
-                        while cut > 1 and self.text_width(word[:cut], size, bold, mono) > width:
-                            cut -= 1
+                    while measure(word, size, bold, mono) > width and len(word) > 1:
+                        # Longest prefix of this word that fits, at least one
+                        # character so a narrow column always makes progress.
+                        low, high, cut = 1, len(word), 1
+                        while low <= high:
+                            mid = (low + high) // 2
+                            if measure(word[:mid], size, bold, mono) <= width:
+                                cut = mid
+                                low = mid + 1
+                            else:
+                                high = mid - 1
                         out.append(word[:cut])
                         word = word[cut:]
                     line = word
@@ -331,11 +369,14 @@ class Display:
 
 def _to_rgb565(image: Image.Image) -> bytes:
     if _np is not None:
-        arr = _np.asarray(image.convert("RGB"), dtype=_np.uint16)
-        r = (arr[:, :, 0] >> 3) & 0x1F
-        g = (arr[:, :, 1] >> 2) & 0x3F
-        b = (arr[:, :, 2] >> 3) & 0x1F
-        out = ((r << 11) | (g << 5) | b).astype("<u2")
+        # Canvas frames are already RGB, so avoid ``convert`` (which copies the
+        # whole image) and only widen the three channels we actually need.
+        source = image if image.mode == "RGB" else image.convert("RGB")
+        arr = _np.asarray(source)
+        r = (arr[:, :, 0].astype(_np.uint16) >> 3) << 11
+        g = (arr[:, :, 1].astype(_np.uint16) >> 2) << 5
+        b = arr[:, :, 2].astype(_np.uint16) >> 3
+        out = (r | g | b).astype("<u2")
         return out.tobytes()
     raw = image.convert("RGB").tobytes()
     out = bytearray(len(raw) // 3 * 2)

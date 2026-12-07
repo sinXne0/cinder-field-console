@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.38.7 — 2026-12-06
+
+### Performance
+
+- **Every screen redraw is much cheaper.** Text measurement is memoised and
+  rendered glyph masks are cached and tinted at blit time. The dashboard's
+  steady-state draw dropped from about 27 ms to about 5.5 ms per frame on the
+  device. All screens, labels, icons, themes and animations are unchanged;
+  the cached output is byte-identical to PIL's renderer.
+- **`fit()` and `wrap()` use binary search** instead of trimming long strings
+  one character at a time, so changing labels and wide list values no longer
+  cost tens of milliseconds per call.
+- **RGB565 conversion no longer copies the frame twice.** Frames are converted
+  directly from the existing RGB canvas, cutting the pack step roughly in
+  half (about 4.3 ms to 2.7 ms per 320x170 frame).
+- **The `/proc` framebuffer scan and `iw dev` polling moved off the draw
+  loop** into one background monitor thread. The old inline scan blocked
+  input and animation for tens of milliseconds every second.
+- **Battery sysfs reads are cached for five seconds**, avoiding repeated reads
+  from both status-bar renderers on every frame.
+- The web mirror reuses the existing RGB frame instead of converting it again.
+
+### Added
+
+- Regression tests covering the measurement/mask caches, binary-search
+  `fit`/`wrap` equivalence with the old linear behaviour, RGB565 packing and
+  framebuffer-owner polling.
+
 ## 0.38.6 — 2026-12-06
 
 ### Fixed
