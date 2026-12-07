@@ -615,4 +615,4 @@ DejaVu Sans Mono fonts are covered by the DejaVu licence in
 their own `LICENSE` and `NOTICE.md`; they are not relicensed as MIT. Delete
 that folder for an AGPL-free distribution. CardputerZero and M5Stack are
 trademarks of their owners; CINDER is not affiliated with them or with Hak5.
-<img width="3000" height="3000" alt="qr-code" src="https://github.com/user-attachments/assets/c28f5e48-36ed-42b9-ad48-deb79e95bddf" />
+
