@@ -23,6 +23,40 @@ def test_terminal_key_encoding(tmp_path, monkeypatch):
         app.shutdown()
 
 
+def test_terminal_types_arrow_letters(tmp_path, monkeypatch):
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        screen = TerminalScreen(app)
+        writes = []
+        monkeypatch.setattr(screen, "_write", writes.append)
+        for letter in "zxcf":
+            event = screen.normalize_key(KeyEvent(letter, letter))
+            assert event.key == letter and event.ch == letter
+            screen.on_key(event)
+        assert writes == [b"z", b"x", b"c", b"f"]
+        # Real arrow events still reach the shell.
+        screen.on_key(screen.normalize_key(KeyEvent("left")))
+        assert writes[-1] == b"\x1b[D"
+    finally:
+        app.shutdown()
+
+
+def test_terminal_caps_a_runaway_line(tmp_path):
+    from cinder.screens import terminal
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        screen = TerminalScreen(app)
+        screen._feed(b"x" * (terminal.MAX_LINE * 3))
+        assert len(screen.current) == terminal.MAX_LINE
+        # The tail is kept, and a newline still flushes a bounded line.
+        assert screen.current.endswith("x")
+        screen._feed(b"\n")
+        assert len(screen.lines[-1]) == terminal.MAX_LINE
+    finally:
+        app.shutdown()
+
+
 def test_terminal_ansi_and_line_buffering(tmp_path):
     app = App(sim=True, data_dir=tmp_path / "data")
     try:

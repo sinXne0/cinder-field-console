@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.38.4 — 2026-12-06
+
+### Fixed
+
+- **The terminal now accepts Z/X/C/F as letters.** The no-Fn arrow aliases
+  were still active on the Terminal screen, so typing `x` moved the shell
+  cursor down instead of writing the character (and `z`/`c`/`f` were
+  similarly swallowed). The terminal now opts out of the aliases; real arrow
+  keys and Fn+arrow still work.
+- **Runaway terminal lines are bounded.** Both the on-device terminal and the
+  browser terminal keep a capped tail per line (4 KiB and 8 KiB), so a
+  program that emits a huge line without a newline can no longer grow memory
+  without limit on the device.
+
+### Added
+
+- Tests for typing Z/X/C/F in the terminal, arrow-key passthrough, and the
+  per-line buffer caps.
+
 ## 0.38.3 — 2026-12-06
 
 ### Fixed

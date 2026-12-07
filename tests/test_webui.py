@@ -563,6 +563,18 @@ def test_loot_archive_and_http_export(tmp_path):
         app.shutdown()
 
 
+def test_web_terminal_caps_a_runaway_line():
+    from cinder.webterm import WebTerminal
+
+    term = WebTerminal()
+    term._feed(b"x" * (term.MAX_LINE * 3))
+    with term.lock:
+        assert len(term.current) == term.MAX_LINE
+    term._feed(b"\n")
+    with term.lock:
+        assert len(term.lines[-1]) == term.MAX_LINE
+
+
 def test_web_terminal_runs_a_shell(tmp_path):
     import time as _time
 

@@ -35,6 +35,7 @@ class WebTerminal:
     ROWS = 30
     MAX_LINES = 4000
     MAX_TEXT = 64_000
+    MAX_LINE = 8192
 
     def __init__(self) -> None:
         self.fd: int | None = None
@@ -173,6 +174,8 @@ class WebTerminal:
                     continue
                 elif ord(char) >= 32 or char == "\t":
                     self.current += char
+                    if len(self.current) > self.MAX_LINE:
+                        self.current = self.current[-self.MAX_LINE:]
             self.lines = self.lines[-self.MAX_LINES:]
 
     def snapshot(self) -> dict:

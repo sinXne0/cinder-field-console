@@ -25,12 +25,18 @@ ANSI_RE = re.compile(
 )
 COLUMNS = 51
 ROWS = 9
+# A program can emit an arbitrarily long line without a newline.  Keep only a
+# bounded tail so a runaway line cannot exhaust memory on the device.
+MAX_LINE = 4096
 
 
 class TerminalScreen(Screen):
     title = "Terminal"
     breadcrumb = "System / Terminal"
     subtitle = "Kali Linux shell as the kali user."
+    # The shell takes text: plain Z/X/C/F must type letters, not move a cursor.
+    # Arrow keys still arrive as real key events (Fn+Z/X/C/F on the device).
+    arrow_aliases = False
 
     def __init__(self, app):
         super().__init__(app)
@@ -167,6 +173,8 @@ class TerminalScreen(Screen):
                     continue
                 elif ord(char) >= 32:
                     self.current += char
+                    if len(self.current) > MAX_LINE:
+                        self.current = self.current[-MAX_LINE:]
             self.lines = self.lines[-400:]
         self.dirty = True
 
