@@ -1,4 +1,4 @@
-<img width="3000" height="3000" alt="qr-code" src="https://github.com/user-attachments/assets/0b7d2351-dacc-45ac-a149-3359e8c3f0e2" />
+
 # CINDER — Field Console
 
 A keyboard-first, target-aware security-testing console for the **M5Stack
