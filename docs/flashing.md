@@ -122,7 +122,8 @@ Select the image and the card, then Flash. Etcher verifies by default.
 3. Power on and wait. The first boot can take longer while services settle.
 4. CINDER should draw on the panel. If the panel stays black but the device is
    alive, see [troubleshooting.md](troubleshooting.md).
-5. If no Wi-Fi is saved, join **`Cinder-Setup`** (password
+5. If no Wi-Fi is saved, open **Wi-Fi → Connect to network** in Cinder and join
+   your AP. Alternatively, join **`Cinder-Setup`** (password
    **`cinder-setup`**) and open **`http://192.168.4.1`**. The setup wizard
    collects the Wi-Fi details, timezone, optional web UI password and SSH key,
    privacy defaults and an update check, then applies them and restarts CINDER.
@@ -136,11 +137,11 @@ Expected on a healthy boot:
 
 ## 5. Capacity and card choice
 
-Use a good-quality card of 8 GB or larger. The base image is a fixed-size
-~15.9 GB image (about 19 GB raw). On first boot the graft's
-`cz-firstboot-resize.service` grows the second partition and the ext4
-filesystem to fill the card, then creates `/var/lib/cz-graft/.resized`.
-The tested 29.1 GB card ended up with a 28.9 GB root filesystem.
+Use a good-quality microSD card of **32 GB or larger**. The prebuilt image is
+18.8 GiB raw (5.52 GiB compressed), so a 16 GB card is too small. On first boot
+the graft's `cz-firstboot-resize.service` grows the second partition and the
+ext4 filesystem to fill the card, then creates `/var/lib/cz-graft/.resized`.
+The tested 59.5 GB card ended up with a 59.2 GB root filesystem.
 
 Check the result after the first boot:
 

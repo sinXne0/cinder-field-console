@@ -8,8 +8,11 @@ any earlier firmware
 > **Cinder OS 0.1.0 image:** a complete bootable Kali-based CardputerZero image
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
-> 5.52 GiB compressed · Cinder 0.42.3 · SHA-256
+> 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
+> (updates to 0.42.6+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
+> See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
+> flash and first-boot steps.
 
 > **Hardware status:** CINDER 0.3.0 has been booted on a physical
 > **M5Stack CardputerZero** (CM0 Rev 1.0). Cold boot to the dashboard, the
@@ -346,7 +349,7 @@ frequency sweep for FM, airband, 433/868/915 MHz or 2.4 GHz. See
 
 ![Wi-Fi Spectrum](docs/screenshots/30-spectrum.png)
 
-## Prebuilt Cinder OS image
+## Install the Cinder OS image
 
 A complete, bootable **Cinder OS 0.1.0** image is available:
 
@@ -355,25 +358,84 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 |
-| Size | 5.52 GiB compressed (`.img.zst`) |
-| SHA-256 | `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c` |
+| Cinder | 0.42.3 (updates to 0.42.6+ over the air) |
+| Raw image | 18.8 GiB |
+| Compressed | 5.52 GiB (`.img.zst`) |
+| Card | 32 GB+ microSD |
+| SHA-256 (`.img.zst`) | `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c` |
 
-Download, verify, decompress and write it to a 16 GB+ microSD card:
+You need a 32 GB or larger microSD card, a card reader, and either
+[balenaEtcher](https://etcher.balena.io/) or `zstd` plus `dd`. Writing the
+image erases the selected card; double-check the target before you start.
+
+### 1. Download and verify
+
+Download the compressed image and its checksum from the page above, then
+verify the file before writing it:
 
 ```sh
 sha256sum cinder-os-0.1.0.img.zst
+# expected:
+# 38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c
+```
+
+On macOS use `shasum -a 256 cinder-os-0.1.0.img.zst` instead.
+
+### 2. Decompress
+
+```sh
 zstd -d cinder-os-0.1.0.img.zst
+```
+
+This produces `cinder-os-0.1.0.img` (18.8 GiB). Install `zstd` first if it is
+missing (`sudo apt install zstd` or `brew install zstd`). On Windows, 7-Zip or
+the official `zstd` build can decompress the file.
+
+### 3. Write the card
+
+**Graphical (recommended):** open balenaEtcher, choose
+`cinder-os-0.1.0.img`, select the microSD card, and click **Flash**. Etcher
+verifies the write automatically. Eject the card when it finishes.
+
+**Linux command line:**
+
+```sh
+lsblk -o NAME,SIZE,MODEL
+sudo umount /dev/sdX?* 2>/dev/null || true
 sudo dd if=cinder-os-0.1.0.img of=/dev/sdX bs=4M conv=fsync status=progress
 sync
 ```
 
-Cinder OS boots directly into Cinder as the system shell: no Kali desktop,
-LightDM, `czctl` or launcher in front of it. The Kali kernel and CardputerZero
-drivers remain underneath. The first boot expands the root partition to fill
-the card; leave it powered until Cinder appears.
+**macOS command line:**
 
-This is an experimental community image. Verify the checksum before flashing.
+```sh
+diskutil list
+diskutil unmountDisk /dev/diskN
+sudo dd if=cinder-os-0.1.0.img of=/dev/rdiskN bs=4m
+diskutil eject /dev/diskN
+```
+
+Replace `/dev/sdX` or `/dev/diskN` with the **whole card**, not a partition
+such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
+
+### 4. First boot
+
+1. Power the device off and insert the card.
+2. Connect power to **USB-C2** and switch on.
+3. Wait through the first boot while the root partition expands to fill the
+   card. Leave it powered until Cinder appears.
+4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
+   CardputerZero drivers remain underneath.
+5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
+   **System → Updates** to apply the latest OTA (0.42.6 or newer).
+
+If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
+access point with password **`cinder-setup`** and open
+**<http://192.168.4.1>**. The in-device Wi-Fi screen is the simpler path.
+
+This is an experimental community image. Verify the checksum and keep a
+known-good card as a backup.
+
 
 ## Build an SD image
 
