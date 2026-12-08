@@ -6,7 +6,6 @@ import time
 from dataclasses import asdict
 
 from ..config import Settings, save_settings
-from ..privacy import set_enabled as set_privacy_enabled
 from ..safety import ScopeGuard
 from ..version import CODENAME, BUILD_DATE, __version__
 from ..ui.widgets import MenuItem
@@ -30,6 +29,9 @@ class SettingsScreen(ListScreen):
         accent_detail = s.accent if s.theme == "cinder-default" else "theme palette"
         ui = getattr(self.app, "webui", None)
         webui_detail = f"on · port {ui.port}" if ui is not None else "off"
+        auto_active = bool(getattr(self.app, "privacy_auto", False))
+        filming_detail = ("on · IP/AP/host" if s.privacy_blur else
+                          ("auto · web UI" if auto_active else "off"))
         items = [
             MenuItem("Theme", theme_name, status="available", icon="settings"),
             MenuItem("Dashboard background",
@@ -38,7 +40,11 @@ class SettingsScreen(ListScreen):
             MenuItem("Accent colour", accent_detail, status="available", icon="settings"),
             MenuItem("Clock in status bar", _onoff(s.show_clock), status="available", icon="clock"),
             MenuItem("Reduced motion", _onoff(s.reduced_motion), status="available", icon="settings"),
-            MenuItem("Privacy blur", _onoff(s.privacy_blur), status="available", icon="shield"),
+            MenuItem("Filming mode", filming_detail, status="available", icon="shield"),
+            MenuItem("Mask hostnames", _onoff(s.privacy_hostnames),
+                     status="available", icon="shield"),
+            MenuItem("Auto-blur web UI", _onoff(s.privacy_auto_webui),
+                     status="available", icon="net"),
             MenuItem("Start screen", s.start_screen, status="available", icon="wifi"),
             MenuItem("Virtual web UI", webui_detail,
                      status="available" if ui is not None else "degraded",
@@ -90,10 +96,20 @@ class SettingsScreen(ListScreen):
         elif item.label == "Reduced motion":
             s.reduced_motion = not s.reduced_motion
             self._apply()
-        elif item.label == "Privacy blur":
+        elif item.label == "Filming mode":
             s.privacy_blur = not s.privacy_blur
+            if s.privacy_blur:
+                s.privacy_hostnames = True
             self._apply()
-            self.app.toast("privacy blur " + _onoff(s.privacy_blur))
+            self.app.toast("filming mode " + _onoff(s.privacy_blur))
+        elif item.label == "Mask hostnames":
+            s.privacy_hostnames = not s.privacy_hostnames
+            self._apply()
+            self.app.toast("hostname masking " + _onoff(s.privacy_hostnames))
+        elif item.label == "Auto-blur web UI":
+            s.privacy_auto_webui = not s.privacy_auto_webui
+            self._apply()
+            self.app.toast("web UI auto-blur " + _onoff(s.privacy_auto_webui))
         elif item.label == "Start screen":
             s.start_screen = "wifi" if s.start_screen != "wifi" else "home"
             self._apply()
@@ -329,13 +345,15 @@ class SettingsScreen(ListScreen):
         save_settings(self.app.paths, self.app.settings)
         self.app.scope = ScopeGuard(self.app.settings.scope_enabled,
                                     self.app.settings.scope_allow)
-        set_privacy_enabled(self.app.settings.privacy_blur)
+        self.app.apply_privacy()
         self.app._apply_theme()
         self.app.log.event("settings", "changed", **{
             k: getattr(self.app.settings, k)
             for k in ("theme", "accent", "show_clock", "scope_enabled",
                       "arasa_background", "payload_timeout_default",
-                      "payload_memory_mb", "log_retention_days", "privacy_blur")
+                      "payload_memory_mb", "log_retention_days",
+                      "privacy_blur", "privacy_hostnames",
+                      "privacy_auto_webui")
         })
         self._build()
         self.app.invalidate()

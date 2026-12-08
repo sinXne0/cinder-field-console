@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .. import privacy
 from ..hardware import (attacklab, cracking, eap, evilportal, kismet, pineap,
                         radio, scalpel, wifi, wifiops, wps)
 from ..ui.widgets import MenuItem
@@ -166,6 +167,8 @@ class PineAPScreen(ListScreen):
 
     def _build(self) -> None:
         pool = pineap.load_pool(self.app.paths)
+        for value in pool:
+            privacy.register_ssid(value)
         options = pineap.load_options(self.app.paths)
         ok, note = pineap.available(sim=self.app.sim)
         items = [
@@ -266,6 +269,8 @@ class PineAPPoolScreen(ListScreen):
 
     def refresh(self) -> None:
         pool = pineap.load_pool(self.app.paths)
+        for value in pool:
+            privacy.register_ssid(value)
         items = [MenuItem(ssid, "select to remove", status="available",
                           icon="wifi", data=ssid) for ssid in pool]
         items.append(MenuItem("Add SSID", "manual entry", status="available",

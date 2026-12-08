@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .. import theme
+from .. import privacy, theme
 from .canvas import Canvas
 
 
@@ -131,20 +131,37 @@ class MenuList:
             c.text((x + w - 4, y + h - 2), "\u25bc", theme.SMALL_FONT, theme.TEXT_FAINT, anchor="rb")
 
 
+def _privacy_chip(c: Canvas, mid: int) -> int:
+    label = "PRIVACY ON"
+    width = c.text_width(label, theme.SMALL_FONT, True) + 12
+    x = theme.PAD - 3
+    c.rect((x, mid - 8, x + width, mid + 8), fill=theme.BLACK,
+           outline=theme.AMBER)
+    c.text((x + 6, mid), label, theme.SMALL_FONT, theme.AMBER, bold=True,
+           anchor="lm")
+    return width + 3
+
+
 def draw_top_bar(c: Canvas, app, screen) -> None:
+    mid = theme.TOP_H // 2
     themed = getattr(app, "theme", None)
     if themed is not None:
         try:
             if themed.draw_status_bar(c, app, screen):
+                if privacy.enabled():
+                    _privacy_chip(c, mid)
                 return
         except Exception:
             pass
     c.rect((0, 0, theme.WIDTH, theme.TOP_H - 1), fill=theme.BLACK)
-    mid = theme.TOP_H // 2
-    c.text((theme.PAD, mid), "CINDER", 12, theme.ACCENT, bold=True, anchor="lm")
+    if privacy.enabled():
+        brand_w = _privacy_chip(c, mid)
+    else:
+        c.text((theme.PAD, mid), "CINDER", 12, theme.ACCENT, bold=True, anchor="lm")
+        brand_w = c.text_width("CINDER", 12, True)
     crumb = getattr(screen, "breadcrumb", "") or ""
     if crumb:
-        cx = theme.PAD + c.text_width("CINDER", 12, True) + 9
+        cx = theme.PAD + brand_w + 9
         c.text((cx, mid), c.fit(crumb.upper(), 80, theme.SMALL_FONT), theme.SMALL_FONT,
                theme.TEXT_DIM, anchor="lm")
     # right cluster

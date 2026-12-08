@@ -55,9 +55,12 @@ live dashboard background behind the carousel.
   Anyone can propose a payload by opening a pull request under `payloads/`;
   maintainers review it, rebuild and sign the catalog. See
   [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/payload-hub.md](docs/payload-hub.md).
-- **Privacy blur** in Settings for filming and screenshots. When on, every
-  screen masks IPv4/IPv6 addresses, MAC/BSSIDs and learned access-point names
-  with a shaded run. The SSID list is in memory only and never written to disk.
+- **Filming mode** in Settings for filming and screenshots. It masks IPv4/IPv6
+  addresses, MAC/BSSIDs, hostnames/domains and learned access-point names with a
+  shaded run. Operator-entered SSIDs are added to the mask list too. The top bar
+  shows **PRIVACY ON** with an amber frame, and **Auto-blur web UI** turns the
+  mask on while a browser is viewing the mirror. The SSID list is in memory only
+  and never written to disk.
 - **ZeroDesk** module: manages the third-party `zerodesk-cp0` browser
   desktop, shows its local address and can update it. ZeroDesk is an
   independent Store app; Cinder does not build it. It opens on a phone or
@@ -192,11 +195,17 @@ first-boot setup service starts a temporary access point:
 
 1. On a phone or laptop, join **`Cinder-Setup`** (password **`cinder-setup`**).
 2. Open **`http://192.168.4.1`**.
-3. Enter the Wi-Fi SSID, password and device name, then save.
+3. Enter the Wi-Fi SSID, password and device name.
+4. In the same wizard, set the timezone, an optional web UI password and SSH
+   public key, choose whether the web UI starts on boot, and pick the privacy
+   defaults (Filming mode, hostname masking and auto-blur for the web UI).
+5. Leave **Check the release feed** enabled to see whether a newer CINDER is
+   available, then finish.
 
-The device joins that network and the setup AP turns off. If Wi-Fi is already
-configured, the setup service exits immediately. You can also configure Wi-Fi
-from the **Wi-Fi** screen on the device.
+The device joins that network, applies the preferences, restarts CINDER and the
+setup AP turns off. If Wi-Fi is already configured, the setup service exits
+immediately. You can also configure Wi-Fi from the **Wi-Fi** screen on the
+device.
 
 ### 5. Check the install
 

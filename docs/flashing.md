@@ -122,6 +122,10 @@ Select the image and the card, then Flash. Etcher verifies by default.
 3. Power on and wait. The first boot can take longer while services settle.
 4. CINDER should draw on the panel. If the panel stays black but the device is
    alive, see [troubleshooting.md](troubleshooting.md).
+5. If no Wi-Fi is saved, join **`Cinder-Setup`** (password
+   **`cinder-setup`**) and open **`http://192.168.4.1`**. The setup wizard
+   collects the Wi-Fi details, timezone, optional web UI password and SSH key,
+   privacy defaults and an update check, then applies them and restarts CINDER.
 
 Expected on a healthy boot:
 

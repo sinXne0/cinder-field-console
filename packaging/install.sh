@@ -31,7 +31,7 @@ PYVER=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
 
 echo "==> installing to $DEST"
 install -d -m 0755 "$DEST"
-for entry in cinder payloads docs assets bin packaging tools hub pyproject.toml README.md CHANGELOG.md LICENSE; do
+for entry in cinder payloads docs assets bin packaging tools hub pyproject.toml README.md CHANGELOG.md CONTRIBUTING.md LICENSE; do
     if [ -e "$ROOT/$entry" ]; then
         cp -a "$ROOT/$entry" "$DEST/"
     fi

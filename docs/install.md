@@ -70,6 +70,25 @@ sudo ./packaging/uninstall.sh
 # add --purge to delete /var/lib/cinder and /var/log/cinder
 ```
 
+## 1a. First boot wizard
+
+If the device has no saved Wi-Fi, `cinder-setup.service` starts a temporary
+**`Cinder-Setup`** access point (password **`cinder-setup`**). Join it from a
+phone or laptop and open **`http://192.168.4.1`**.
+
+The wizard collects:
+
+- the real Wi-Fi SSID and password, and the device hostname;
+- timezone;
+- an optional web UI password and SSH public key for `kali`;
+- whether the virtual web UI starts on boot;
+- Filming-mode, hostname-masking and web-UI auto-blur defaults;
+- an optional release-feed update check.
+
+**Finish setup** joins the network, applies the preferences, restarts CINDER
+and turns the setup AP off. If Wi-Fi is already configured, the service exits
+without starting the AP.
+
 ## 2. From a checkout, without installing
 
 Use this for development or to review the UI on a workstation:
@@ -140,6 +159,13 @@ phone or laptop on the same network and sign in with the web UI password
 (default `admin`). The CLI equivalent is
 `python3 -m cinder --webui --webui-port 8081`. See
 [docs/webui.md](webui.md).
+
+**Settings → Filming mode** masks IPv4/IPv6 addresses, MAC/BSSIDs,
+hostnames/domains and known access-point names on every screen. The status bar
+shows **PRIVACY ON** with an amber frame while it is active. **Mask hostnames**
+and **Auto-blur web UI** control the extra coverage; auto-blur turns masking on
+while a browser is viewing the mirror and restores the previous state when it
+disconnects.
 
 Every destructive action is confirmed. Active actions show an `ACTIVE` badge
 and require explicit confirmation before they can transmit.

@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.41.0 — 2026-12-07
+
+### Added
+
+- **Filming mode.** The Settings bundle now masks IPv4/IPv6 addresses,
+  MAC/BSSIDs, hostnames/domains and learned access-point names on every screen,
+  dialog and toast. Operator-entered SSIDs are registered from prompts and saved
+  PineAP/Evil Portals. The status bar replaces the wordmark with **PRIVACY ON**
+  and the frame turns amber. **Mask hostnames** and **Auto-blur web UI** are
+  separate toggles; the latter masks while a browser is viewing the mirror and
+  restores the previous state after it disconnects.
+- **Guided first-boot wizard.** The `Cinder-Setup` portal is now a setup wizard
+  that collects Wi-Fi details, hostname, timezone, an optional web UI password
+  and SSH public key, web UI autostart, privacy defaults and an update check.
+  It applies the preferences, restarts CINDER and shows the result, while
+  keeping the AP name, password and `http://192.168.4.1` visible on the page.
+
+### Changed
+
+- Privacy masking now recognises domain names and URL hosts, and masks labelled
+  hostnames such as `hostname   kali`. Common source and document filenames like
+  `main.py` and `README.md` stay readable.
+- The setup service validates every field before joining the network, writes
+  settings atomically as `0600`, installs SSH keys for `kali` with `0600`
+  permissions, and reports per-item results.
+
+### Tests
+
+- Added privacy tests for domains, filenames, labelled hosts, disable/hostname
+  toggles, operator-entered SSIDs, settings toggles and web-UI auto-blur.
+- Added setup-wizard tests for PBKDF2 compatibility, atomic settings writes,
+  SSH-key validation, timezone validation, update comparison and page fields.
+
 ## 0.40.0 — 2026-12-07
 
 ### Added

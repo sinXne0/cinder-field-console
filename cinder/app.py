@@ -72,6 +72,7 @@ class App:
         wifi.set_cache_dir(self.paths.cache)
         self.settings = load_settings(self.paths)
         privacy.set_enabled(self.settings.privacy_blur)
+        privacy.set_hostnames(self.settings.privacy_hostnames)
         self.log = SessionLog(self.paths.logs, self.settings.log_retention_days)
         self.log.purge_old()
         self.scope = ScopeGuard(self.settings.scope_enabled, self.settings.scope_allow)
@@ -91,6 +92,7 @@ class App:
         self.tx_count = 0
         self._last_rf = 0.0
         self._last_clock = 0.0
+        self._last_privacy = 0.0
         self.last_input = time.monotonic()
         self.caps: dict[str, Capability] = {}
         self.recon_scanner = None
@@ -105,6 +107,7 @@ class App:
         self.rfsurvey_session = None
         self.jobs: list = []
         self.external_fb_pid: int | None = None
+        self.privacy_auto = False
         self._rf_lock = threading.Lock()
         self._battery_cache = ("", 0.0)
         self._poll_stop = threading.Event()
@@ -324,6 +327,7 @@ class App:
         ui = VirtualWebUI(self.paths, self, port=port, host=host)
         ui.start()
         self.webui = ui
+        self.apply_privacy()
         self.log.event("webui", "started", url=ui.primary_url, port=ui.port)
         self.invalidate()
         return ui
@@ -336,6 +340,25 @@ class App:
             finally:
                 self.log.event("webui", "stopped")
                 self.invalidate()
+        self.apply_privacy()
+
+    def apply_privacy(self, auto: bool | None = None) -> None:
+        """Recompute the effective masking state from settings and the web UI."""
+        if auto is None:
+            auto = self._webui_client_active()
+        auto = bool(auto) and bool(self.settings.privacy_auto_webui)
+        self.privacy_auto = auto
+        privacy.set_enabled(bool(self.settings.privacy_blur or auto))
+        privacy.set_hostnames(bool(self.settings.privacy_hostnames))
+        self.invalidate()
+
+    def _webui_client_active(self) -> bool:
+        """True while a browser is actually viewing the web UI mirror."""
+        webui = getattr(self, "webui", None)
+        if webui is None or not getattr(webui, "running", False):
+            return False
+        last = float(getattr(webui, "last_client", 0.0) or 0.0)
+        return last > 0 and time.monotonic() - last < 10.0
 
     # ------------------------------------------------------------------
     # state helpers used by chrome
@@ -456,7 +479,17 @@ class App:
     def prompt(self, title: str, label: str, initial, on_submit, secret: bool = False,
                max_len: int = 120, on_cancel=None) -> None:
         from .screens.dialogs import PromptScreen
-        self.push(PromptScreen(self, title, label, initial, on_submit, on_cancel=on_cancel,
+
+        def submit(text: str) -> None:
+            # Remember operator-entered AP names so they are masked like scan
+            # results, even though they never passed through a scan parser.
+            if "ssid" in f"{title} {label}".lower() or \
+                    "network name" in f"{title} {label}".lower():
+                privacy.register_ssid(text)
+            if on_submit is not None:
+                on_submit(text)
+
+        self.push(PromptScreen(self, title, label, initial, submit, on_cancel=on_cancel,
                                max_len=max_len, secret=secret))
 
     def require_active(self, target: str, purpose: str, on_confirm,
@@ -628,6 +661,12 @@ class App:
                     # RF state is refreshed by the poller; the periodic redraw
                     # keeps the clock, battery and TX counters current.
                     self.dirty = True
+                if self.settings.privacy_auto_webui and \
+                        now - self._last_privacy > 0.5:
+                    self._last_privacy = now
+                    auto = self._webui_client_active()
+                    if auto != self.privacy_auto:
+                        self.apply_privacy(auto)
                 screen = self.screen
                 if screen is not None and screen.on_tick(now):
                     self.dirty = True
@@ -844,6 +883,12 @@ class App:
         screen.draw(c)
         if self.toast_text:
             self._draw_toast(c)
+        if privacy.enabled():
+            # A one-pixel amber frame makes the masking state obvious even on
+            # screens with a custom status bar.  The top bar also swaps its
+            # wordmark for "PRIVACY ON".
+            c.rect((0, 0, theme.WIDTH - 1, theme.HEIGHT - 1),
+                   outline=theme.AMBER)
         self.frame_count += 1
         self.display.present(c)
 

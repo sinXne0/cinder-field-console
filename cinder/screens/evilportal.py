@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 
 from ..hardware import attacklab, evilportal, radio
+from .. import privacy
 from ..ui.widgets import MenuItem
 from .base import ListScreen, TextScreen
 from .run import run_output
@@ -18,6 +19,7 @@ class EvilPortalScreen(ListScreen):
     def __init__(self, app, seed: dict | None = None):
         super().__init__(app)
         self.options = evilportal.normalise_options(app.paths, evilportal.load_options(app.paths))
+        privacy.register_ssid(self.options.ap_name)
         if seed:
             if seed.get("ap_name"):
                 self.options.ap_name = evilportal.clean_ssid(str(seed["ap_name"]))
@@ -50,6 +52,7 @@ class EvilPortalScreen(ListScreen):
             self.options.template = str(current.path)
             if not self.options.ap_name:
                 self.options.ap_name = current.ap_name or evilportal.DEFAULT_AP_NAME
+                privacy.register_ssid(self.options.ap_name)
         status, detail = evilportal.readiness(sim=self.app.sim)
         start_ok = status != "unavailable" and current is not None
         start_detail = (f"{current.name} · {self.options.duration}s"
