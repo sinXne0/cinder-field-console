@@ -58,7 +58,7 @@ class BluetoothScreen(ListScreen):
                                      "Bluetooth / Defensive"))
         elif item.label == "Paired devices":
             rows = bluetooth.paired_devices()
-            if self.app.sim and not rows:
+            if self.app.radio_sim and not rows:
                 rows = [bluetooth.BTDevice("02:11:22:33:44:55", "SIM keyboard", paired=True),
                         bluetooth.BTDevice("02:aa:bb:cc:dd:ee", "SIM headset", paired=True)]
             self.app.push(DeviceListScreen(self.app, rows))

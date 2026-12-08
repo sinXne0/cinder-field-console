@@ -154,7 +154,7 @@ class ReconScreen(Screen):
         self._job = None
         self._starting = False
         self._last_revision = -1
-        if app.sim and _scanner(app) is None:
+        if app.radio_sim and _scanner(app) is None:
             app.recon_scanner = recon.sim_scanner()
 
     # ------------------------------------------------------------------
@@ -260,7 +260,7 @@ class ReconScreen(Screen):
         self.app.toast("recon running")
 
     def _cached(self) -> None:
-        rows = wifi.sim_networks() if self.app.sim else wifi.cached_networks()
+        rows = wifi.sim_networks() if self.app.radio_sim else wifi.cached_networks()
         if not rows:
             self.app.toast("no cached scan results")
             return
@@ -395,7 +395,7 @@ def _start_monitor_scan(app, job, mon, created):
 
 
 def _scan_start_work(app, job):
-    if app.sim:
+    if app.radio_sim:
         job.log("+ simulator recon started")
         return recon.sim_scanner()
 
@@ -466,7 +466,7 @@ class ReconSettingsScreen(ListScreen):
     def _build(self) -> None:
         snap = _snapshot(self.app)
         running = bool(snap and snap["running"])
-        monitor_ok, monitor_note = (True, "simulator") if self.app.sim else recon.monitor_status()
+        monitor_ok, monitor_note = (True, "simulator") if self.app.radio_sim else recon.monitor_status()
         items = [
             MenuItem("Stop recon" if running else "Start recon",
                      "passive" if running else "monitor / managed",
@@ -611,7 +611,7 @@ class ReconSettingsScreen(ListScreen):
         self._build()
 
     def _cached(self) -> None:
-        rows = wifi.sim_networks() if self.app.sim else wifi.cached_networks()
+        rows = wifi.sim_networks() if self.app.radio_sim else wifi.cached_networks()
         if not rows:
             self.app.toast("no cached scan results")
             return
@@ -1105,7 +1105,7 @@ def _channel_lines(app) -> list[str]:
 
 def _status_lines(app) -> list[str]:
     snap = _snapshot(app)
-    mon_ok, mon_note = (True, "simulator") if app.sim else recon.monitor_status()
+    mon_ok, mon_note = (True, "simulator") if app.radio_sim else recon.monitor_status()
     lines = [
         "# recon status",
         f"monitor    {mon_ok}  {mon_note}",

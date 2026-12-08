@@ -23,6 +23,11 @@ live dashboard background behind the carousel.
 ## What it is
 
 - A 320×170 framebuffer UI written in Python. No X, no Wayland, no desktop.
+- A separate **Virtual CardputerZero** desktop app for people without hardware
+  and for contributors: it runs the real Cinder UI, can OTA-update Cinder inside
+  a virtual device, manages custom firmware slots and can use host USB radio
+  adapters for Wi-Fi monitor mode and Bluetooth. See
+  [cinder-virtual-cardputer](https://github.com/sinXne0/cinder-virtual-cardputer).
 - A category carousel grouped into **Field**, **Network**, **Tools** and
   **System**. Left/right picks a card in the current category; up/down changes
   category. Field holds Wi-Fi scan (live scan → target → payloads), **Recon**
@@ -250,6 +255,38 @@ python3 -m venv /tmp/cinder-venv
 ```
 
 `--sim` never opens `/dev/fb0` or `/dev/input`; it is safe on a workstation.
+
+## Virtual CardputerZero
+
+The full virtual device lives in its own repository:
+
+**<https://github.com/sinXne0/cinder-virtual-cardputer>**
+
+It runs the real Cinder application in a desktop window and adds:
+
+- **Cinder OTA updates** inside the virtual device, with rollback;
+- firmware slots for Cinder releases, custom Cinder checkouts and source
+  tarballs;
+- external QEMU/emulator slots for user-supplied OS or firmware images;
+- optional **host radio mode** for real Wi-Fi monitor mode, Bluetooth and radio
+  adapters on the host;
+- screenshots and a per-user data directory.
+
+```sh
+git clone https://github.com/sinXne0/cinder-virtual-cardputer.git
+cd cinder-virtual-cardputer
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e .
+python -m cinder_virtual
+```
+
+Active radio and host-changing actions are blocked by default; `--allow-active`
+is for isolated test hosts only. IR and GPIO remain simulated because a laptop
+usually has neither. See the repository README and
+[docs/firmware.md](https://github.com/sinXne0/cinder-virtual-cardputer/blob/main/docs/firmware.md).
+
+![CINDER in the Virtual CardputerZero window](docs/screenshots/40-virtual-cardputer.png)
 
 ## Virtual Cardputer web UI
 

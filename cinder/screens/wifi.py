@@ -25,7 +25,7 @@ class WifiScreen(ListScreen):
             cached = len(wifi.cached_networks())
         except Exception:
             cached = 0
-        portal_status, portal_detail = evilportal.readiness(sim=self.app.sim)
+        portal_status, portal_detail = evilportal.readiness(sim=self.app.radio_sim)
         portal_summary = "captive portal + creds"
         if portal_status == "degraded":
             portal_summary = portal_detail
@@ -151,11 +151,11 @@ class NetworkListScreen(ListScreen):
     empty_text = "No cached scan results."
 
     def refresh(self) -> None:
-        rows = wifi.sim_networks() if self.app.sim else wifi.cached_networks()
+        rows = wifi.sim_networks() if self.app.radio_sim else wifi.cached_networks()
         items = []
         for row in rows:
             detail = row.detail
-            if self.app.sim:
+            if self.app.radio_sim:
                 detail += "  SIM"
             items.append(MenuItem(row.display, detail, status="available", data=row))
         self.set_items(items, keep=True)
@@ -213,7 +213,7 @@ class WifiLiveScanScreen(Screen):
         self._entries: list[wifi.ScanEntry] = []
         self._revision = -1
         self.scanner: wifiscan.SharedWifiScanner | None = None
-        if not app.sim:
+        if not app.radio_sim:
             self.scanner = wifiscan.shared()
         else:
             self._entries = wifi.sim_scan_entries()

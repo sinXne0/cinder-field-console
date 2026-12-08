@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.42.0 — 2026-12-07
+
+### Added
+
+- **Host radio mode for virtual devices.** `App.host_radio` separates the
+  simulated display/keyboard from radio hardware. Virtual Cinder can use the
+  host's Wi-Fi, Bluetooth and radio adapters for real scans, monitor mode and
+  active radio work while still rendering into a desktop window. The default
+  simulator path is unchanged, and `App.radio_sim` keeps simulated radio data
+  when host hardware is not selected.
+- **Virtual-device lab guard.** `App.lab_mode` blocks every action that goes
+  through `require_active`, with a clear notice, so a desktop virtual device
+  cannot start host radio or host-changing operations unless explicitly
+  allowed.
+
+### Changed
+
+- The **Virtual CardputerZero** desktop app now lives in its own repository:
+  <https://github.com/sinXne0/cinder-virtual-cardputer>. It adds Cinder OTA
+  inside the virtual device, firmware slots, host-radio selection, external
+  QEMU/emulator slots and a first-run Cinder installer. Cinder releases link to
+  that project instead of bundling a second copy of the window.
+- README and install/testing docs now point at the separate virtual-device
+  project and describe host radio requirements.
+
+### Tests
+
+- Added a lab-mode test and kept the simulator suite green while radio screens
+  moved from `app.sim` to `app.radio_sim`.
+
 ## 0.41.0 — 2026-12-07
 
 ### Added

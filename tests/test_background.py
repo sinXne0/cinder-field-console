@@ -4,10 +4,18 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from cinder.app import App
 from cinder.hardware import power
 from cinder.screens.home import HomeScreen
 from cinder.ui.arasa_bg import ArasaBackground
+
+
+@pytest.fixture(autouse=True)
+def no_host_battery(monkeypatch):
+    """Keep background tests independent of the host laptop's battery."""
+    monkeypatch.setattr("cinder.screens.home.power.batteries", lambda: [])
 
 
 def test_background_draws_red_rain_pixels(tmp_path):

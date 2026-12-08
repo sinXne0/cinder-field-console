@@ -53,7 +53,7 @@ class EvilPortalScreen(ListScreen):
             if not self.options.ap_name:
                 self.options.ap_name = current.ap_name or evilportal.DEFAULT_AP_NAME
                 privacy.register_ssid(self.options.ap_name)
-        status, detail = evilportal.readiness(sim=self.app.sim)
+        status, detail = evilportal.readiness(sim=self.app.radio_sim)
         start_ok = status != "unavailable" and current is not None
         start_detail = (f"{current.name} · {self.options.duration}s"
                         if current else "template missing")
@@ -249,7 +249,7 @@ class EvilPortalScreen(ListScreen):
 
     # -- run ------------------------------------------------------------
     def _start(self) -> None:
-        status, detail = evilportal.readiness(sim=self.app.sim)
+        status, detail = evilportal.readiness(sim=self.app.radio_sim)
         if status == "unavailable":
             self.app.toast(detail or "portal unavailable")
             return
@@ -390,7 +390,7 @@ class PortalTargetsScreen(ListScreen):
         self._build()
 
     def _build(self) -> None:
-        rows = (attacklab.sim_targets() if self.app.sim else
+        rows = (attacklab.sim_targets() if self.app.radio_sim else
                 attacklab.targets(getattr(self.app, "recon_scanner", None)))
         items = [MenuItem("Off", "no deauth or SSID mirroring",
                           status="available", icon="ir", data=None)]

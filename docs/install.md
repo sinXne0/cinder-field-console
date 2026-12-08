@@ -114,6 +114,16 @@ Commands: `up`, `down`, `left`, `right`, `enter`, `esc`, `tab`, `space`,
 `backspace`, `delete`, `home`, `end`, `pageup`, `pagedown`, `text:hello`,
 `key:r`, `ctrl:s`, `sleep:0.2`.
 
+For a real window instead of the terminal simulator, use the separate virtual
+device project:
+
+**<https://github.com/sinXne0/cinder-virtual-cardputer>**
+
+It runs the real Cinder UI, keeps its own per-user data directory, supports
+Cinder OTA and firmware slots, and can use host radio hardware for Wi-Fi
+monitor mode and Bluetooth. Active radio/host-changing actions are blocked by
+default. IR and GPIO remain simulated.
+
 Render documentation screenshots:
 
 ```sh

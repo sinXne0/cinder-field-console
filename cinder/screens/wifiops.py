@@ -89,12 +89,12 @@ class WifiOpsScreen(ListScreen):
         pool = pineap.load_pool(self.app.paths)
         captures = cracking.discover_captures(self.app.paths)
         tools = cracking.available(self.app.paths)
-        eap_ok = self.app.sim or eap.available()
-        kismet_ok = self.app.sim or kismet.available()
+        eap_ok = self.app.radio_sim or eap.available()
+        kismet_ok = self.app.radio_sim or kismet.available()
         pcap = "on" if getattr(self.app, "recon_pcap", False) else "off"
         items = [
             MenuItem("PineAP SSID pool", f"{len(pool)} SSID(s)",
-                     status="available" if pineap.available(self.app.sim)[0]
+                     status="available" if pineap.available(self.app.radio_sim)[0]
                      else "degraded", icon="wifi", meta={"active": True}),
             MenuItem("Cracking queue", f"{len(captures)} capture(s)",
                      status="available" if (tools["aircrack-ng"] or tools["hashcat"])
@@ -170,7 +170,7 @@ class PineAPScreen(ListScreen):
         for value in pool:
             privacy.register_ssid(value)
         options = pineap.load_options(self.app.paths)
-        ok, note = pineap.available(sim=self.app.sim)
+        ok, note = pineap.available(sim=self.app.radio_sim)
         items = [
             MenuItem("Start responder", f"{len(pool)} SSID(s) · ch6",
                      status="available" if (ok and pool) else "degraded",
@@ -590,8 +590,8 @@ class EapScreen(ListScreen):
         self.app.invalidate()
 
     def _build(self) -> None:
-        ok = self.app.sim or eap.available()
-        iface = radio.ap_iface() if not self.app.sim else "wlan0"
+        ok = self.app.radio_sim or eap.available()
+        iface = radio.ap_iface() if not self.app.radio_sim else "wlan0"
         items = [
             MenuItem("Start EAP capture", iface or "no AP interface",
                      status="available" if ok and iface else "unavailable",
@@ -643,7 +643,7 @@ class EapScreen(ListScreen):
         except ValueError:
             self.app.toast("duration must be a number")
             return
-        iface = radio.ap_iface() if not self.app.sim else "wlan0"
+        iface = radio.ap_iface() if not self.app.radio_sim else "wlan0"
         if not iface:
             self.app.toast("no AP-capable interface")
             return
@@ -681,7 +681,7 @@ class AttackChainScreen(ListScreen):
         self.app.invalidate()
 
     def _targets(self):
-        return (attacklab.sim_targets() if self.app.sim else
+        return (attacklab.sim_targets() if self.app.radio_sim else
                 attacklab.targets(getattr(self.app, "recon_scanner", None)))
 
     def _build(self) -> None:
@@ -864,7 +864,7 @@ class KismetScreen(ListScreen):
 
     def __init__(self, app):
         super().__init__(app)
-        ok = app.sim or kismet.available()
+        ok = app.radio_sim or kismet.available()
         items = [
             MenuItem("Start Kismet", "monitor adapter",
                      status="available" if ok else "unavailable",

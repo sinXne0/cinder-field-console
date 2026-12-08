@@ -23,11 +23,11 @@ class AttackLabScreen(ListScreen):
     def _build(self) -> None:
         status = attacklab.available()
         capable, detail = scalpel.monitor_status()
-        portal_status, portal_detail = evilportal.readiness(sim=self.app.sim)
+        portal_status, portal_detail = evilportal.readiness(sim=self.app.radio_sim)
         portal_summary = "captive portal + credential capture"
         if portal_status == "degraded":
             portal_summary = portal_detail
-        targets = (attacklab.sim_targets() if self.app.sim else
+        targets = (attacklab.sim_targets() if self.app.radio_sim else
                    attacklab.targets(getattr(self.app, "recon_scanner", None)))
         items = [
             MenuItem("Choose target", f"{len(targets)} WPA/WPA2 cached",
@@ -181,7 +181,7 @@ class AttackTargetsScreen(ListScreen):
         self.refresh()
 
     def refresh(self) -> None:
-        rows = (attacklab.sim_targets() if self.app.sim else
+        rows = (attacklab.sim_targets() if self.app.radio_sim else
                 attacklab.targets(getattr(self.app, "recon_scanner", None)))
         items = []
         for row in rows:
@@ -208,7 +208,7 @@ class AttackTargetScreen(ListScreen):
 
     def _build(self) -> None:
         supported, reason = scalpel.security_supported(self.target.security)
-        capable, detail = (True, "simulator") if self.app.sim else scalpel.monitor_status()
+        capable, detail = (True, "simulator") if self.app.radio_sim else scalpel.monitor_status()
         deauth_ok = capable
         wpa_ok = supported and capable
         deauth_why = "" if deauth_ok else detail

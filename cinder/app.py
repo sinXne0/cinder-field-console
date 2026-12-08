@@ -58,8 +58,9 @@ def _launch_credentials() -> dict[str, object]:
 
 class App:
     def __init__(self, sim: bool = False, stdin: bool = False, snapshot: Path | None = None,
-                 data_dir: Path | None = None):
+                 data_dir: Path | None = None, host_radio: bool = False):
         self.sim = sim
+        self.host_radio = bool(host_radio)
         self.paths = Paths.resolve()
         if data_dir is not None:
             self.paths.data = data_dir
@@ -108,6 +109,7 @@ class App:
         self.jobs: list = []
         self.external_fb_pid: int | None = None
         self.privacy_auto = False
+        self.lab_mode = False
         self._rf_lock = threading.Lock()
         self._battery_cache = ("", 0.0)
         self._poll_stop = threading.Event()
@@ -175,7 +177,7 @@ class App:
                             verified=True,
                             note="self-test and smoke flow passed on target Python"),
         }
-        if self.sim:
+        if self.radio_sim:
             for c in self.caps.values():
                 if c.status == "unavailable":
                     c.status = "unverified"
@@ -193,7 +195,7 @@ class App:
                           "no rpicam-still/libcamera-still; capture CLI not installed")
 
     def _lora_cap(self) -> Capability:
-        if self.sim:
+        if self.radio_sim:
             return Capability("lora", "LoRa / APRS", "unverified",
                               "simulator; SX1262 path needs the Cap LoRa-1262",
                               ["spidev", "smbus2"])
@@ -207,7 +209,7 @@ class App:
                               ["spidev", "smbus2"])
 
     def _tracker_cap(self) -> Capability:
-        if self.sim:
+        if self.radio_sim:
             return Capability("trackers", "BLE Trackers", "unverified",
                               "simulator; btmon path needs the Bluetooth adapter",
                               ["btmon", "btmgmt"])
@@ -222,7 +224,7 @@ class App:
                               str(exc), ["btmon", "btmgmt"])
 
     def _survey_cap(self) -> Capability:
-        if self.sim:
+        if self.radio_sim:
             return Capability("rfsurvey", "RF Survey", "unverified",
                               "simulator; GPS path needs the device",
                               ["nmcli", "iw"])
@@ -236,7 +238,7 @@ class App:
                               str(exc), ["nmcli", "iw"])
 
     def _attack_cap(self) -> Capability:
-        if self.sim:
+        if self.radio_sim:
             return Capability("attacklab", "Wi-Fi Attack Lab", "unverified",
                               "simulator; monitor adapter assumed",
                               ["airmon-ng", "aireplay-ng"])
@@ -393,7 +395,7 @@ class App:
             if not force and now - self._last_rf < 5.0:
                 return
             self._last_rf = now
-            if self.sim:
+            if self.radio_sim:
                 self.rf_state = "RF STA"
                 return
             rc, out, _ = run(["iw", "dev"], timeout=1.5)
@@ -448,6 +450,15 @@ class App:
     def screen(self):
         return self.stack[-1] if self.stack else None
 
+    @property
+    def radio_sim(self) -> bool:
+        """True when radio/Bluetooth/IR/GPIO should use simulator fixtures.
+
+        The virtual desktop device needs a simulated display and keyboard while
+        still being able to use real USB radio adapters on the host.
+        """
+        return self.sim and not self.host_radio
+
     def invalidate(self) -> None:
         self.dirty = True
 
@@ -499,6 +510,15 @@ class App:
         ``confirm_key`` adds a typed acknowledgement for higher-risk actions
         such as SCALPEL active mode; ordinary dialogs are unchanged.
         """
+        if getattr(self, "lab_mode", False):
+            self.confirm(
+                "Virtual CardputerZero",
+                "Active radio and host-changing actions are disabled in the "
+                "virtual device.\n\nUse a payload Dry run, or run CINDER on a "
+                "physical CardputerZero for active testing.",
+                "Close", lambda: None, danger=True,
+            )
+            return False
         if target:
             decision = self.scope.check(target)
         else:
@@ -770,7 +790,7 @@ class App:
         A single daemon thread keeps both values fresh; the UI only reads the
         cached result.
         """
-        if self.sim or self._poller is not None:
+        if self._poller is not None or (self.sim and not self.host_radio):
             return
         self._poll_stop.clear()
         self._poller = threading.Thread(
@@ -802,8 +822,10 @@ class App:
                 now = time.monotonic()
                 if now - last_fb >= 1.0:
                     last_fb = now
-                    self._poll_fb_owner()
-                if self.suspended_app is None and self.external_fb_pid is None:
+                    if not self.sim:
+                        self._poll_fb_owner()
+                if self.suspended_app is None and self.external_fb_pid is None \
+                        and (not self.sim or self.host_radio):
                     # While another app owns the panel the old loop skipped
                     # this probe; keep that behaviour.
                     self.update_rf_state()

@@ -102,7 +102,7 @@ class WifiTargetScreen(ListScreen):
         ], "Wi-Fi / Target / Clients"))
 
     def _build(self) -> None:
-        if self.app.sim:
+        if self.app.radio_sim:
             monitor_ok, monitor_note = True, "simulator: monitor adapter assumed"
         else:
             monitor_ok, monitor_note = scalpel.monitor_status()
@@ -125,7 +125,7 @@ class WifiTargetScreen(ListScreen):
                      icon="ir"),
         ]
         for payload in self.payloads:
-            missing = missing_requirements(payload, self.app.sim)
+            missing = missing_requirements(payload, self.app.radio_sim)
             status = "available"
             reason = ""
             detail = f"{payload.risk} v{payload.version}"

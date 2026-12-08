@@ -267,7 +267,8 @@ def test_scan_start_falls_back_to_managed(monkeypatch):
         def start(self):
             self.started = True
 
-    app = SimpleNamespace(sim=False, recon_bands={"2.4", "5"})
+    app = SimpleNamespace(sim=False, radio_sim=False,
+                          recon_bands={"2.4", "5"})
     job = Job()
     monkeypatch.setattr(recon_screen.recon, "ensure_driver_ready", lambda: True)
     monkeypatch.setattr(recon_screen.recon, "ensure_monitor",

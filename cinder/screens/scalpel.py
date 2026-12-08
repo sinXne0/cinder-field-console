@@ -17,11 +17,11 @@ class ScalpelScreen(ListScreen):
         self._build()
 
     def _build(self) -> None:
-        if self.app.sim:
+        if self.app.radio_sim:
             capable, detail = True, "simulator: monitor adapter assumed"
         else:
             capable, detail = scalpel.monitor_status()
-        targets = scalpel.sim_targets() if self.app.sim else scalpel.cached_targets()
+        targets = scalpel.sim_targets() if self.app.radio_sim else scalpel.cached_targets()
         out_dir = scalpel.handshake_dir(self.app.paths.data)
         files = scalpel.handshake_files(out_dir)
         items = []
@@ -79,7 +79,7 @@ class ScalpelTargetsScreen(ListScreen):
         self.refresh()
 
     def refresh(self) -> None:
-        rows = scalpel.sim_targets() if self.app.sim else scalpel.cached_targets()
+        rows = scalpel.sim_targets() if self.app.radio_sim else scalpel.cached_targets()
         items = []
         for row in rows:
             detail = row.detail
@@ -107,7 +107,7 @@ class ScalpelTargetScreen(ListScreen):
 
     def _build(self) -> None:
         supported, reason = scalpel.security_supported(self.target.security)
-        if self.app.sim:
+        if self.app.radio_sim:
             monitor_ok, monitor_note = True, "simulator: monitor adapter assumed"
         else:
             monitor_ok, monitor_note = scalpel.monitor_status()
@@ -189,7 +189,7 @@ class ScalpelTargetScreen(ListScreen):
     def _run(self, mode: str) -> None:
         target = self.target
         out_dir = scalpel.handshake_dir(self.app.paths.data)
-        if self.app.sim:
+        if self.app.radio_sim:
             self.app.push(TextScreen(self.app, "SCALPEL / Simulator", [
                 "# simulator",
                 f"target  {target.ssid} {target.bssid}",

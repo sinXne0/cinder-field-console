@@ -72,7 +72,7 @@ class SpectrumScreen(Screen):
         super().__init__(app)
         session = getattr(app, "spectrum_session", None)
         if session is None:
-            session = spectrum.SpectrumSession(app.paths, sim=app.sim)
+            session = spectrum.SpectrumSession(app.paths, sim=app.radio_sim)
             app.spectrum_session = session
         self.session = session
         self._last_tick = 0.0
