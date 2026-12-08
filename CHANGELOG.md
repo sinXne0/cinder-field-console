@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.38.9 — 2026-12-07
+
+### Fixed
+
+- **Live Wi-Fi scans now reach passive readers.** NetworkManager's cache is
+  often empty while `iw scan` owns the radio, so a scan started from Wi-Fi
+  Recon never appeared in target pickers, SCALPEL, Attack Lab or the Wi-Fi
+  inventory payload. The live scanner now persists a private, atomic snapshot
+  (`wifi-live.json`) every ten seconds and on stop. `cached_networks()` merges
+  it with nmcli by BSSID, keeps the stronger signal, and ignores snapshots
+  older than five minutes. No new probes are sent.
+- **The Wi-Fi inventory payload and `cinder_api.wifi_networks()` read the same
+  shared cache**, so payload subprocesses see scan results without shelling
+  out to a separate nmcli call. The empty-cache message now points at Live
+  scan or Quick rescan.
+- **Operator-local tools are found again.** Payload requirement checks used the
+  root service's minimal `PATH`, hiding CLIs installed under
+  `/home/kali/.local/bin` or `/root/.local/bin`. A shared tool finder now
+  searches those paths, and payload children receive the widened `PATH`.
+- **ZillaScan works without the external CLI.** The payload no longer shows as
+  missing on images that do not ship `zillascan`. It still uses the CLI when
+  installed; otherwise it falls back to local `dig`/`whois`/`nmap`/`whatweb`/
+  `curl`/`nuclei` recon selected by mode, under the same scope and active
+  confirmation checks.
+
+### Added
+
+- Tests for live-snapshot merge/de-duplication and TTL, scanner persistence,
+  `cinder_api.wifi_networks()`, operator-local tool search, payload child
+  `PATH`/cache environment, and the ZillaScan fallback.
+
 ## 0.38.8 — 2026-12-06
 
 ### Performance

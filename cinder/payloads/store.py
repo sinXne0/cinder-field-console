@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import zipfile
@@ -14,6 +15,38 @@ from ..config import Paths
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,47}$")
 REQUIRED = ("id", "name", "version", "description", "risk")
 RISKS = ("passive", "active")
+
+#: Where operator-installed tools usually live.  The root service PATH is
+#: minimal, so a CLI installed for ``kali`` under ``~/.local/bin`` looked
+#: missing even though it was present.
+TOOL_PATHS = (
+    "/usr/local/sbin",
+    "/usr/local/bin",
+    "/usr/sbin",
+    "/usr/bin",
+    "/sbin",
+    "/bin",
+    "/home/kali/.local/bin",
+    "/root/.local/bin",
+)
+
+
+def tool_path() -> str:
+    """Return a PATH that includes the standard bins and operator-local bins."""
+    parts = [entry for entry in os.environ.get("PATH", "").split(os.pathsep) if entry]
+    for entry in TOOL_PATHS:
+        if entry not in parts:
+            parts.append(entry)
+    return os.pathsep.join(parts)
+
+
+def find_tool(name: str) -> str | None:
+    """Locate a payload requirement, falling back to a broader PATH."""
+    if not name:
+        return None
+    if os.sep in name:
+        return name if Path(name).exists() else None
+    return shutil.which(name, path=tool_path())
 
 
 @dataclass

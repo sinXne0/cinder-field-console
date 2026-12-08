@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import json
-import shutil
-from pathlib import Path
 
 from ..hardware import badusb
 from ..payloads.runner import PayloadRunner
-from ..payloads.store import Payload, PayloadStore
+from ..payloads.store import Payload, PayloadStore, find_tool
 from ..ui.widgets import MenuItem
 from .base import ListScreen, TextScreen
 from .dialogs import EditorScreen, OutputScreen
@@ -60,7 +58,7 @@ def missing_requirements(payload: Payload, sim: bool = False) -> list[str]:
         return []
     missing = []
     for name in payload.requires:
-        if shutil.which(name) is None and not Path(name).exists():
+        if find_tool(name) is None:
             missing.append(name)
     return missing
 

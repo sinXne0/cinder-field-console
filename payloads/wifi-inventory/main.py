@@ -12,7 +12,7 @@ def main():
     api.log("reading cached scan results (no rescan)")
     rows = api.wifi_networks()
     if not rows:
-        api.log("no cached networks; run a passive scan from Wi-Fi Recon first")
+        api.log("no cached networks; run Live scan or Quick rescan from Wi-Fi Recon first")
         return 1
     api.progress(50, f"{len(rows)} networks")
     buf = io.StringIO()

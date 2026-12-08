@@ -158,3 +158,55 @@ def test_remote_shell_active_payload_dry_run(tmp_path):
                             "shell": "bash"})
     assert code == 4
     assert any("not confirmed" in line for line in blocked.lines)
+
+
+def test_tool_search_includes_operator_local_bin(tmp_path, monkeypatch):
+    from cinder.payloads import store as payload_store
+
+    tool = tmp_path / "zillascan"
+    tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    monkeypatch.setattr(payload_store, "TOOL_PATHS",
+                        ("/usr/bin", "/bin", str(tmp_path)))
+
+    assert payload_store.find_tool("zillascan") == str(tool)
+    assert payload_store.find_tool("definitely-not-installed") is None
+    assert str(tmp_path) in payload_store.tool_path().split(":")
+    assert "/home/kali/.local/bin" not in payload_store.tool_path()
+
+
+def test_payload_runner_env_includes_cache_and_tool_path(tmp_path, monkeypatch):
+    import os
+    import sys
+
+    from cinder.config import Settings
+    from cinder.jobs import Job
+    from cinder.payloads import runner as runner_mod
+
+    paths = make_paths(tmp_path)
+    payload_dir = paths.payloads_user / "env-dump"
+    payload_dir.mkdir(parents=True)
+    (payload_dir / "manifest.json").write_text(json.dumps({
+        "id": "env-dump", "name": "Env dump", "version": "1.0.0",
+        "description": "print env", "risk": "passive", "entry": "main.py",
+        "requires": [], "args": [],
+    }), encoding="utf-8")
+    (payload_dir / "main.py").write_text(
+        "import os\n"
+        "from pathlib import Path\n"
+        "out = Path(os.environ['CINDER_DATA_DIR']) / 'env.txt'\n"
+        "out.write_text(os.environ.get('CINDER_CACHE_DIR', '') + '\\n'"
+        " + os.environ.get('PATH', ''))\n", encoding="utf-8")
+    store = PayloadStore(paths)
+    payload = next(p for p in store.scan() if p.id == "env-dump")
+
+    expected_path = os.path.dirname(sys.executable) + ":/opt/test/bin"
+    monkeypatch.setattr(runner_mod, "tool_path", lambda: expected_path)
+    runner = runner_mod.PayloadRunner(paths, Settings())
+    job = Job("env dump", lambda _job: None)
+    assert runner.run(payload, job) == 0
+    env_text = (paths.data / "payload-data" / "env-dump" / "env.txt").read_text(
+        encoding="utf-8").splitlines()
+    assert env_text[0] == str(paths.cache)
+    assert env_text[1] == expected_path

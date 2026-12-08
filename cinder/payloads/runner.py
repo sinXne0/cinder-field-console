@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from ..config import Paths, Settings
-from .store import Payload
+from .store import Payload, find_tool, tool_path
 
 
 class PayloadRunner:
@@ -56,6 +56,7 @@ class PayloadRunner:
                 "allow": self.settings.scope_allow,
             }),
             "CINDER_DATA_DIR": str(data),
+            "CINDER_CACHE_DIR": str(self.paths.cache),
             "CINDER_ARGS": json.dumps(args or {}),
             "CINDER_TARGET": json.dumps(target or {}),
             "CINDER_LOG_FILE": str(self.paths.logs / "payload.log"),
@@ -63,6 +64,7 @@ class PayloadRunner:
             "PYTHONUNBUFFERED": "1",
             "HOME": str(data),
             "TMPDIR": str(self.paths.cache),
+            "PATH": tool_path(),
         })
         timeout = min(payload.timeout, max(5, self.settings.payload_timeout_default * 5))
         job.log(f"# {payload.name} v{payload.version} ({payload.risk})")
@@ -142,9 +144,8 @@ class PayloadRunner:
             job.log(line)
 
     def _check_requires(self, payload: Payload) -> tuple[bool, str]:
-        import shutil
         for name in payload.requires:
-            if shutil.which(name) is None and not Path(name).exists():
+            if find_tool(name) is None:
                 return False, name
         return True, ""
 

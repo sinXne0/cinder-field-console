@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import theme
 from .config import Paths, load_settings
+from .hardware import wifi
 from .hardware.capability import Capability, cap, run, tool
 from .input.manager import InputManager
 from .jobs import Job
@@ -68,6 +69,7 @@ class App:
             self.paths.cache = data_dir / "cache"
             self.paths.scope = data_dir / "scope.json"
         self.paths.ensure()
+        wifi.set_cache_dir(self.paths.cache)
         self.settings = load_settings(self.paths)
         self.log = SessionLog(self.paths.logs, self.settings.log_retention_days)
         self.log.purge_old()
@@ -910,6 +912,7 @@ class App:
             wifiscan.reset()
         except Exception:
             pass
+        wifi.set_cache_dir(None)
         try:
             from .hardware import ducky_upload
             ducky_upload.stop()

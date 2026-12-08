@@ -248,18 +248,22 @@ def tls_expiry(host: str, port: int = 443, timeout: float = 8.0) -> dict:
 
 
 def wifi_networks() -> list[dict]:
-    """Cached scan only.  No probe requests are sent by this helper."""
-    result = run(["nmcli", "-t", "-f", "IN-USE,SSID,BSSID,SIGNAL,CHAN,SECURITY",
-                  "dev", "wifi", "list", "--rescan", "no"], timeout=8)
-    rows = []
-    if result.code != 0:
-        return rows
-    for line in result.stdout.splitlines():
-        parts = line.split(":")
-        if len(parts) >= 6:
-            rows.append({"in_use": parts[0], "ssid": parts[1], "signal": parts[-3],
-                         "channel": parts[-2], "security": parts[-1]})
-    return rows
+    """Cached scan only, including a recent live scan snapshot.
+
+    No probe requests are sent by this helper.  Reading the shared live cache
+    means a scan started from Wi-Fi Recon is visible to payloads even when
+    NetworkManager's own list is empty.
+    """
+    try:
+        from cinder.hardware import wifi as _wifi
+        networks = _wifi.cached_networks()
+    except Exception:
+        return []
+    return [
+        {"in_use": net.in_use, "ssid": net.ssid, "bssid": net.bssid,
+         "signal": net.signal, "channel": net.channel, "security": net.security}
+        for net in networks
+    ]
 
 
 def bluetooth_devices() -> list[dict]:

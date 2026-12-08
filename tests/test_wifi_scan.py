@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import time
+
+import pytest
+
 from cinder.hardware.wifi import (
     freq_to_channel,
     parse_iw_scan,
@@ -10,6 +14,16 @@ from cinder.hardware.wifi import (
     signal_from_dbm,
     vendor_for,
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_live_cache(monkeypatch):
+    from cinder.hardware import wifi
+
+    monkeypatch.delenv("CINDER_CACHE_DIR", raising=False)
+    wifi.set_cache_dir(None)
+    yield
+    wifi.set_cache_dir(None)
 
 SAMPLE = """BSS 98:03:8e:cf:99:75(on wlan0)
 	freq: 2437.0
@@ -101,6 +115,79 @@ def test_cached_networks_unescapes_nmcli_colons(monkeypatch):
     assert rows[0].bssid == "6c:4b:b4:fb:cf:34"
     assert rows[1].ssid == "plain"
     assert rows[1].bssid == "BSSID:HERE"
+
+
+def test_cached_networks_merges_recent_live_snapshot(tmp_path, monkeypatch):
+    import json
+
+    from cinder.hardware import wifi
+
+    sample = ("*:Cafe\\:Guest:6c\\:4b\\:b4\\:fb\\:cf\\:34:60:11:WPA2\n"
+              " :plain:BSSID\\:HERE:70:6:WPA3\n")
+    monkeypatch.setattr(wifi, "tool", lambda name: "/usr/bin/nmcli")
+    monkeypatch.setattr(wifi, "run", lambda argv, timeout=8: (0, sample, ""))
+    wifi.set_cache_dir(tmp_path)
+    (tmp_path / wifi.LIVE_CACHE_NAME).write_text(json.dumps({
+        "updated": time.time(),
+        "iface": "wlan0",
+        "networks": [
+            {"ssid": "Cafe:Guest", "bssid": "6c:4b:b4:fb:cf:34", "signal": 88,
+             "channel": "11", "security": "WPA2"},
+            {"ssid": "LiveOnly", "bssid": "02:aa:bb:cc:dd:ee", "signal": 44,
+             "channel": "1", "security": "WPA3"},
+        ],
+    }), encoding="utf-8")
+
+    rows = wifi.cached_networks()
+    by_bssid = {row.bssid: row for row in rows}
+    # De-duplicated by BSSID and the stronger live signal wins.
+    assert len(rows) == 3
+    assert by_bssid["6c:4b:b4:fb:cf:34"].signal == 88
+    assert by_bssid["6c:4b:b4:fb:cf:34"].in_use == "*"
+    assert by_bssid["02:aa:bb:cc:dd:ee"].ssid == "LiveOnly"
+
+
+def test_cached_networks_ignores_stale_live_snapshot(tmp_path, monkeypatch):
+    import json
+
+    from cinder.hardware import wifi
+
+    sample = " :plain:BSSID\\:HERE:70:6:WPA3\n"
+    monkeypatch.setattr(wifi, "tool", lambda name: "/usr/bin/nmcli")
+    monkeypatch.setattr(wifi, "run", lambda argv, timeout=8: (0, sample, ""))
+    wifi.set_cache_dir(tmp_path)
+    (tmp_path / wifi.LIVE_CACHE_NAME).write_text(json.dumps({
+        "updated": time.time() - wifi.LIVE_CACHE_TTL - 5,
+        "iface": "wlan0",
+        "networks": [{"ssid": "Old", "bssid": "02:aa:bb:cc:dd:ee",
+                      "signal": 44, "channel": "1", "security": "WPA3"}],
+    }), encoding="utf-8")
+
+    rows = wifi.cached_networks()
+    assert [row.ssid for row in rows] == ["plain"]
+
+
+def test_scanner_persists_live_snapshot(tmp_path, monkeypatch):
+    from cinder.hardware import wifi
+
+    one = ("BSS 02:11:22:33:44:55(on wlan0)\n"
+           "\tfreq: 2437.0\n\tsignal: -50.00 dBm\n\tSSID: FIRST\n"
+           "\tDS Parameter set: channel 6\n\tRSN:\t * Version: 1\n")
+    monkeypatch.setattr(wifi, "run", lambda argv, timeout=8.0, input_text=None: (0, one, ""))
+    monkeypatch.setattr(wifi, "tool", lambda name: "/usr/bin/iw")
+    monkeypatch.setattr(wifi, "interfaces", lambda: ["wlan0"])
+    wifi.set_cache_dir(tmp_path)
+
+    scanner = wifi.WifiScanner(dwell=0.01, scan_timeout=1)
+    scanner.start()
+    deadline = time.monotonic() + 3.0
+    while time.monotonic() < deadline and scanner.cycles < 1:
+        time.sleep(0.02)
+    scanner.stop()
+
+    iface, rows = wifi._live_snapshot()
+    assert iface == "wlan0"
+    assert [(row.ssid, row.bssid) for row in rows] == [("FIRST", "02:11:22:33:44:55")]
 
 
 def test_scanner_accumulates_networks_across_cycles(monkeypatch):

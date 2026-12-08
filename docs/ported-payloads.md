@@ -40,6 +40,10 @@ These are active, authorized-testing payloads. They inherit Cinder's manifest,
 dry-run, timeout, confirmation and logging model. Review the upstream source
 and use them only on systems you own or have written permission to test.
 
+ZillaScan uses the external `zillascan` CLI when it is installed. On images
+without it, the payload falls back to the standard local recon tools (`dig`,
+`whois`, `nmap`, `whatweb`, `curl`, `nuclei`), selected by mode.
+
 ### GITGREP
 
 Read-only secret hunter for GitHub users, organisations, single repositories,

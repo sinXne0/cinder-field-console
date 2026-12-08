@@ -110,6 +110,21 @@ def test_payload_target_context_propagates_to_sdk(tmp_path, monkeypatch):
     assert cinder_api.target_value("missing", "fallback") == "fallback"
 
 
+def test_cinder_api_wifi_networks_reads_shared_cache(monkeypatch):
+    from cinder.payloads import cinder_api
+
+    monkeypatch.setattr(wifi, "cached_networks", lambda iface=None: [
+        wifi.WifiNetwork("FIELD-LAB", "02:11:22:33:44:55", 82, "6", "WPA2", "*"),
+        wifi.WifiNetwork("guest", "02:de:ad:be:ef:01", 38, "1", "open"),
+    ])
+    assert cinder_api.wifi_networks() == [
+        {"in_use": "*", "ssid": "FIELD-LAB", "bssid": "02:11:22:33:44:55",
+         "signal": 82, "channel": "6", "security": "WPA2"},
+        {"in_use": "", "ssid": "guest", "bssid": "02:de:ad:be:ef:01",
+         "signal": 38, "channel": "1", "security": "open"},
+    ]
+
+
 def test_target_screen_shows_connected_clients(tmp_path):
     app = App(sim=True, data_dir=tmp_path / "data")
     try:

@@ -8,10 +8,13 @@ security and vendor OUI) and loops until the operator stops it.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from .capability import run, tool
 
@@ -43,6 +46,110 @@ def signal_bar(signal: int) -> str:
     if signal >= 25:
         return "\u2588\u2588\u2591\u2591"
     return "\u2588\u2591\u2591\u2591"
+
+
+#: The live scanner writes its last snapshot here so passive readers (target
+#: pickers, the Wi-Fi inventory payload, external processes) see the same APs
+#: without sending new probes.  NetworkManager's cache often stays empty when
+#: ``iw scan`` owns the radio, which made live results appear "missing".
+LIVE_CACHE_NAME = "wifi-live.json"
+LIVE_CACHE_TTL = 300.0
+LIVE_PERSIST_INTERVAL = 10.0
+
+_live_cache_path: Path | None = None
+_live_persist_lock = threading.Lock()
+_live_persist_at = 0.0
+
+
+def set_cache_dir(directory: str | Path | None) -> None:
+    """Choose where the live scan snapshot is written (``None`` disables it)."""
+    global _live_cache_path
+    _live_cache_path = (Path(directory) / LIVE_CACHE_NAME) if directory else None
+
+
+def _cache_path() -> Path | None:
+    global _live_cache_path
+    if _live_cache_path is None:
+        env = os.environ.get("CINDER_CACHE_DIR")
+        if env:
+            _live_cache_path = Path(env) / LIVE_CACHE_NAME
+    return _live_cache_path
+
+
+def _persist_live(iface: str, networks, force: bool = False) -> None:
+    """Write the current live scan result as a private, atomic JSON file."""
+    global _live_persist_at
+    path = _cache_path()
+    if path is None:
+        return
+    now = time.monotonic()
+    with _live_persist_lock:
+        if not force and now - _live_persist_at < LIVE_PERSIST_INTERVAL:
+            return
+        _live_persist_at = now
+    payload = {
+        "updated": time.time(),
+        "iface": iface or "",
+        "networks": [
+            {
+                "ssid": net.ssid,
+                "bssid": net.bssid,
+                "signal": net.signal,
+                "channel": net.channel,
+                "security": net.security,
+            }
+            for net in networks
+            if net.bssid
+        ],
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(payload, separators=(",", ":")),
+                       encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def _live_snapshot() -> tuple[str, list[WifiNetwork]]:
+    """Read a fresh live-scan snapshot, or return nothing when stale/missing."""
+    path = _cache_path()
+    if path is None:
+        return "", []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "", []
+    if not isinstance(data, dict):
+        return "", []
+    try:
+        age = time.time() - float(data.get("updated", 0))
+    except (TypeError, ValueError):
+        return "", []
+    if age < 0 or age > LIVE_CACHE_TTL:
+        return "", []
+    rows: list[WifiNetwork] = []
+    for item in data.get("networks", []):
+        if not isinstance(item, dict):
+            continue
+        try:
+            row = WifiNetwork(
+                str(item.get("ssid", "")),
+                str(item.get("bssid", "")),
+                int(item.get("signal", 0)),
+                str(item.get("channel", "")),
+                str(item.get("security", "")),
+            )
+        except (TypeError, ValueError):
+            continue
+        if row.bssid:
+            rows.append(row)
+    return str(data.get("iface", "")), rows
 
 
 def interfaces() -> list[str]:
@@ -102,7 +209,29 @@ def _parse_nmcli_networks(text: str) -> list[WifiNetwork]:
     return rows
 
 
-def cached_networks(iface: str | None = None) -> list[WifiNetwork]:
+def _merge_networks(*groups: list[WifiNetwork]) -> list[WifiNetwork]:
+    """Merge network lists by BSSID, keeping the strongest signal per AP."""
+    merged: dict[str, WifiNetwork] = {}
+    for group in groups:
+        for net in group:
+            key = net.bssid or f"{net.ssid}|{net.channel}"
+            existing = merged.get(key)
+            if existing is None:
+                merged[key] = net
+                continue
+            strongest = net if net.signal > existing.signal else existing
+            merged[key] = WifiNetwork(
+                strongest.ssid or existing.ssid or net.ssid,
+                existing.bssid or net.bssid,
+                strongest.signal,
+                strongest.channel or existing.channel or net.channel,
+                strongest.security or existing.security or net.security,
+                net.in_use or existing.in_use,
+            )
+    return sorted(merged.values(), key=lambda n: n.signal, reverse=True)
+
+
+def _nmcli_cached(iface: str | None = None) -> list[WifiNetwork]:
     if tool("nmcli") is None:
         return []
     argv = ["nmcli", "-t", "-f", "IN-USE,SSID,BSSID,SIGNAL,CHAN,SECURITY", "dev", "wifi", "list",
@@ -113,6 +242,21 @@ def cached_networks(iface: str | None = None) -> list[WifiNetwork]:
     if rc != 0:
         return []
     return _parse_nmcli_networks(out)
+
+
+def cached_networks(iface: str | None = None) -> list[WifiNetwork]:
+    """Cached APs from NetworkManager plus a fresh live-scan snapshot.
+
+    NetworkManager's cache is often empty while ``iw scan`` owns the radio, so
+    a live scan never reached passive readers such as target pickers or the
+    Wi-Fi inventory payload.  Merging the persisted snapshot fixes that without
+    sending a new probe.
+    """
+    rows = _nmcli_cached(iface)
+    live_iface, live_rows = _live_snapshot()
+    if live_rows and (not iface or not live_iface or live_iface == iface):
+        rows = _merge_networks(rows, live_rows)
+    return rows
 
 
 def scan_networks(iface: str | None = None) -> list[WifiNetwork]:
@@ -471,6 +615,7 @@ class WifiScanner:
         if self._thread is not None:
             self._thread.join(timeout=6.0)
         self._thread = None
+        self._persist(force=True)
 
     def elapsed(self) -> float:
         return time.monotonic() - self.started_at if self.started_at else 0.0
@@ -479,6 +624,15 @@ class WifiScanner:
         with self._lock:
             nets = sorted(self._networks.values(), key=lambda n: n.signal, reverse=True)
             return self.revision, self.cycles, list(nets)
+
+    def _persist(self, force: bool = False) -> None:
+        """Share the live result with passive readers through the cache file."""
+        with self._lock:
+            nets = [
+                WifiNetwork(n.ssid, n.bssid, n.signal, n.channel, n.security)
+                for n in self._networks.values()
+            ]
+        _persist_live(self.iface, nets, force=force)
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -532,6 +686,7 @@ class WifiScanner:
                         del self._networks[k]
                     self.cycles += 1
                     self.revision += 1
+                self._persist()
                 self.last_error = ""
             else:
                 self.last_error = (err or out).strip()[:160] or f"exit {rc}"
