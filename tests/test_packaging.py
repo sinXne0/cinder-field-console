@@ -21,6 +21,19 @@ def test_service_does_not_disable_bytecode():
     assert "PYTHONDONTWRITEBYTECODE" not in text
 
 
+def test_service_keeps_the_console_and_recovers():
+    text = (ROOT / "packaging" / "cinder.service").read_text(encoding="utf-8")
+    script = ROOT / "bin" / "claim-console"
+    assert "ExecStartPre=-/opt/cinder/bin/claim-console" in text
+    assert "Restart=always" in text
+    assert "StartLimitIntervalSec=0" in text
+    assert script.is_file()
+    assert os.access(script, os.X_OK)
+    body = script.read_text(encoding="utf-8")
+    assert "mask --now" in body
+    assert "getty@tty1.service" in body
+
+
 def test_release_manifest_uses_the_version_build_date():
     script = (ROOT / "tools" / "make-release.sh").read_text(encoding="utf-8")
     version = (ROOT / "cinder" / "version.py").read_text(encoding="utf-8")

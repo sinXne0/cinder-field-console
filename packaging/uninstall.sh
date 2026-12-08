@@ -26,5 +26,11 @@ else
     echo "kept /var/lib/cinder and /var/log/cinder (use --purge to remove)"
 fi
 
+for dm in lightdm gdm3 sddm xdm display-manager; do
+    systemctl unmask "$dm.service" 2>/dev/null || true
+done
+systemctl unmask getty@tty1.service 2>/dev/null || true
+
 echo "CINDER removed. Re-enable your display manager if needed:"
+echo "  systemctl unmask lightdm display-manager"
 echo "  systemctl enable --now lightdm"

@@ -243,7 +243,7 @@ Static check:
 | `tests/test_loot.py` | 7 | Loot listing/summary scoping, text/binary preview, outside/symlink refusal, guarded delete, loot screen and System entry |
 | `tests/test_background.py` | 6 | ARASAKA rain pixels, background toggle, 5 fps active, idle slowdown, low-battery/reduced-motion freeze and static caching |
 | `tests/test_wifiscan.py` | 2 | Shared scanner per interface and owner reference counting |
-| `tests/test_packaging.py` | 10 | Tune/post-update scripts executable, bytecode enabled, log-retention cap, no CPU-governor changes, 88XXau driver preference, packaged Kali XFCE/ZeroDesk setup, first-boot Wi-Fi portal, and releasing the build date from `version.py` |
+| `tests/test_packaging.py` | 11 | Tune/post-update scripts executable, bytecode enabled, log-retention cap, no CPU-governor changes, 88XXau driver preference, packaged Kali XFCE/ZeroDesk setup, first-boot Wi-Fi portal, console-claim/display-manager masking, and releasing the build date from `version.py` |
 | `tests/test_privacy.py` | 18 | IP/MAC/SSID masking, domain and labelled-host masking, filename exclusions, hostname toggle, operator-entered SSIDs, settings toggles, web-UI auto-blur and the visible PRIVACY ON indicator |
 | `tests/test_setup_wizard.py` | 8 | PBKDF2 compatibility with the web UI, atomic settings writes, SSH-key and timezone validation, update comparison, privacy defaults and the rendered setup page |
 | `tests/test_lab_mode.py` | 1 | The virtual-device lab guard blocks actions that would transmit or change host hardware |

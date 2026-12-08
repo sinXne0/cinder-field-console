@@ -1,0 +1,22 @@
+#!/bin/sh
+# Keep the CardputerZero panel on CINDER.
+#
+# A desktop manager or getty on tty1 will take the framebuffer away from the
+# console.  This runs before Cinder starts, masks the display managers and
+# frees tty1.  Failures are harmless: Cinder still starts and reports them in
+# the journal.
+set -u
+
+for unit in display-manager.service lightdm.service gdm3.service \
+            sddm.service xdm.service; do
+    timeout 5 systemctl mask --now "$unit" >/dev/null 2>&1 || true
+done
+
+timeout 5 systemctl disable --now getty@tty1.service >/dev/null 2>&1 || true
+
+# Make sure the panel VT is the active one and the kernel cursor does not draw
+# over the framebuffer.  Display itself unblanks the panel.
+chvt 1 >/dev/null 2>&1 || true
+printf '0' > /sys/class/graphics/fbcon/cursor_blink 2>/dev/null || true
+
+exit 0

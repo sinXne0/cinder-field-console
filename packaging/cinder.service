@@ -6,6 +6,9 @@ Wants=systemd-udev-settle.service
 Conflicts=display-manager.service
 Before=display-manager.service
 ConditionPathExists=/dev/fb0
+# A console device should recover from a transient crash instead of leaving
+# tty1 dead.  systemctl stop still stops it.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -13,13 +16,14 @@ User=root
 WorkingDirectory=/opt/cinder
 Environment=CINDER_INSTALLED=1
 Environment=PYTHONUNBUFFERED=1
+ExecStartPre=-/opt/cinder/bin/claim-console
 ExecStart=/usr/bin/python3 -m cinder
 # ZeroDesk's Linux Desktop needs a headless Kali XFCE Wayland session.  Start
 # the idempotent setup outside Cinder's cgroup so a slow package install can
 # never delay or kill the console.  The leading '-' makes failure harmless.
 ExecStartPost=-/usr/bin/systemd-run --unit=cinder-kali-desktop-setup --collect --no-block /opt/cinder/packaging/kali-desktop.sh
 ExecStopPost=/opt/cinder/bin/panic-stop
-Restart=on-failure
+Restart=always
 RestartSec=2
 KillMode=control-group
 TTYPath=/dev/tty1

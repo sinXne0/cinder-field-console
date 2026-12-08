@@ -28,6 +28,32 @@ sudo systemctl stop lightdm
 sudo systemctl start cinder
 ```
 
+## Cinder shows briefly then returns to the console
+
+That means the Cinder process exited, or a display manager/getty claimed tty1.
+Check both:
+
+```sh
+systemctl status cinder --no-pager -l
+journalctl -u cinder -b --no-pager | tail -80
+systemctl status display-manager lightdm gdm3 sddm --no-pager
+```
+
+A display manager must not be enabled on a dedicated console:
+
+```sh
+sudo systemctl mask --now display-manager.service lightdm.service \
+    gdm3.service sddm.service xdm.service
+sudo systemctl mask --now getty@tty1.service
+sudo systemctl enable --now cinder.service
+```
+
+If `journalctl` shows a Python traceback, the service is restarting after a
+crash and the traceback is the real cause. If it shows a clean exit (`status=0`),
+check for a stuck `Ctrl+Q`/keyboard event or another process stopping the unit.
+Cinder 0.42.1 runs `bin/claim-console` before startup, masks those units and
+restarts on either a crash or a clean exit.
+
 ## The panel is black but the backlight is on
 
 This is the signature of a **powered-down framebuffer**, not a dead panel. The

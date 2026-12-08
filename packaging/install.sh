@@ -83,17 +83,19 @@ install -m 0644 "$ROOT/packaging/cinder.service" /etc/systemd/system/cinder.serv
 install -m 0644 "$ROOT/packaging/cinder-setup.service" \
     /etc/systemd/system/cinder-setup.service
 
-# A desktop compositor would fight CINDER for the framebuffer.
+# A desktop compositor would fight CINDER for the framebuffer.  Mask the units
+# as well as disabling them so a package update cannot re-enable a desktop and
+# silently steal tty1.
 if [ -L /etc/systemd/system/display-manager.service ] || \
    [ -e /etc/systemd/system/display-manager.service ]; then
-    echo "==> disabling desktop display manager"
-    systemctl disable --now display-manager.service 2>/dev/null || true
+    echo "==> masking desktop display manager"
+    systemctl mask --now display-manager.service 2>/dev/null || true
 fi
 for dm in lightdm gdm3 sddm xdm; do
-    systemctl disable --now "$dm.service" 2>/dev/null || true
+    systemctl mask --now "$dm.service" 2>/dev/null || true
 done
 # tty1 belongs to CINDER now.
-systemctl disable getty@tty1.service 2>/dev/null || true
+systemctl mask --now getty@tty1.service 2>/dev/null || true
 
 systemctl daemon-reload
 systemctl enable cinder.service

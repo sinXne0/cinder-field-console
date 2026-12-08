@@ -36,7 +36,7 @@ The installer:
 1. copies the app to `/opt/cinder`;
 2. creates `/var/lib/cinder` and `/var/log/cinder`;
 3. installs `/etc/systemd/system/cinder.service`;
-4. disables the desktop display manager and `getty@tty1`;
+4. masks the desktop display manager and `getty@tty1`;
 5. enables `cinder.service` on tty1;
 6. when ZeroDesk is installed, prepares the headless Kali XFCE Wayland desktop
    (`kali-desktop.service`) used by ZeroDesk's Linux Desktop window.
@@ -60,6 +60,7 @@ sudo systemctl disable cinder
 Re-enable the desktop if you need it:
 
 ```sh
+sudo systemctl unmask lightdm display-manager
 sudo systemctl enable --now lightdm
 ```
 

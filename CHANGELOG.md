@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.42.1 — 2026-12-08
+
+### Fixed
+
+- **Cinder no longer disappears when a display manager or getty claims tty1.**
+  `cinder.service` now runs `bin/claim-console` before Cinder starts. It masks
+  `display-manager`, LightDM, GDM, SDDM and XDM, disables `getty@tty1`, selects
+  VT 1 and stops the fbcon cursor from drawing over the panel. `install.sh`
+  masks those units as well, so a package update cannot silently re-enable a
+  desktop.
+- **Transient crashes no longer leave a dead panel.** `cinder.service` uses
+  `Restart=always` with no start limit. A clean exit (for example a stray
+  `Ctrl+Q`) or a crash is retried after two seconds; `systemctl stop cinder`
+  still stops it deliberately.
+
+### Tests
+
+- Added a packaging test for the console-claim script, display-manager masks
+  and the always-restart policy.
+
 ## 0.42.0 — 2026-12-07
 
 ### Added
