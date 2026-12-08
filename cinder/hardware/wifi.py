@@ -294,6 +294,68 @@ def rescan(iface: str | None = None) -> tuple[bool, str]:
     return False, (err or out).strip() or f"exit {rc}"
 
 
+def managed_iface() -> str:
+    """Return the best NetworkManager-managed Wi-Fi interface, if any."""
+    rc, out, _ = run(["nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device", "status"],
+                     timeout=4)
+    if rc == 0:
+        candidates: list[tuple[int, str]] = []
+        for line in out.splitlines():
+            parts = line.split(":", 2)
+            if len(parts) != 3 or parts[1] != "wifi":
+                continue
+            device, _kind, state = parts
+            if state == "unmanaged":
+                continue
+            rank = 0 if state == "connected" else 1 if state == "disconnected" else 2
+            candidates.append((rank, device))
+        if candidates:
+            candidates.sort()
+            return candidates[0][1]
+    rows = interfaces()
+    return rows[0] if rows else ""
+
+
+def current_connection() -> str:
+    """Return the active Wi-Fi SSID, or an empty string when not associated."""
+    rc, out, _ = run(["nmcli", "-t", "-f", "ACTIVE,SSID", "device", "wifi", "list"],
+                     timeout=5)
+    if rc == 0:
+        for line in out.splitlines():
+            fields = _nmcli_split(line)
+            if len(fields) >= 2 and fields[0] == "yes":
+                return fields[1]
+    return ""
+
+
+def connect_network(ssid: str, password: str = "",
+                    iface: str | None = None) -> tuple[bool, str]:
+    """Join a Wi-Fi network with NetworkManager.
+
+    This is the managed-mode provisioning path.  It works with the internal
+    radio and with USB adapters that NetworkManager controls; it never puts the
+    adapter into monitor mode.
+    """
+    if tool("nmcli") is None:
+        return False, "nmcli is not installed"
+    name = str(ssid or "").strip()
+    if not name:
+        return False, "SSID cannot be empty"
+    if len(name) > 32:
+        return False, "SSID must be 32 characters or fewer"
+    device = iface or managed_iface()
+    if not device:
+        return False, "no NetworkManager-managed Wi-Fi interface"
+    argv = ["nmcli", "device", "wifi", "connect", name, "ifname", device]
+    if password:
+        argv += ["password", str(password)]
+    rc, out, err = run(argv, timeout=60)
+    if rc == 0:
+        return True, f"connected to {name}"
+    detail = (err or out).strip().splitlines()
+    return False, (detail[-1] if detail else f"nmcli exited {rc}")[:160]
+
+
 def diagnostics(iface: str | None = None) -> list[str]:
     if tool("nmcli") is None:
         return ["!nmcli is not installed"]

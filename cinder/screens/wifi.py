@@ -29,7 +29,14 @@ class WifiScreen(ListScreen):
         portal_summary = "captive portal + creds"
         if portal_status == "degraded":
             portal_summary = portal_detail
+        link = wifi.current_connection() if not self.app.radio_sim else ""
+        if link:
+            self.subtitle = f"Connected to {link}. Live scan, payloads, SCALPEL and Wi-Fi Ops."
+        else:
+            self.subtitle = "No Wi-Fi link. Connect to a network or use the live scan."
         items = [
+            MenuItem("Connect to network", link or "join Wi-Fi and enter password",
+                     status="available", icon="wifi"),
             MenuItem("Live scan", "scan until you stop", status="available", icon="wifi",
                      meta={"active": True}),
             MenuItem("Saved networks", f"{cached} seen", status="available", icon="logs"),
@@ -64,7 +71,9 @@ class WifiScreen(ListScreen):
         self.app.invalidate()
 
     def on_activate(self, item: MenuItem) -> None:
-        if item.label == "Live scan":
+        if item.label == "Connect to network":
+            self.app.push(WifiConnectScreen(self.app))
+        elif item.label == "Live scan":
             self.app.require_active("", "Start a live Wi-Fi scan (transmits probe requests "
                                     "until you stop it).", self._continuous)
         elif item.label == "Saved networks":
@@ -169,6 +178,128 @@ class NetworkListScreen(ListScreen):
 
     def hints(self):
         return [("up/down", "Move"), ("enter", "Payloads"), ("r", "Refresh"), ("esc", "Back")]
+
+
+class WifiConnectScreen(ListScreen):
+    """Join a Wi-Fi network from the device using NetworkManager."""
+
+    title = "Connect to Wi-Fi"
+    breadcrumb = "Wi-Fi / Connect"
+    empty_text = "No networks in the cache. Press r to rescan."
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        link = "" if self.app.radio_sim else wifi.current_connection()
+        self.subtitle = (f"Connected to {link}." if link else
+                         "Pick a network or enter an SSID. Saved by NetworkManager.")
+        rows = wifi.sim_networks() if self.app.radio_sim else wifi.cached_networks()
+        items = [
+            MenuItem("Scan for networks", "active probe, refreshes this list",
+                     status="unavailable" if self.app.radio_sim else "available",
+                     enabled=not self.app.radio_sim, reason="virtual device",
+                     icon="ir", meta={"active": True}, data={"scan": True}),
+            MenuItem("Enter network name", "hidden SSID or not in the list",
+                     status="available", icon="code", data={"manual": True}),
+        ]
+        seen: set[str] = set()
+        for row in rows:
+            name = row.ssid.strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            security = row.security or "open"
+            detail = f"{row.signal}% · ch{row.channel} · {security}"
+            items.append(MenuItem(name, detail,
+                                  status="connected" if row.in_use == "*" else "available",
+                                  icon="wifi", data=row))
+        if self.app.radio_sim:
+            self.subtitle = "Virtual device: network changes are disabled."
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        data = item.data
+        if isinstance(data, dict) and data.get("scan"):
+            self.app.require_active(
+                "", "Send probe requests to refresh the Wi-Fi network list.",
+                self._scan)
+            return
+        if isinstance(data, dict) and data.get("manual"):
+            self.app.prompt("Connect to Wi-Fi", "Network name (SSID)", "",
+                            self._manual_ssid, max_len=32)
+            return
+        if data is None:
+            return
+        self._start_join(data.ssid, _open_network(data.security))
+
+    def _scan(self) -> None:
+        def work(job):
+            ok, message = wifi.rescan()
+            job.log(("+ " if ok else "!") + message)
+            job.progress(1.0, "done")
+            return ok, message
+
+        self.start("Wi-Fi scan", work, on_done=self._scanned, timeout=25)
+
+    def _scanned(self, result) -> None:
+        ok, message = result if isinstance(result, tuple) else (bool(result), "")
+        self.app.toast("networks refreshed" if ok else "scan failed: " + message[:40])
+        self.refresh()
+        self.app.invalidate()
+
+    def _manual_ssid(self, text: str) -> None:
+        ssid = text.strip()
+        if not ssid:
+            self.app.toast("SSID cannot be empty")
+            return
+        self.app.prompt("Connect to Wi-Fi", "Password (blank if open)", "",
+                        lambda password: self._join(ssid, password),
+                        secret=True, max_len=63)
+
+    def _start_join(self, ssid: str, open_network: bool) -> None:
+        name = str(ssid or "").strip()
+        if not name:
+            self.app.toast("SSID cannot be empty")
+            return
+        if self.app.radio_sim:
+            self.app.toast("virtual device: network changes disabled")
+            return
+        if open_network:
+            self._join(name, "")
+            return
+        self.app.prompt("Connect to Wi-Fi", f"Password for {name}", "",
+                        lambda password: self._join(name, password) if password
+                        else self.app.toast("password required for this network"),
+                        secret=True, max_len=63)
+
+    def _join(self, ssid: str, password: str) -> None:
+        def work(job):
+            ok, message = wifi.connect_network(ssid, password)
+            job.log(("+ " if ok else "!") + message)
+            job.progress(1.0, "done")
+            return ok, message
+
+        self.start("Wi-Fi connect", work, on_done=self._joined, timeout=75)
+
+    def _joined(self, result) -> None:
+        ok, message = result if isinstance(result, tuple) else (bool(result), "")
+        if ok:
+            self.app.toast(message or "connected")
+            self.app.back()
+            return
+        self.app.toast("failed: " + (message or "connection failed")[:48])
+        self.refresh()
+        self.app.invalidate()
+
+    def hints(self):
+        return [("up/down", "Move"), ("enter", "Connect"), ("r", "Refresh"),
+                ("esc", "Back")]
+
+
+def _open_network(security: str) -> bool:
+    value = (security or "").strip().lower()
+    return value in ("", "open", "--", "none")
 
 
 def _attack_ready(app) -> bool:

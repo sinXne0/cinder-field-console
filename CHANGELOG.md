@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.42.5 — 2026-12-08
+
+### Added
+
+- **Connect to Wi-Fi on the device.** **Wi-Fi → Connect to network** scans,
+  lists scanned and cached APs, asks for the passphrase (masked input) and joins
+  with NetworkManager. Hidden or unlisted networks can be entered by SSID. The
+  Wi-Fi screen now shows the active SSID in its subtitle, and the join action
+  reports the exact `nmcli` error when a connection fails. This is the
+  managed-mode path used to bring up internet for the Payload Hub and OTA
+  updates; active testing still uses the separate monitor-mode flows.
+
+### Tests
+
+- Added NetworkManager provisioning tests for interface selection, active SSID
+  parsing, passphrase/ifname arguments, open networks and error reporting.
+
 ## 0.42.4 — 2026-12-08
 
 ### Added
