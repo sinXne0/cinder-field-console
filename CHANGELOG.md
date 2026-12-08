@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.42.6 — 2026-12-08
+
+### Fixed
+
+- **Wi-Fi join frees the radio from the first-boot setup AP.** If the
+  **Cinder-Setup** access point is still saved or active, **Connect to network**
+  takes it down and deletes it before joining the selected network. A successful
+  join also writes `/var/lib/cinder/.provisioned`, so the setup portal does not
+  start again on the next boot.
+
 ## 0.42.5 — 2026-12-08
 
 ### Added

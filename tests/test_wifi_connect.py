@@ -50,6 +50,8 @@ def test_connect_network_passes_ssid_password_and_iface(monkeypatch):
 
     def fake_run(argv, timeout=0):
         calls.append(argv)
+        if argv[:3] == ["nmcli", "-t", "-f"]:
+            return 0, "Cinder-Setup\n", ""
         return 0, "Device 'wlan0' successfully activated", ""
 
     monkeypatch.setattr(wifi, "tool", lambda name: "/usr/bin/nmcli")
@@ -57,7 +59,9 @@ def test_connect_network_passes_ssid_password_and_iface(monkeypatch):
     ok, message = wifi.connect_network("FIELD-LAB", "hunter2", iface="wlan0")
     assert ok is True
     assert "FIELD-LAB" in message
-    assert calls[0] == [
+    assert ["nmcli", "connection", "down", "Cinder-Setup"] in calls
+    assert ["nmcli", "connection", "delete", "Cinder-Setup"] in calls
+    assert calls[-1] == [
         "nmcli", "device", "wifi", "connect", "FIELD-LAB",
         "ifname", "wlan0", "password", "hunter2",
     ]
@@ -68,17 +72,21 @@ def test_connect_network_omits_password_for_open_network(monkeypatch):
 
     def fake_run(argv, timeout=0):
         calls.append(argv)
+        if argv[:3] == ["nmcli", "-t", "-f"]:
+            return 0, "", ""
         return 0, "activated", ""
 
     monkeypatch.setattr(wifi, "tool", lambda name: "/usr/bin/nmcli")
     monkeypatch.setattr(wifi, "run", fake_run)
     ok, _message = wifi.connect_network("guest-open", iface="wlan0")
     assert ok is True
-    assert "password" not in calls[0]
+    assert "password" not in calls[-1]
 
 
 def test_connect_network_reports_nmcli_failure(monkeypatch):
     def fake_run(argv, timeout=0):
+        if argv[:3] == ["nmcli", "-t", "-f"]:
+            return 0, "", ""
         return 4, "", "Error: Connection activation failed.\nSecrets were required."
 
     monkeypatch.setattr(wifi, "tool", lambda name: "/usr/bin/nmcli")

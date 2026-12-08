@@ -328,6 +328,19 @@ def current_connection() -> str:
     return ""
 
 
+def _clear_setup_ap() -> None:
+    """Drop the first-boot Cinder-Setup AP so the radio can join a client AP."""
+    rc, out, _ = run(["nmcli", "-t", "-f", "NAME", "connection", "show"],
+                     timeout=5)
+    if rc != 0:
+        return
+    names = {_nmcli_split(line)[0] for line in out.splitlines() if line}
+    if "Cinder-Setup" not in names:
+        return
+    run(["nmcli", "connection", "down", "Cinder-Setup"], timeout=20)
+    run(["nmcli", "connection", "delete", "Cinder-Setup"], timeout=20)
+
+
 def connect_network(ssid: str, password: str = "",
                     iface: str | None = None) -> tuple[bool, str]:
     """Join a Wi-Fi network with NetworkManager.
@@ -346,6 +359,7 @@ def connect_network(ssid: str, password: str = "",
     device = iface or managed_iface()
     if not device:
         return False, "no NetworkManager-managed Wi-Fi interface"
+    _clear_setup_ap()
     argv = ["nmcli", "device", "wifi", "connect", name, "ifname", device]
     if password:
         argv += ["password", str(password)]

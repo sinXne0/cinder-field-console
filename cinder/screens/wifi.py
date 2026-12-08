@@ -285,6 +285,10 @@ class WifiConnectScreen(ListScreen):
     def _joined(self, result) -> None:
         ok, message = result if isinstance(result, tuple) else (bool(result), "")
         if ok:
+            try:
+                (self.app.paths.data / ".provisioned").touch()
+            except OSError:
+                pass
             self.app.toast(message or "connected")
             self.app.back()
             return
