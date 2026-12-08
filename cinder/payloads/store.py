@@ -15,6 +15,8 @@ from ..config import Paths
 ID_RE = re.compile(r"^[a-z][a-z0-9-]{1,47}$")
 REQUIRED = ("id", "name", "version", "description", "risk")
 RISKS = ("passive", "active")
+#: Hub scopes gate the SDK helpers a signed payload may use.
+SCOPES = ("radio", "net", "fs")
 
 #: Where operator-installed tools usually live.  The root service PATH is
 #: minimal, so a CLI installed for ``kali`` under ``~/.local/bin`` looked
@@ -49,6 +51,38 @@ def find_tool(name: str) -> str | None:
     return shutil.which(name, path=tool_path())
 
 
+def validate_manifest(manifest: dict, directory: Path | None = None) -> list[str]:
+    """Return manifest problems shared by local payloads and the Hub."""
+    if not isinstance(manifest, dict):
+        return ["manifest must be a JSON object"]
+    problems = []
+    for key in REQUIRED:
+        if key not in manifest:
+            problems.append(f"missing key: {key}")
+    if not ID_RE.match(str(manifest.get("id", ""))):
+        problems.append("id must be lowercase letters, digits and hyphens")
+    if manifest.get("risk") not in RISKS:
+        problems.append("risk must be passive or active")
+    targets = manifest.get("targets", [])
+    if not isinstance(targets, list) or any(not isinstance(v, str) for v in targets):
+        problems.append("targets must be a list of strings")
+    scopes = manifest.get("scopes")
+    if scopes is not None:
+        if not isinstance(scopes, list) or any(not isinstance(v, str) for v in scopes):
+            problems.append("scopes must be a list of strings")
+        else:
+            unknown = [name for name in scopes if name not in SCOPES]
+            if unknown:
+                problems.append("unknown scope: " + ", ".join(unknown))
+    if not isinstance(manifest.get("version", ""), str):
+        problems.append("version must be a string")
+    if directory is not None:
+        entry = directory / str(manifest.get("entry", "main.py"))
+        if not entry.exists():
+            problems.append(f"missing entry: {entry.name}")
+    return problems
+
+
 @dataclass
 class Payload:
     path: Path
@@ -57,6 +91,7 @@ class Payload:
     error: str = ""
     builtin: bool = False
     manifest_error: str = ""
+    hub_meta: dict | None = None
 
     @property
     def id(self) -> str:
@@ -106,6 +141,31 @@ class Payload:
         return [str(v) for v in value] if isinstance(value, list) else []
 
     @property
+    def scopes(self) -> list[str]:
+        """SDK capability scopes granted to this payload.
+
+        Hub installs keep the signed scopes in ``hub-meta.json`` so a payload
+        cannot widen its own grant by editing its manifest.
+        """
+        value = self.manifest.get("scopes")
+        if isinstance(value, list) and value:
+            return [str(v) for v in value]
+        meta = self.hub_meta or {}
+        value = meta.get("scopes")
+        return [str(v) for v in value] if isinstance(value, list) else []
+
+    @property
+    def hub(self) -> bool:
+        return bool(self.hub_meta) or self.manifest.get("hub") is True
+
+    @property
+    def managed_scopes(self) -> list[str] | None:
+        """Scopes to enforce, or ``None`` for an unrestricted local payload."""
+        if self.hub or isinstance(self.manifest.get("scopes"), list):
+            return self.scopes
+        return None
+
+    @property
     def valid(self) -> bool:
         return not self.error and not self.manifest_error
 
@@ -121,7 +181,8 @@ class PayloadStore:
                               (self.paths.payloads_user, False)):
             if not root.exists():
                 continue
-            for directory in sorted(p for p in root.iterdir() if p.is_dir()):
+            for directory in sorted(p for p in root.iterdir()
+                                    if p.is_dir() and not p.name.startswith(".")):
                 payload = self._load(directory, builtin)
                 # user payloads override same-id built-ins
                 if payload.id in rows and builtin:
@@ -141,6 +202,14 @@ class PayloadStore:
                 raise ValueError("manifest must be a JSON object")
         except (OSError, ValueError) as exc:
             return Payload(directory, {}, builtin=builtin, error="", manifest_error=str(exc))
+        hub_meta = None
+        if not builtin:
+            try:
+                meta = json.loads((directory / "hub-meta.json").read_text(encoding="utf-8"))
+                hub_meta = meta if isinstance(meta, dict) else None
+            except (OSError, ValueError):
+                hub_meta = None
+        problems = validate_manifest(manifest, directory)
         source_path = directory / str(manifest.get("entry", "main.py"))
         source = ""
         error = ""
@@ -148,28 +217,15 @@ class PayloadStore:
             source = source_path.read_text(encoding="utf-8")
         except OSError:
             error = f"entry file missing: {source_path.name}"
-        return Payload(directory, manifest, source, error, builtin)
+        return Payload(directory, manifest, source, error, builtin,
+                       "; ".join(problems), hub_meta)
 
     def validate(self, directory: Path) -> list[str]:
         try:
             manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             return [str(exc)]
-        problems = []
-        for key in REQUIRED:
-            if key not in manifest:
-                problems.append(f"missing key: {key}")
-        if not ID_RE.match(str(manifest.get("id", ""))):
-            problems.append("id must be lowercase letters, digits and hyphens")
-        if manifest.get("risk") not in RISKS:
-            problems.append("risk must be passive or active")
-        targets = manifest.get("targets", [])
-        if not isinstance(targets, list) or any(not isinstance(v, str) for v in targets):
-            problems.append("targets must be a list of strings")
-        entry = directory / str(manifest.get("entry", "main.py"))
-        if not entry.exists():
-            problems.append(f"missing entry: {entry.name}")
-        return problems
+        return validate_manifest(manifest, directory)
 
     def create(self, name: str, risk: str = "passive") -> tuple[Payload | None, str]:
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")

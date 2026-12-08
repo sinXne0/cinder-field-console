@@ -84,6 +84,8 @@ class PayloadsScreen(ListScreen):
             key, _title, _icon = group_for(payload.category)
             grouped.setdefault(key, []).append(payload)
         items = [
+            MenuItem("Payload Hub", "signed catalog · versions + scopes",
+                     status="available", icon="net", data={"hub": True}),
             MenuItem("BadUSB / Ducky scripts", f"{len(scripts)} scripts",
                      status="available", icon="usb", data={"badusb": True}),
         ]
@@ -128,6 +130,10 @@ class PayloadsScreen(ListScreen):
         self.refresh()
 
     def on_activate(self, item: MenuItem) -> None:
+        if isinstance(item.data, dict) and item.data.get("hub"):
+            from .payload_hub import PayloadHubScreen
+            self.app.push(PayloadHubScreen(self.app))
+            return
         if isinstance(item.data, dict) and item.data.get("badusb"):
             from .badusb import BadUSBScreen
             self.app.push(BadUSBScreen(self.app))

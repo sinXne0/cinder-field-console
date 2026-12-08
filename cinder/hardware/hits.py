@@ -46,8 +46,9 @@ USERINFO_RE = re.compile(r"(?P<scheme>[a-z][a-z0-9+.-]*)://"
 
 PORTS = {
     21: "ftp", 23: "telnet", 25: "smtp", 80: "http", 110: "pop3",
-    143: "imap", 389: "ldap", 443: "https", 587: "smtp", 8080: "http",
-    8443: "https",
+    143: "imap", 161: "snmp", 162: "snmp", 194: "irc", 389: "ldap",
+    443: "https", 587: "smtp", 3128: "http", 6667: "irc", 6697: "irc",
+    8000: "http", 8080: "http", 8443: "https",
 }
 
 
@@ -143,6 +144,22 @@ def parse(lines, target: str = "") -> Hits:
     for raw in lines:
         line = _clean(raw)
         if not line:
+            continue
+        if line.startswith("[cred]"):
+            try:
+                data = json.loads(line[6:].strip())
+            except ValueError:
+                continue
+            if not isinstance(data, dict):
+                continue
+            try:
+                port = int(data.get("port", 0) or 0)
+            except (TypeError, ValueError):
+                port = 0
+            add_credential(
+                str(data.get("user", "")), str(data.get("password", "")),
+                str(data.get("protocol", "")), str(data.get("client", "")),
+                str(data.get("host", "")), port)
             continue
         match = CONN_RE.search(line)
         if match and "->" in line:

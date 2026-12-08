@@ -53,10 +53,16 @@ User payloads live in `/var/lib/cinder/payloads` on a device, or
 | `args` | no | list of `{name,label,default}` prompts |
 | `category` | no | free-form grouping label |
 | `targets` | no | list of target kinds, currently `wifi`; controls the target payload menu |
+| `scopes` | no | Hub capability scopes: `radio`, `net`, `fs`; omit for an unrestricted local payload |
 
 `risk: active` means the payload may transmit or change hardware. The UI asks
 the operator to confirm before every active run, and the SDK refuses active
 helpers in dry-run or without that confirmation.
+
+`scopes` is only enforced for payloads installed from the signed Payload Hub.
+A Hub payload calling a helper outside its signed grant raises `ScopeError`;
+built-in and operator-local payloads without `scopes` stay unrestricted. See
+[payload-hub.md](payload-hub.md) for the signing and trust model.
 
 ## Payload groups
 
@@ -87,6 +93,8 @@ The runner sets:
 | `CINDER_DRY_RUN` | `1` in dry-run, else `0` |
 | `CINDER_ALLOW_ACTIVE` | `1` only after explicit confirmation |
 | `CINDER_SCOPE_JSON` | `{"enabled": bool, "allow": ["CIDR", …]}` |
+| `CINDER_SCOPES` | signed Hub scopes (`radio`, `net`, `fs`); absent for local payloads |
+| `CINDER_HUB` | `1` when installed from the signed Hub |
 | `CINDER_DATA_DIR` | private writable directory for this payload |
 | `CINDER_ARGS` | JSON object of prompted arguments |
 | `CINDER_TARGET` | JSON context for a scanned target (SSID/BSSID/channel/security) |

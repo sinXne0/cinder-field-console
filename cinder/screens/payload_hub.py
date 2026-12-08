@@ -1,0 +1,291 @@
+"""Payload Hub: signed catalog, versioned installs and scope review."""
+
+from __future__ import annotations
+
+from ..config import save_settings
+from ..payloads import hub
+from ..ui.widgets import MenuItem
+from .base import ListScreen, TextScreen
+
+
+STATE_TEXT = {
+    "new": "available",
+    "update": "update available",
+    "older": "older than installed",
+    "installed": "installed",
+}
+ACTION_TEXT = {
+    "new": "Install",
+    "update": "Update",
+    "older": "Install older version",
+    "installed": "Reinstall",
+}
+
+
+def scope_text(entry: dict) -> str:
+    scopes = [str(value) for value in entry.get("scopes") or []]
+    return ", ".join(scopes) if scopes else "none"
+
+
+class PayloadHubScreen(ListScreen):
+    title = "Payload Hub"
+    breadcrumb = "Payloads / Hub"
+    subtitle = "Signed GitHub catalog; SHA-256 and OpenSSL checked before install."
+    empty_text = "No hub payloads."
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.entries: list[dict] = []
+        self.catalog: dict | None = None
+        self.loaded = False
+
+    def on_enter(self) -> None:
+        if not self.loaded and not self.loading:
+            self._load()
+
+    def _load(self) -> None:
+        if self.loading:
+            return
+
+        def work(job):
+            return hub.load_catalog(self.app.paths, self.app.settings, job)
+
+        self.start("Hub catalog", work, on_done=self._on_catalog, timeout=90)
+
+    def _on_catalog(self, catalog) -> None:
+        self.catalog = catalog
+        self.entries = list(catalog.get("payloads", [])) if catalog else []
+        self.loaded = bool(catalog)
+        self._build()
+
+    def refresh(self) -> None:
+        self._load()
+
+    def _build(self) -> None:
+        metas = hub.installed(self.app.paths)
+        rows = sorted(self.entries, key=lambda entry: str(entry.get("name", "")).lower())
+        items = []
+        for entry in rows:
+            state = hub.state_for(entry, metas)
+            detail = (f"v{entry.get('version', '?')} · {STATE_TEXT[state]} · "
+                      f"{entry.get('risk', '?')} · {scope_text(entry)}")
+            items.append(MenuItem(str(entry.get("name", entry.get("id", "?"))),
+                                  detail, status="available", icon="code",
+                                  data=entry, meta={"active": True}))
+        if self.catalog:
+            items.append(MenuItem("Catalog digest",
+                                  str(self.catalog.get("_sha256", ""))[:32],
+                                  status="available", icon="shield",
+                                  data={"digest": True}))
+        items.append(MenuItem("Refresh catalog", "fetch + verify again",
+                              status="available", icon="net",
+                              data={"refresh": True}))
+        items.append(MenuItem("Hub URL",
+                              hub.catalog_url(self.app.settings),
+                              status="available", icon="settings",
+                              data={"url": True}))
+        items.append(MenuItem("How signing works", "trust, hashes, scopes",
+                              status="available", icon="help",
+                              data={"help": True}))
+        self.set_items(items, keep=True)
+        if not self.loaded and not self.loading:
+            self.subtitle = "Catalog not loaded. Press r to retry."
+        else:
+            self.subtitle = (f"{len(self.entries)} payloads · signature "
+                             "verified before the list was shown.")
+
+    def on_activate(self, item: MenuItem) -> None:
+        data = item.data
+        if isinstance(data, dict) and data.get("refresh"):
+            self._load()
+        elif isinstance(data, dict) and data.get("url"):
+            self.app.prompt("Hub catalog URL", "Signed catalog.json URL",
+                            hub.catalog_url(self.app.settings), self._set_url,
+                            max_len=240)
+        elif isinstance(data, dict) and data.get("digest"):
+            catalog = self.catalog or {}
+            self.app.push(TextScreen(self.app, "Hub catalog digest", [
+                "# signed catalog",
+                f"sha256     {catalog.get('_sha256', '?')}",
+                f"source     {catalog.get('_url', '?')}",
+                f"payloads   {len(self.entries)}",
+                "",
+                "Verified with the bundled CINDER Hub",
+                f"public key: {hub.public_key_path()}",
+                "The signature covers the whole catalog,",
+                "including every version, scope and file hash.",
+            ], "Payloads / Hub / Digest"))
+        elif isinstance(data, dict) and data.get("help"):
+            self.app.push(TextScreen(self.app, "Hub signing", _SIGNING_TEXT,
+                                     "Payloads / Hub / Signing"))
+        elif isinstance(data, dict):
+            self.app.push(HubEntryScreen(self.app, data, self.catalog or {}))
+
+    def _set_url(self, text: str) -> None:
+        value = text.strip()
+        if value and not value.startswith(("https://", "http://")):
+            self.app.toast("use an http(s) catalog URL")
+            return
+        self.app.settings.payload_hub_url = value
+        save_settings(self.app.paths, self.app.settings)
+        self.loaded = False
+        self.entries = []
+        self._build()
+        self.app.toast("Hub URL saved")
+
+
+class HubEntryScreen(ListScreen):
+    title = "Hub payload"
+    breadcrumb = "Payloads / Hub / Detail"
+    key_hints = (("up/down", "Move"), ("enter", "Select"), ("esc", "Back"))
+
+    def __init__(self, app, entry: dict, catalog: dict):
+        super().__init__(app)
+        self.entry = entry
+        self.catalog = catalog
+        self.title = str(entry.get("name", entry.get("id", "Hub payload")))
+        self.subtitle = (f"v{entry.get('version', '?')} · "
+                         f"{entry.get('risk', '?')} · {scope_text(entry)}")
+        self._build()
+
+    def _build(self) -> None:
+        entry = self.entry
+        state = hub.state_for(entry, hub.installed(self.app.paths))
+        action = ACTION_TEXT[state]
+        detail = f"v{entry.get('version', '?')} · {STATE_TEXT[state]}"
+        items = [
+            MenuItem(action, detail, status="available", icon="power",
+                     meta={"active": entry.get("risk") == "active"}),
+            MenuItem("Scopes", scope_text(entry), status="available",
+                     icon="shield"),
+            MenuItem("Files", f"{len(entry.get('files') or [])} signed files",
+                     status="available", icon="logs"),
+            MenuItem("Signature", "catalog verified with OpenSSL",
+                     status="available", icon="shield"),
+            MenuItem("Details", str(entry.get("description", "")),
+                     status="available", icon="help"),
+        ]
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        if item.label in ACTION_TEXT.values():
+            self._install()
+        elif item.label == "Scopes":
+            self.app.push(TextScreen(self.app, "Hub scopes", [
+                f"# {self.entry.get('id', '?')}",
+                f"granted    {scope_text(self.entry)}",
+                "",
+                "radio  Wi-Fi and Bluetooth helpers",
+                "net    HTTP, TCP and TLS helpers",
+                "fs     confined payload data files",
+                "",
+                "A Hub payload that calls a helper outside",
+                "its grant receives a ScopeError. Local",
+                "payloads without scopes stay unrestricted.",
+            ], "Payloads / Hub / Scopes"))
+        elif item.label == "Files":
+            lines = [f"# {self.entry.get('id', '?')} files", ""]
+            for row in self.entry.get("files") or []:
+                lines.append(f"{row.get('path', '?')}")
+                lines.append(f"  {int(row.get('size') or 0)} bytes  "
+                             f"{str(row.get('sha256', ''))[:16]}")
+            lines += ["", "Every file is checked against the",
+                      "signed SHA-256 before it is written."]
+            self.app.push(TextScreen(self.app, "Hub files", lines,
+                                     "Payloads / Hub / Files"))
+        elif item.label == "Signature":
+            self.app.push(TextScreen(self.app, "Hub signature", [
+                "# verification",
+                "catalog    signature valid",
+                f"sha256     {self.catalog.get('_sha256', '?')}",
+                f"source     {self.catalog.get('_url', '?')}",
+                f"key        {hub.public_key_path()}",
+                "",
+                "openssl dgst -sha256 -verify",
+                "  cinder/data/hub-signing.pem",
+                "  -signature catalog.json.sig",
+                "  catalog.json",
+                "",
+                "A tampered catalog or file is refused",
+                "before anything is installed.",
+            ], "Payloads / Hub / Signature"))
+        elif item.label == "Details":
+            entry = self.entry
+            self.app.push(TextScreen(self.app, "Hub details", [
+                f"# {entry.get('name', '?')}",
+                f"id         {entry.get('id', '?')}",
+                f"version    {entry.get('version', '?')}",
+                f"risk       {entry.get('risk', '?')}",
+                f"category   {entry.get('category', '-')}",
+                f"scopes     {scope_text(entry)}",
+                f"targets    {', '.join(entry.get('targets') or []) or '-'}",
+                f"requires   {', '.join(entry.get('requires') or []) or '-'}",
+                "",
+                str(entry.get("description", "")),
+            ], "Payloads / Hub / Details"))
+
+    def _install(self) -> None:
+        entry = self.entry
+        state = hub.state_for(entry, hub.installed(self.app.paths))
+        action = ACTION_TEXT[state]
+        body = (
+            f"{action} {entry.get('name')} v{entry.get('version')} "
+            f"from the signed Payload Hub?\n\n"
+            f"Risk: {entry.get('risk')}\n"
+            f"Scopes: {scope_text(entry)}\n"
+            f"Files: {len(entry.get('files') or [])}\n\n"
+            "The catalog signature and every file SHA-256 are checked first. "
+            "An existing install is replaced only after all checks pass."
+        )
+        self.app.confirm(f"{action} hub payload", body, action,
+                         lambda: self._start_install(entry),
+                         danger=entry.get("risk") == "active")
+
+    def _start_install(self, entry: dict) -> None:
+        digest = str(self.catalog.get("_sha256", ""))
+
+        def work(job):
+            ok, message = hub.install(self.app.paths, entry, digest, job=job)
+            return ok, message
+
+        self.start(f"Install {entry.get('id')}", work,
+                   on_done=self._installed, timeout=240)
+
+    def _installed(self, result) -> None:
+        ok, message = result if isinstance(result, tuple) else (False, "failed")
+        self.app.log.event("payload", "hub-install", id=self.entry.get("id"),
+                           version=self.entry.get("version"), ok=ok,
+                           scopes=self.entry.get("scopes"),
+                           message=message)
+        self.app.toast(message)
+        if ok:
+            self._build()
+        self.app.invalidate()
+
+
+_SIGNING_TEXT = [
+    "# why trust the hub",
+    "The Hub is a catalog hosted on GitHub.",
+    "CINDER does not trust GitHub alone: it",
+    "requires a detached OpenSSL signature from",
+    "the CINDER Hub key for the whole catalog.",
+    "",
+    "# install sequence",
+    "1. fetch catalog.json and its .sig",
+    "2. verify RSA/SHA-256 signature",
+    "3. read the signed version + scopes +",
+    "   SHA-256 of every file",
+    "4. download each file to staging",
+    "5. compare size and SHA-256",
+    "6. validate the manifest and scopes",
+    "7. atomically replace the install",
+    "",
+    "# scopes",
+    "radio  Wi-Fi and Bluetooth helpers",
+    "net    HTTP, TCP and TLS helpers",
+    "fs     confined payload data files",
+    "",
+    "Scope grants come from the signed",
+    "catalog, not from the payload manifest,",
+    "so a payload cannot widen its own access.",
+]

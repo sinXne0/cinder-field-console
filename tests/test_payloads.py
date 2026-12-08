@@ -103,7 +103,8 @@ def test_payloads_screen_groups_by_workflow(tmp_path):
         screen = PayloadsScreen(app)
         app.push(screen)
         labels = [item.label for item in screen.all_items]
-        assert labels[0] == "BadUSB / Ducky scripts"
+        assert labels[0] == "Payload Hub"
+        assert "BadUSB / Ducky scripts" in labels
         assert "Wireless" in labels
         assert "Recon / OSINT" in labels
         assert "IoT / Devices" in labels

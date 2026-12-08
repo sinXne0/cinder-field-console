@@ -10,6 +10,8 @@ Environment provided by the runner:
   CINDER_DRY_RUN        "1" in dry-run
   CINDER_ALLOW_ACTIVE   "1" only after explicit confirmation
   CINDER_SCOPE_JSON     {"enabled": bool, "allow": ["..."]}
+  CINDER_SCOPES         signed Hub scopes: radio, net, fs
+  CINDER_HUB            "1" for a payload installed from the signed Hub
   CINDER_DATA_DIR       per-payload writable directory
   CINDER_TARGET         JSON target context from a target-aware screen
   CINDER_LOG_FILE       session log path (append-only)
@@ -116,7 +118,33 @@ def data_dir() -> Path:
     return path
 
 
+def scopes() -> list[str]:
+    """Scopes granted by a signed Hub install (empty for local payloads)."""
+    raw = os.environ.get("CINDER_SCOPES")
+    if raw is None:
+        return []
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return []
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def hub_managed() -> bool:
+    """True when the runner enforces signed Hub scopes."""
+    return os.environ.get("CINDER_SCOPES") is not None
+
+
+def require_scope_kind(kind: str) -> None:
+    """Raise when a Hub payload tries a helper outside its granted scopes."""
+    if not hub_managed():
+        return
+    if kind not in scopes():
+        raise ScopeError(f"payload scope '{kind}' was not granted by the Hub")
+
+
 def write_text(name: str, text: str) -> Path:
+    require_scope_kind("fs")
     target = _confined(name)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
@@ -125,6 +153,7 @@ def write_text(name: str, text: str) -> Path:
 
 
 def read_text(name: str) -> str:
+    require_scope_kind("fs")
     return _confined(name).read_text(encoding="utf-8")
 
 
@@ -186,14 +215,19 @@ def require_active(target: str | None = None) -> None:
 
 
 def run(argv: list[str], timeout: float = 10.0, active: bool = False,
-        target: str | None = None, check: bool = False) -> CommandResult:
+        target: str | None = None, check: bool = False,
+        scope: str | None = None) -> CommandResult:
     """Run a local command without a shell.
 
     ``active=True`` treats the command as transmitting and applies the same
-    dry-run and confirmation policy as the network helpers.
+    dry-run and confirmation policy as the network helpers.  Hub payloads can
+    declare ``scope`` (radio, net or fs) so a command is checked against the
+    signed grant.
     """
     if _stop:
         raise ActiveDenied("payload stop requested")
+    if scope is not None:
+        require_scope_kind(scope)
     if active:
         require_active(target)
         log("$ " + " ".join(argv))
@@ -217,6 +251,7 @@ def run(argv: list[str], timeout: float = 10.0, active: bool = False,
 
 def http_get(url: str, timeout: float = 10.0, max_bytes: int = 65536,
              headers: dict[str, str] | None = None) -> tuple[int, str]:
+    require_scope_kind("net")
     host = urllib.parse.urlparse(url).hostname or ""
     require_active(host)
     req = urllib.request.Request(url, headers=headers or {"User-Agent": "CINDER/0.1"})
@@ -226,6 +261,7 @@ def http_get(url: str, timeout: float = 10.0, max_bytes: int = 65536,
 
 
 def tcp_connect(host: str, port: int, timeout: float = 4.0) -> tuple[bool, str]:
+    require_scope_kind("net")
     require_active(host)
     try:
         with socket.create_connection((host, port), timeout=timeout):
@@ -235,6 +271,7 @@ def tcp_connect(host: str, port: int, timeout: float = 4.0) -> tuple[bool, str]:
 
 
 def tls_expiry(host: str, port: int = 443, timeout: float = 8.0) -> dict:
+    require_scope_kind("net")
     require_active(host)
     context = ssl.create_default_context()
     with socket.create_connection((host, port), timeout=timeout) as sock:
@@ -254,6 +291,7 @@ def wifi_networks() -> list[dict]:
     means a scan started from Wi-Fi Recon is visible to payloads even when
     NetworkManager's own list is empty.
     """
+    require_scope_kind("radio")
     try:
         from cinder.hardware import wifi as _wifi
         networks = _wifi.cached_networks()
@@ -267,6 +305,7 @@ def wifi_networks() -> list[dict]:
 
 
 def bluetooth_devices() -> list[dict]:
+    require_scope_kind("radio")
     result = run(["bluetoothctl", "devices"], timeout=5)
     rows = []
     for line in result.stdout.splitlines():

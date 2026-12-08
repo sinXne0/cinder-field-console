@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Build, sign and verify the signed Payload Hub catalog.
+
+    ./tools/hub_catalog.py                 # build + sign + verify
+    ./tools/hub_catalog.py --verify-only   # verify the committed catalog
+    ./tools/hub_catalog.py --key ~/.config/cinder/hub-signing-key.pem
+
+The private key is never committed.  The public half lives at
+``cinder/data/hub-signing.pem`` and is bundled with CINDER.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import urllib.parse
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from cinder.payloads.store import SCOPES, validate_manifest  # noqa: E402
+
+DEFAULT_BASE = (
+    "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master"
+)
+DEFAULT_KEY = Path.home() / ".config" / "cinder" / "hub-signing-key.pem"
+DEFAULT_PUBLIC = ROOT / "cinder" / "data" / "hub-signing.pem"
+DEFAULT_OUTPUT = ROOT / "hub" / "catalog.json"
+SKIP_DIRS = {"__pycache__", ".git", ".pytest_cache", ".ruff_cache"}
+SKIP_SUFFIXES = {".pyc", ".pyo"}
+
+RADIO_CATEGORIES = {"wireless", "wifi", "bluetooth"}
+NET_CATEGORIES = {"network", "recon", "osint", "iot"}
+
+
+def _scopes(manifest: dict, source: str) -> list[str]:
+    declared = manifest.get("scopes")
+    if isinstance(declared, list):
+        return sorted({str(value) for value in declared if value in SCOPES})
+    found = set()
+    category = str(manifest.get("category", "")).strip().lower()
+    targets = {str(value).lower() for value in manifest.get("targets") or []}
+    if category in RADIO_CATEGORIES or targets & {"wifi", "bluetooth"} \
+            or "wifi_networks(" in source or "bluetooth_devices(" in source:
+        found.add("radio")
+    if category in NET_CATEGORIES or any(
+            marker in source for marker in
+            ("http_get(", "tcp_connect(", "tls_expiry(")):
+        found.add("net")
+    if "write_text(" in source or "read_text(" in source:
+        found.add("fs")
+    return sorted(found & set(SCOPES))
+
+
+def _payload_files(directory: Path) -> list[Path]:
+    rows = []
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file():
+            continue
+        if any(part in SKIP_DIRS for part in path.parts):
+            continue
+        if path.suffix in SKIP_SUFFIXES or path.name.startswith("."):
+            continue
+        rows.append(path)
+    return rows
+
+
+def _entry(directory: Path, base: str) -> dict | None:
+    try:
+        manifest = json.loads(
+            (directory / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"skip {directory.name}: {exc}", file=sys.stderr)
+        return None
+    if not isinstance(manifest, dict):
+        print(f"skip {directory.name}: manifest is not an object",
+              file=sys.stderr)
+        return None
+    problems = validate_manifest(manifest, directory)
+    if problems:
+        print(f"skip {directory.name}: {'; '.join(problems)}", file=sys.stderr)
+        return None
+    payload_id = str(manifest["id"])
+    source = ""
+    for path in directory.rglob("*.py"):
+        try:
+            source += path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+    files = []
+    for path in _payload_files(directory):
+        data = path.read_bytes()
+        relative = path.relative_to(directory).as_posix()
+        files.append({
+            "path": relative,
+            "url": f"{base}/payloads/{payload_id}/{urllib.parse.quote(relative)}",
+            "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        })
+    return {
+        "id": payload_id,
+        "name": str(manifest.get("name", payload_id)),
+        "version": str(manifest.get("version", "0.0.0")),
+        "description": str(manifest.get("description", "")),
+        "risk": str(manifest.get("risk", "passive")),
+        "category": str(manifest.get("category", "custom")),
+        "targets": [str(value) for value in manifest.get("targets") or []],
+        "requires": [str(value) for value in manifest.get("requires") or []],
+        "timeout": int(manifest.get("timeout", 60) or 60),
+        "entry": str(manifest.get("entry", "main.py")),
+        "manifest": "manifest.json",
+        "scopes": _scopes(manifest, source),
+        "files": files,
+    }
+
+
+def build(base: str) -> dict:
+    payloads_root = ROOT / "payloads"
+    entries = []
+    for directory in sorted(p for p in payloads_root.iterdir() if p.is_dir()):
+        entry = _entry(directory, base)
+        if entry is not None:
+            entries.append(entry)
+    entries.sort(key=lambda entry: (entry["name"].lower(), entry["id"]))
+    return {
+        "schema": 1,
+        "generated": datetime.datetime.now(
+            datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "source": base,
+        "payloads": entries,
+    }
+
+
+def _openssl() -> str:
+    found = shutil.which("openssl")
+    if not found:
+        raise SystemExit("openssl is required")
+    return found
+
+
+def sign(catalog: Path, key: Path) -> Path:
+    if not key.is_file():
+        raise SystemExit(f"private key not found: {key}")
+    signature = catalog.with_name(catalog.name + ".sig")
+    result = subprocess.run(
+        [_openssl(), "dgst", "-sha256", "-sign", str(key),
+         "-out", str(signature), str(catalog)],
+        capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(f"sign failed: {result.stderr.strip()}")
+    print(f"==> signed  {signature}")
+    return signature
+
+
+def verify(catalog: Path, public: Path) -> None:
+    signature = catalog.with_name(catalog.name + ".sig")
+    if not signature.is_file():
+        raise SystemExit(f"signature not found: {signature}")
+    if not public.is_file():
+        raise SystemExit(f"public key not found: {public}")
+    result = subprocess.run(
+        [_openssl(), "dgst", "-sha256", "-verify", str(public),
+         "-signature", str(signature), str(catalog)],
+        capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(f"verify failed: {result.stderr.strip()}")
+    print(f"==> verified {catalog} with {public}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", action="store_true",
+                        help="rebuild catalog.json from payloads/")
+    parser.add_argument("--sign", action="store_true",
+                        help="sign the catalog with the private key")
+    parser.add_argument("--verify-only", action="store_true",
+                        help="only verify the existing catalog")
+    parser.add_argument("--base-url", default=DEFAULT_BASE)
+    parser.add_argument("--key", type=Path, default=DEFAULT_KEY)
+    parser.add_argument("--public", type=Path, default=DEFAULT_PUBLIC)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    args = parser.parse_args()
+
+    if args.verify_only:
+        verify(args.output, args.public)
+        return 0
+
+    do_build = args.build or not (args.sign and not args.build)
+    if do_build:
+        catalog = build(args.base_url.rstrip("/"))
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_text(
+            json.dumps(catalog, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8")
+        print(f"==> wrote   {args.output} ({len(catalog['payloads'])} payloads)")
+    if do_build or args.sign:
+        sign(args.output, args.key)
+    verify(args.output, args.public)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

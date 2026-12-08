@@ -349,6 +349,7 @@ payloads and logs survive an update.
 - [docs/loot.md](docs/loot.md) — on-device loot browser, previews, deletion and ZIP export.
 - [docs/mitm.md](docs/mitm.md) — ARP poisoning, traffic capture, cleartext harvest and hits triage, capture intel, DNS spoof and safe teardown.
 - [docs/payload-api.md](docs/payload-api.md) — payload manifest and SDK.
+- [docs/payload-hub.md](docs/payload-hub.md) — signed payload catalog, scopes and signing key.
 - [docs/install.md](docs/install.md) — host install, controls and first run.
 - [docs/flashing.md](docs/flashing.md) — image writing and first boot.
 - [docs/recovery.md](docs/recovery.md) — backup, recovery and reflash.

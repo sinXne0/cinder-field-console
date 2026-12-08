@@ -100,6 +100,11 @@ class Settings:
     # as a PBKDF2 hash, never in plaintext.
     webui_password_hash: str = ""
     update_url: str = "https://sinXne0.github.io/cinder-field-console"  # OTA feed
+    # Signed Payload Hub catalog.  Empty falls back to the built-in GitHub URL.
+    payload_hub_url: str = (
+        "https://raw.githubusercontent.com/sinXne0/cinder-field-console/"
+        "master/hub/catalog.json"
+    )
     payload_timeout_default: int = 60
     payload_memory_mb: int = 256
     scope_enabled: bool = True

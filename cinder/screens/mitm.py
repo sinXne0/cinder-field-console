@@ -82,7 +82,8 @@ class MitmScreen(ListScreen):
         if not tools["tcpdump"]:
             capture = "off · tcpdump missing"
         dns_ready = bool(tools.get("dnsspoof"))
-        harvest_ready = bool(tools.get("dsniff") or tools.get("urlsnarf"))
+        harvest_ready = bool(tools.get("dsniff") or tools.get("urlsnarf")
+                             or tools.get("tcpdump"))
         harvest_logs = mitm.harvest_files(self.app.paths)
         intel_ready = bool(tools.get("tshark"))
         pcap_count = len(capture_intel.captures(self.app.paths)) if intel_ready else 0
@@ -100,7 +101,26 @@ class MitmScreen(ListScreen):
             dns_detail = (f"{self.dns_domain or '*'} -> {self.dns_ip or 'no IP'}"
                           if self.dns else "off")
             harvest_detail = "on · start to capture" if self.harvest else "off"
+        chain = mitm.chain_defaults()
+        if running:
+            chain_ready, chain_reason = False, "a session is already running"
+        elif not chain["ready"]:
+            chain_ready = False
+            chain_reason = ("run Discover hosts first; no ARP neighbour"
+                            if chain["iface"] and chain["gateway"]
+                            else "no default interface/gateway")
+        elif not tools["arpspoof"]:
+            chain_ready, chain_reason = False, "arpspoof missing (install dsniff)"
+        else:
+            chain_ready, chain_reason = True, ""
+        chain_detail = (
+            f"{chain['iface']} · {chain['target']} via {chain['gateway']}"
+            if chain["ready"] else chain_reason)
         items = [
+            MenuItem("One-tap MITM chain", chain_detail,
+                     status="available" if chain_ready else "unavailable",
+                     enabled=chain_ready, reason=chain_reason, icon="shield",
+                     meta={"active": True}),
             MenuItem("Start ARP poison", detail,
                      status="available" if start_ok else "unavailable",
                      enabled=start_ok, reason=reason, icon="shield",
@@ -138,7 +158,7 @@ class MitmScreen(ListScreen):
                      else "unavailable",
                      enabled=bool(not running and harvest_ready),
                      reason=("stop the session first" if running else
-                             "install dsniff/urlsnarf"),
+                             "install tcpdump or dsniff"),
                      icon="logs"),
             MenuItem("Harvest feed",
                      f"{mitm.harvest_total()} lines · on screen"
@@ -204,7 +224,9 @@ class MitmScreen(ListScreen):
         self.set_items(items, keep=True)
 
     def on_activate(self, item: MenuItem) -> None:
-        if item.label == "Start ARP poison":
+        if item.label == "One-tap MITM chain":
+            self.app.push(MitmChainScreen(self.app))
+        elif item.label == "Start ARP poison":
             self._start()
         elif item.label == "Stop session":
             self._stop()
@@ -390,6 +412,245 @@ class MitmScreen(ListScreen):
         self.app.toast("MITM stopped; IPv4 forwarding restored")
         self.refresh()
         self.app.invalidate()
+
+
+class MitmChainScreen(ListScreen):
+    """One screen, one confirmation, automatic rollback.
+
+    The chain only changes ``ip_forward`` and starts scoped sniffers.  It never
+    edits routes or iptables, so rollback is stopping every process and putting
+    forwarding back exactly as it was.  A watchdog does that even if arpspoof
+    dies without an operator stop.
+    """
+
+    title = "MITM chain"
+    breadcrumb = "Network / MITM / Chain"
+    subtitle = "Detect, poison, capture and harvest in one confirmed step."
+
+    def __init__(self, app):
+        super().__init__(app)
+        defaults = mitm.chain_defaults()
+        self.iface = defaults["iface"]
+        self.gateway = defaults["gateway"]
+        self.target = defaults["target"]
+        self.capture = True
+        self.harvest = True
+        self._build()
+
+    def on_enter(self) -> None:
+        self._build()
+
+    def _build(self) -> None:
+        sess = mitm.session()
+        running = mitm.running()
+        tools = mitm.available()
+        if running and sess is not None:
+            self.iface = sess.iface
+            self.target = sess.target_ip
+            self.gateway = sess.gateway_ip
+            target_mac = sess.target_mac
+        else:
+            defaults = mitm.chain_defaults()
+            if not self.iface:
+                self.iface = defaults["iface"]
+            if not self.gateway:
+                self.gateway = defaults["gateway"]
+            if not self.target:
+                self.target = defaults["target"]
+            target_mac = mitm.mac_for(self.iface, self.target) if self.target else ""
+        reason = ""
+        if running:
+            reason = "stop the active chain first"
+        elif not self.iface:
+            reason = "no interface with IPv4"
+        elif not self.gateway:
+            reason = "no default gateway"
+        elif not self.target:
+            reason = "no ARP neighbour; run Discover hosts"
+        elif not tools["arpspoof"]:
+            reason = "arpspoof missing (install dsniff)"
+        start_ok = not reason
+        detail = (f"{self.target} via {self.gateway} on {self.iface}"
+                  if start_ok else reason)
+        if target_mac:
+            detail = (f"{self.target} {target_mac[-5:]} via {self.gateway} "
+                      f"on {self.iface}")
+        capture = "on · pcap to loot" if self.capture else "off"
+        if not tools["tcpdump"]:
+            capture = "off · tcpdump missing"
+        harvest = "on · creds/URLs/protocols" if self.harvest else "off"
+        if not (tools["tcpdump"] or tools["dsniff"] or tools["urlsnarf"]):
+            harvest = "off · no sniffer"
+        items = [
+            MenuItem("Start chain", detail,
+                     status="available" if start_ok else "unavailable",
+                     enabled=start_ok, reason=reason, icon="shield",
+                     meta={"active": True}),
+            MenuItem("Rollback / stop",
+                     "stop processes and restore ip_forward" if running
+                     else "nothing running",
+                     status="available" if running else "unavailable",
+                     enabled=running, reason="" if running else "no chain",
+                     icon="power"),
+            MenuItem("Target", f"{self.target} {target_mac}" if self.target
+                     else "pick a host", status="available" if self.target
+                     else "degraded", icon="net"),
+            MenuItem("Gateway", self.gateway or "not set",
+                     status="available" if self.gateway else "degraded",
+                     icon="net"),
+            MenuItem("Interface", self.iface or "none",
+                     status="available" if self.iface else "degraded",
+                     icon="usb"),
+            MenuItem("Capture traffic", capture, status="available",
+                     icon="ir"),
+            MenuItem("Harvest creds/URLs", harvest, status="available",
+                     icon="logs"),
+            MenuItem("Live session", "status, feed and loot" if running
+                     else "start the chain first",
+                     status="available" if running else "unavailable",
+                     enabled=running, reason="" if running else "no chain",
+                     icon="logs"),
+            MenuItem("Safety / cleanup", "what rollback changes",
+                     status="available", icon="help"),
+        ]
+        self.subtitle = (
+            f"Active: {sess.target_ip} via {sess.gateway_ip}"
+            if running and sess else
+            "Detects default interface and gateway; confirm once.")
+        self.set_items(items, keep=True)
+
+    def refresh(self) -> None:
+        self._build()
+        self.app.invalidate()
+
+    def on_activate(self, item: MenuItem) -> None:
+        if item.label == "Start chain":
+            self._start()
+        elif item.label == "Rollback / stop":
+            self._stop()
+        elif item.label == "Target":
+            self.app.push(MitmTargetsScreen(self.app, self.iface,
+                                            self._pick_target))
+        elif item.label == "Gateway":
+            self.app.prompt("Chain gateway", "Gateway IPv4", self.gateway,
+                            self._set_gateway, max_len=15)
+        elif item.label == "Interface":
+            self.app.push(MitmInterfacesScreen(self.app, self._pick_iface))
+        elif item.label == "Capture traffic":
+            if mitm.running():
+                self.app.toast("Stop the chain to change capture")
+                return
+            self.capture = not self.capture
+            self.refresh()
+        elif item.label == "Harvest creds/URLs":
+            if mitm.running():
+                self.app.toast("Stop the chain to change harvest")
+                return
+            self.harvest = not self.harvest
+            self.refresh()
+        elif item.label == "Live session":
+            self.app.push(MitmRunScreen(self.app))
+        elif item.label == "Safety / cleanup":
+            self.app.push(TextScreen(self.app, "Chain / cleanup", CHAIN_SAFETY,
+                                     "Network / MITM / Chain"))
+
+    def _pick_iface(self, name: str) -> None:
+        self.iface = name
+        self.gateway = mitm.gateway(name)
+        defaults = mitm.chain_defaults()
+        self.target = defaults["target"] if defaults["iface"] == name else ""
+        self.refresh()
+
+    def _pick_target(self, ip: str) -> None:
+        self.target = ip
+        self.refresh()
+
+    def _set_gateway(self, text: str) -> None:
+        value = text.strip()
+        try:
+            ipaddress.IPv4Address(value)
+        except ValueError:
+            self.app.toast("enter an IPv4 address")
+            return
+        self.gateway = value
+        self.refresh()
+
+    def _start(self) -> None:
+        if mitm.running():
+            self.app.toast("a session is already running")
+            return
+        for label, address in (("target", self.target),
+                               ("gateway", self.gateway)):
+            decision = self.app.scope.check(address)
+            if not decision.allowed:
+                self.app.confirm(
+                    "Blocked by scope",
+                    f"The {label} {address} is outside the configured scope.\n\n"
+                    f"{decision.reason}\n\nAdd it in Settings \u2192 Scope first.",
+                    "Close", lambda: None, danger=True)
+                return
+        purpose = (
+            f"One-tap ARP poison of {self.target} via {self.gateway} on "
+            f"{self.iface}, with IPv4 forwarding, capture and cleartext "
+            "harvest. Rollback on stop or crash restores forwarding and stops "
+            "every process; routes and iptables are not modified. This breaks "
+            "connectivity for the pair until stopped.")
+        self.app.require_active(self.target, purpose, self._run,
+                                confirm_key="MITM chain",
+                                confirm_label="Poison")
+
+    def _run(self) -> None:
+        try:
+            mitm.start_chain(self.app.paths, self.iface, self.target,
+                             self.gateway, capture=self.capture,
+                             harvest=self.harvest)
+        except mitm.MitmError as exc:
+            self.app.log.event("mitm", "chain-error", detail=str(exc))
+            self.app.toast(str(exc))
+            self.refresh()
+            return
+        self.app.log.event("mitm", "chain", target=self.target,
+                           detail=f"{self.iface} via {self.gateway}")
+        self.app.push(MitmRunScreen(self.app))
+
+    def _stop(self) -> None:
+        mitm.stop()
+        self.app.log.event("mitm", "chain-stop", target=self.target)
+        self.app.toast("Chain rolled back; ip_forward restored")
+        self.refresh()
+
+
+CHAIN_SAFETY = [
+    "# one-tap chain",
+    "Detect the default interface and",
+    "gateway, pick a cached ARP neighbour,",
+    "poison both directions, enable IPv4",
+    "forwarding, then start capture and",
+    "cleartext harvest.",
+    "",
+    "# rollback",
+    "Stop, exit or a dead arpspoof all run",
+    "the same teardown: every sniffing",
+    "process is stopped and ip_forward is",
+    "restored to its previous value.",
+    "",
+    "The chain does not edit routes or",
+    "iptables, so there is nothing else to",
+    "restore. Loot stays under",
+    "/var/lib/cinder/loot/mitm.",
+    "",
+    "# crash safety",
+    "A watchdog checks the core processes",
+    "once a second. If they disappear, it",
+    "rolls back immediately. If the whole",
+    "process is killed, the next start",
+    "re-reads state.json and cleans up.",
+    "",
+    "# authorization",
+    "Target and gateway must be inside",
+    "Settings -> Scope and the action needs",
+    "a typed MITM chain confirmation.",
+]
 
 
 class MitmInterfacesScreen(ListScreen):
@@ -679,8 +940,10 @@ class MitmHarvestScreen(TextScreen):
             return
         if mitm.harvest_active():
             self.set_lines(["# waiting for cleartext...",
-                            "dsniff watches for logins and urlsnarf",
-                            "logs HTTP requests from the target."])
+                            "dsniff/urlsnarf log generic logins and",
+                            "HTTP requests; the protocol reader parses",
+                            "FTP, mail, Telnet, IRC, SNMP and HTTP auth",
+                            "into clean [cred] entries under loot."])
         elif mitm.running():
             self.set_lines(["!harvest unavailable",
                             "dsniff/urlsnarf are missing or the sniffer",
@@ -923,8 +1186,12 @@ SAFETY = [
     "# harvest",
     "dsniff logs cleartext logins and",
     "urlsnarf logs HTTP requests from the",
-    "target, both written to loot. TLS is",
-    "not decrypted.",
+    "target, both written to loot. A",
+    "protocol reader also parses FTP,",
+    "SMTP/POP3/IMAP, Telnet, IRC, SNMP",
+    "and HTTP auth into de-duplicated",
+    "credential lines in loot. TLS is not",
+    "decrypted.",
     "",
     "# dns spoof",
     "dnsspoof forges A replies so chosen",

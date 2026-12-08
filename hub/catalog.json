@@ -1,0 +1,979 @@
+{
+  "generated": "2026-12-08T02:23:15Z",
+  "payloads": [
+    {
+      "category": "network",
+      "description": "Resolve a fixed documentation host set and report addresses.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "408cdebf695898779eb98ab78f432fd68aeaa6c6d75aab3a0cd74b0467de16f1",
+          "size": 826,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/dns-audit/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "4b258f4a72db327548f5c35e3bef0728e51484f50244433348f3b75ce6ffa144",
+          "size": 289,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/dns-audit/manifest.json"
+        }
+      ],
+      "id": "dns-audit",
+      "manifest": "manifest.json",
+      "name": "DNS audit",
+      "requires": [],
+      "risk": "passive",
+      "scopes": [
+        "fs",
+        "net"
+      ],
+      "targets": [],
+      "timeout": 25,
+      "version": "1.0.0"
+    },
+    {
+      "category": "wireless",
+      "description": "802.11r Fast Transition key-reinstallation test. Captures one FT reassoc request and replays it verbatim. Requires a monitor adapter.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "61b1e3181ddcdaed32d49b6063ab55dcf8e174a6640378435a390244685821a2",
+          "size": 1263,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ftkrack/LICENSE"
+        },
+        {
+          "path": "UPSTREAM-README.md",
+          "sha256": "9408aa450136ccbee8345021fe28f1dbe6e0b174269dd2de00231922d93b09b7",
+          "size": 5551,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ftkrack/UPSTREAM-README.md"
+        },
+        {
+          "path": "ft/__init__.py",
+          "sha256": "f8574bebd98586edd4c430bf0e2f90375b7eda57a67321ff2c42686310626d2e",
+          "size": 94,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ftkrack/ft/__init__.py"
+        },
+        {
+          "path": "ft/capture.py",
+          "sha256": "19a921795ca6fa562ba69dba6099ed09f60e30ce88faa224b075dadf2587ee4b",
+          "size": 11700,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ftkrack/ft/capture.py"
+        },
+        {
+          "path": "ft/dot11.py",
+          "sha256": "44159b74c5e5ec0616c927926a01ad3162cfc38fcbc610524aab3d70ec5d6406",
+          "size": 16079,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ftkrack/ft/dot11.py"
+        },
+        {
+          "path": "ft/engine.py",
+          "sha256": "5cf4db4a3ee8f85d108787cd7c12bc75d9722ae3a9817acbf9f9a636952006e9",
+          "size": 16062,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ftkrack/ft/engine.py"
+        },
+        {
+          "path": "ft/inject.py",
+          "sha256": "66d7168490aaa4409e6ef096b6e14d932e9de1b075c33fb3690df0ab9ea5468f",
+          "size": 4456,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ftkrack/ft/inject.py"
+        },
+        {
+          "path": "main.py",
+          "sha256": "98b1a0becd4ea610901f5a203b26d04141f22f9562b94d2d4e0940089041e0f0",
+          "size": 6595,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ftkrack/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "a06bbdd22338a183770dbe8a81bb186372c570bc25dbfcf4303f2ab4186a1d10",
+          "size": 664,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ftkrack/manifest.json"
+        }
+      ],
+      "id": "ftkrack",
+      "manifest": "manifest.json",
+      "name": "FTKRACK",
+      "requires": [],
+      "risk": "active",
+      "scopes": [
+        "radio"
+      ],
+      "targets": [],
+      "timeout": 180,
+      "version": "1.0.0"
+    },
+    {
+      "category": "recon",
+      "description": "Read-only GitHub/git secret hunter. Finds committed keys, masks them and writes a local report.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "f395513a99588c5274d77ba8c2d5951f7a48c14e4d19c92ef4878e6fe49a8aa6",
+          "size": 1061,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/gitgrep/LICENSE"
+        },
+        {
+          "path": "UPSTREAM-README.md",
+          "sha256": "573072dbac0e47ad55d43b389c77f3ea994a1b1b4ef3d8992fb0a72ac21d5d5e",
+          "size": 5549,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/gitgrep/UPSTREAM-README.md"
+        },
+        {
+          "path": "gitgrep.py",
+          "sha256": "6c0c0662cfa252191760fa622ef2282e37e8c0449cf270e13b0a8d5016785349",
+          "size": 48501,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/gitgrep/gitgrep.py"
+        },
+        {
+          "path": "main.py",
+          "sha256": "258a3ea4518eb5b65c7404665a9115ca0f88dc065de9d1a59d2f9c1995ef10a3",
+          "size": 1309,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/gitgrep/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "84a7c0d615822dbead9e8ae8ca12d6db1887641c3dec70457c3dad889ab75d20",
+          "size": 500,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/gitgrep/manifest.json"
+        }
+      ],
+      "id": "gitgrep",
+      "manifest": "manifest.json",
+      "name": "GITGREP",
+      "requires": [
+        "curl"
+      ],
+      "risk": "active",
+      "scopes": [
+        "net"
+      ],
+      "targets": [],
+      "timeout": 300,
+      "version": "1.1.0"
+    },
+    {
+      "category": "gpio",
+      "description": "Read gpioinfo and save a line map. Read-only.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "a8c033c415af0ad2c066ade646c0f65ff6bf38e823c47ee0e12204ee9f2a5824",
+          "size": 480,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/gpio-snapshot/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "dd0f17dff0ca90d80d37031e4be28952736585226aded810dede3b9d48068c40",
+          "size": 289,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/gpio-snapshot/manifest.json"
+        }
+      ],
+      "id": "gpio-snapshot",
+      "manifest": "manifest.json",
+      "name": "GPIO snapshot",
+      "requires": [
+        "gpioinfo"
+      ],
+      "risk": "passive",
+      "scopes": [
+        "fs"
+      ],
+      "targets": [],
+      "timeout": 20,
+      "version": "1.0.0"
+    },
+    {
+      "category": "iot",
+      "description": "Scan the local LAN and fingerprint Kasa, MQTT, routers, cameras, printers and web devices. Read-only.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "f395513a99588c5274d77ba8c2d5951f7a48c14e4d19c92ef4878e6fe49a8aa6",
+          "size": 1061,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/iotjack/LICENSE"
+        },
+        {
+          "path": "UPSTREAM-README.md",
+          "sha256": "670d8eb7f2c677b1acd703c40effe4e5aca7bbb664caab329a147294fb727fd5",
+          "size": 8963,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/iotjack/UPSTREAM-README.md"
+        },
+        {
+          "path": "iotjack.py",
+          "sha256": "8838485e180a0158c43364ba2380d224a3575560e0d4dc04a41aa10f822c0402",
+          "size": 48452,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/iotjack/iotjack.py"
+        },
+        {
+          "path": "main.py",
+          "sha256": "be91f8fbc48f0f4dc3f95c907e1e6c18234b1accd6a839f11cf738bdff133a4d",
+          "size": 1528,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/iotjack/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "87ac7dcd5b80cbeb35d6027631845a53b61238384e021742b3cc2eeb14b4d152",
+          "size": 551,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/iotjack/manifest.json"
+        }
+      ],
+      "id": "iotjack",
+      "manifest": "manifest.json",
+      "name": "IoTJACK Recon",
+      "requires": [],
+      "risk": "active",
+      "scopes": [
+        "net"
+      ],
+      "targets": [],
+      "timeout": 180,
+      "version": "1.0.0"
+    },
+    {
+      "category": "ir",
+      "description": "Capture raw IR timings for 8 seconds with mode2. Receive only.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "9a03179694cd90323bafd5e44a85684685ec4d697123f4da0f99fbe4add24f42",
+          "size": 790,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ir-capture/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "77a9793a69f3a5b34159d6b8ee08420ee4ef44914246cc8840a2526c36d9665d",
+          "size": 295,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/ir-capture/manifest.json"
+        }
+      ],
+      "id": "ir-capture",
+      "manifest": "manifest.json",
+      "name": "IR capture",
+      "requires": [
+        "mode2"
+      ],
+      "risk": "passive",
+      "scopes": [
+        "fs"
+      ],
+      "targets": [],
+      "timeout": 15,
+      "version": "1.0.0"
+    },
+    {
+      "category": "iot",
+      "description": "Cast/print discovery and honeypot. Scan mDNS/SSDP devices, run a bait display/printer, or castjack a media URL.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "f395513a99588c5274d77ba8c2d5951f7a48c14e4d19c92ef4878e6fe49a8aa6",
+          "size": 1061,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/mirrorcast/LICENSE"
+        },
+        {
+          "path": "UPSTREAM-README.md",
+          "sha256": "02efe46f4fd9b7d92eaea977818d5545ad8637f8ca50fc4ef3f656859e132b65",
+          "size": 11428,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/mirrorcast/UPSTREAM-README.md"
+        },
+        {
+          "path": "lure.html",
+          "sha256": "3e02d2ee75302f784a20a7b9c594e25f7005835a6d5a6e6f76f517eb2d1a8a22",
+          "size": 3151,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/mirrorcast/lure.html"
+        },
+        {
+          "path": "main.py",
+          "sha256": "1ca934a0ea63ed1598c8d99f08d33ecad7d1376497aa7a741d070e262e6e0343",
+          "size": 2078,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/mirrorcast/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "8758af8d5c97fb46a14ba22981f52e08c151088b27ec40584ae8c2882947fadf",
+          "size": 757,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/mirrorcast/manifest.json"
+        },
+        {
+          "path": "mirrorcast.py",
+          "sha256": "6ae368106617954f63293dcb48751a4118cca684bd3b411baf18eb008e1d1652",
+          "size": 66445,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/mirrorcast/mirrorcast.py"
+        }
+      ],
+      "id": "mirrorcast",
+      "manifest": "manifest.json",
+      "name": "MIRRORCAST",
+      "requires": [],
+      "risk": "active",
+      "scopes": [
+        "net"
+      ],
+      "targets": [],
+      "timeout": 300,
+      "version": "1.0.0"
+    },
+    {
+      "category": "network",
+      "description": "SSH brute force with reverse shell deployment to compromised hosts. Linux cron + Windows PowerShell payloads.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "1ed08379c784c5f0ce5fad2b628537d743f2153caf2ab7b7911ae6daa556a5a5",
+          "size": 10044,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/net-worm/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "61a450f32448d9e271b6665e52c2ab0ef8dc2495fdf38ca3250421daa78773d4",
+          "size": 705,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/net-worm/manifest.json"
+        }
+      ],
+      "id": "net-worm",
+      "manifest": "manifest.json",
+      "name": "Net Worm",
+      "requires": [
+        "nmap",
+        "sshpass"
+      ],
+      "risk": "active",
+      "scopes": [
+        "fs",
+        "net"
+      ],
+      "targets": [],
+      "timeout": 600,
+      "version": "1.0.0"
+    },
+    {
+      "category": "network",
+      "description": "Red team network enumeration with FTP credential spray, SSH recon, SMB enum, and HTTP path discovery.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "3507aa99d64e38fdd3373003f216b3b3bedd73f760ad6e8d165e1e82af9751bb",
+          "size": 9546,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/nethunter/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "823bf787cdc6438736174986761fb9f7dd8d6f86a09e74401bc0c5b1a0311e60",
+          "size": 521,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/nethunter/manifest.json"
+        }
+      ],
+      "id": "nethunter",
+      "manifest": "manifest.json",
+      "name": "NetHunter",
+      "requires": [
+        "nmap",
+        "curl"
+      ],
+      "risk": "active",
+      "scopes": [
+        "fs",
+        "net"
+      ],
+      "targets": [],
+      "timeout": 600,
+      "version": "1.0.0"
+    },
+    {
+      "category": "system",
+      "description": "Exercise the SDK: logging, progress, confinement and dry-run.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "630d6b47f043809abf7932fbeba9a18c1108f23000a307cbc7492bea6ecbf17d",
+          "size": 1043,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/payload-selftest/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "748d40a56cc8a5ca57de42768c055be3d0ecac2447b9f1d2320a6e9290db69f5",
+          "size": 304,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/payload-selftest/manifest.json"
+        }
+      ],
+      "id": "payload-selftest",
+      "manifest": "manifest.json",
+      "name": "Payload self-test",
+      "requires": [],
+      "risk": "passive",
+      "scopes": [
+        "fs"
+      ],
+      "targets": [],
+      "timeout": 15,
+      "version": "1.0.0"
+    },
+    {
+      "category": "osint",
+      "description": "Offline phone-number OSINT: E.164, country, timezone, line type and investigation links.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "f395513a99588c5274d77ba8c2d5951f7a48c14e4d19c92ef4878e6fe49a8aa6",
+          "size": 1061,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/phonephreak/LICENSE"
+        },
+        {
+          "path": "UPSTREAM-README.md",
+          "sha256": "529c5a43cc7d27439a78690e87ed295363f2b0ca25f0009b69a0da0ad1c810ec",
+          "size": 4193,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/phonephreak/UPSTREAM-README.md"
+        },
+        {
+          "path": "main.py",
+          "sha256": "c5c3dbf9e5e3c17ea1905fe4912e8d8ea7ba867c50facc92c13ae323a88f42fb",
+          "size": 938,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/phonephreak/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "565f05758eaa3fa64f854634f3c1a41edac09673a3c40cb967d647096f995893",
+          "size": 400,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/phonephreak/manifest.json"
+        },
+        {
+          "path": "phonephreak.py",
+          "sha256": "d5fff2052b12cd8024272a3656f42aca79c7e3767ccecef9d9cbee412dceee3d",
+          "size": 17915,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/phonephreak/phonephreak.py"
+        }
+      ],
+      "id": "phonephreak",
+      "manifest": "manifest.json",
+      "name": "PHONEPHREAK",
+      "requires": [],
+      "risk": "passive",
+      "scopes": [
+        "net"
+      ],
+      "targets": [],
+      "timeout": 30,
+      "version": "1.0.0"
+    },
+    {
+      "category": "wireless",
+      "description": "Browser pentest console on port 9000: scan, probe, capture, WPS, web scan, network tools and loot. Token-gated; root shell off by default.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "f395513a99588c5274d77ba8c2d5951f7a48c14e4d19c92ef4878e6fe49a8aa6",
+          "size": 1061,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/LICENSE"
+        },
+        {
+          "path": "UPSTREAM-README.md",
+          "sha256": "5e592f196a5159aa2335778d7a6e192a864ca3946f220d94af32ad09ebe6aebf",
+          "size": 5574,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/UPSTREAM-README.md"
+        },
+        {
+          "path": "main.py",
+          "sha256": "002194c1101d34e2f86b74b8ad393b0947e869b2df81384422a11eff15cd66ea",
+          "size": 2469,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "ef18998f59ba9a263c7889847aa59b509a48dc162e1ae5f53b8a418388f58003",
+          "size": 589,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/manifest.json"
+        },
+        {
+          "path": "server.py",
+          "sha256": "68ce520689461b918136d8ca1e75e925d15c47deb5aadb8f12a8d43b6d9be7c2",
+          "size": 73739,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/server.py"
+        },
+        {
+          "path": "web/assets/necro_idle_0.png",
+          "sha256": "a1dfe1849c2afe425e54a6ee513d8508534a310b9d5dd91fc9e8845cddcb1a92",
+          "size": 1705,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/assets/necro_idle_0.png"
+        },
+        {
+          "path": "web/assets/necro_idle_1.png",
+          "sha256": "3d037034ba3c3534d47ff8495e5fcf3cd3ae40a082e82905621c9cab17d41610",
+          "size": 1692,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/assets/necro_idle_1.png"
+        },
+        {
+          "path": "web/assets/necro_idle_2.png",
+          "sha256": "491a90b01e0d4e60f71611c1493c716a6f68f7608d34f9d8d13e5d09fecd7d83",
+          "size": 1665,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/assets/necro_idle_2.png"
+        },
+        {
+          "path": "web/assets/necro_idle_3.png",
+          "sha256": "11b72dc5695f25a901a8349b1b2116b5a501491c1afd14e57834c50d8484f8c5",
+          "size": 1694,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/assets/necro_idle_3.png"
+        },
+        {
+          "path": "web/assets/necro_idle_4.png",
+          "sha256": "8bbe350f83c361ef0277332d578dab8002f9cefee4bd755ca5842d1dbef4bf4f",
+          "size": 1656,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/assets/necro_idle_4.png"
+        },
+        {
+          "path": "web/assets/necro_idle_5.png",
+          "sha256": "bc7f5ae55c6c44e8cf7f09a36d4014d0935bbe69b3c7c74388ec46741aa24d27",
+          "size": 1643,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/assets/necro_idle_5.png"
+        },
+        {
+          "path": "web/assets/necro_idle_6.png",
+          "sha256": "f09ff4bc5a166414df1286edd5cd32cf87fed1f1ebe281b403603bbb49e212cd",
+          "size": 1663,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/assets/necro_idle_6.png"
+        },
+        {
+          "path": "web/assets/necro_idle_7.png",
+          "sha256": "0fee9fb6a0f8accd1a8dbe6317d1b1082dbdd4edae9cb9e9c9cb20643b76af0a",
+          "size": 1673,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/assets/necro_idle_7.png"
+        },
+        {
+          "path": "web/assets/necromancer.png",
+          "sha256": "46db78baa972bc2e541cace0bb9877dcaedeade242665eb6e090b8b131a59742",
+          "size": 49855,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/assets/necromancer.png"
+        },
+        {
+          "path": "web/css/pwrlvl.css",
+          "sha256": "69453dee045339d0241236af440d8be31363fa836cf53d2086e3872ed7c93b14",
+          "size": 14420,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/css/pwrlvl.css"
+        },
+        {
+          "path": "web/index.html",
+          "sha256": "8fdda464ab185d6deeb73eb842f2d04f1eaf97dc17a335de5f6d3607690cb4da",
+          "size": 3555,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/index.html"
+        },
+        {
+          "path": "web/scripts/app.js",
+          "sha256": "bb24af8067d975bfed849939eb229990f4f1bbad4e8d9a5aed6472d075188680",
+          "size": 9179,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/scripts/app.js"
+        },
+        {
+          "path": "web/scripts/capture.js",
+          "sha256": "32ae1e1d08b625c7fd6cd605a3e142cfa5a5dbcc630c3fc980ff19319c2e88f1",
+          "size": 8166,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/scripts/capture.js"
+        },
+        {
+          "path": "web/scripts/loot.js",
+          "sha256": "60a853b7a18d530e6eae6b4ea012826418b9d2f3c539b6da9b81911381cc9d95",
+          "size": 7233,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/scripts/loot.js"
+        },
+        {
+          "path": "web/scripts/network.js",
+          "sha256": "ace9b2f3f82d5d990ab62e5be1cf8834d4afea65a2808870c2a9e390bb625dcf",
+          "size": 5821,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/scripts/network.js"
+        },
+        {
+          "path": "web/scripts/probe.js",
+          "sha256": "2fc5d602c4e4bba378514916a4e08734481e90d577c70fd7aa67ae6182f87c02",
+          "size": 5862,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/scripts/probe.js"
+        },
+        {
+          "path": "web/scripts/rogueap.js",
+          "sha256": "2426efaaedcdb5162e1a93c525bb7e4e1615d18b57478b810bb77b98b915ede8",
+          "size": 7921,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/scripts/rogueap.js"
+        },
+        {
+          "path": "web/scripts/terminal.js",
+          "sha256": "85d7b51d6d8c07d462993a42311c902f9a5c0d4c45f29d0045f3588e2845e2fe",
+          "size": 4528,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/scripts/terminal.js"
+        },
+        {
+          "path": "web/scripts/webscan.js",
+          "sha256": "c5bf9bffad8970842c604b1a760d753c53ed00e3e010138785d5628d7f07a256",
+          "size": 5460,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/scripts/webscan.js"
+        },
+        {
+          "path": "web/scripts/wifi.js",
+          "sha256": "08948dfeed9ea1b85f72bd8562925cc318b6845dac764fedfbc75cf407cf488b",
+          "size": 8894,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/scripts/wifi.js"
+        },
+        {
+          "path": "web/scripts/wps.js",
+          "sha256": "b1f393bff2d96f8f5d6ba242d939f4a9f1f0cc60dd574a996aa3891d57de1563",
+          "size": 7705,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/pwrlvl9000/web/scripts/wps.js"
+        }
+      ],
+      "id": "pwrlvl9000",
+      "manifest": "manifest.json",
+      "name": "PWRLVL9000",
+      "requires": [],
+      "risk": "active",
+      "scopes": [
+        "radio"
+      ],
+      "targets": [],
+      "timeout": 300,
+      "version": "1.0.0"
+    },
+    {
+      "category": "network",
+      "description": "Open an interactive shell callback to an authorized listener. Active.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "75d1ef4d035240c2b8c48bcfc843b13b3fe26196515ec4dcab681efd1e3dc914",
+          "size": 4152,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/remote-shell/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "4396fbc8eeb44a071b5ce999a4e143c62ab866c3d46aea4567c14741e8b7f991",
+          "size": 534,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/remote-shell/manifest.json"
+        }
+      ],
+      "id": "remote-shell",
+      "manifest": "manifest.json",
+      "name": "Remote shell (callback)",
+      "requires": [],
+      "risk": "active",
+      "scopes": [
+        "net"
+      ],
+      "targets": [],
+      "timeout": 300,
+      "version": "1.0.0"
+    },
+    {
+      "category": "network",
+      "description": "LLMNR/NBT-NS/mDNS poisoner for capturing NTLMv2 hashes on the local network.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "1450f3566ae40661cb674ef53bb68307971dfb6bbb6d9453b7ef63436fe7306f",
+          "size": 7341,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/responder/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "297742244480e0db18e31b71902b8c471b6e4432259dd8e8da9d062588db5111",
+          "size": 474,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/responder/manifest.json"
+        }
+      ],
+      "id": "responder",
+      "manifest": "manifest.json",
+      "name": "Responder",
+      "requires": [],
+      "risk": "active",
+      "scopes": [
+        "fs",
+        "net"
+      ],
+      "targets": [],
+      "timeout": 600,
+      "version": "1.0.0"
+    },
+    {
+      "category": "wireless",
+      "description": "802.11 A-MSDU fragment injection test (CVE-2020-24588). Sends one canary frame to a selected WPA2 client. Monitor adapter required.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+          "size": 35147,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/shard/LICENSE"
+        },
+        {
+          "path": "NOTICE.md",
+          "sha256": "a07ff8d2687b1cc551cddefb656cd054ee27029069a8b57dc817a4b34ad71a68",
+          "size": 837,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/shard/NOTICE.md"
+        },
+        {
+          "path": "UPSTREAM-README.md",
+          "sha256": "bce30da6a69e3598f1d063767b5023140c85ab72662419352147930786809b3e",
+          "size": 5191,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/shard/UPSTREAM-README.md"
+        },
+        {
+          "path": "main.py",
+          "sha256": "a6555cf6f69a530b254f1bc19f71c6ba5f39b7b38a72336fd3f3fe1998b6562a",
+          "size": 6110,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/shard/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "575b293885dde537945911dc0276b44315c3aedfbaa091c71e5b1b70d1db5484",
+          "size": 812,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/shard/manifest.json"
+        },
+        {
+          "path": "sd/__init__.py",
+          "sha256": "713bc9e481150aa78a6e8b1bbb81bfad11bd6d96c003c0e5173f8e172becf7b1",
+          "size": 109,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/shard/sd/__init__.py"
+        },
+        {
+          "path": "sd/discovery.py",
+          "sha256": "f1a6cca251a908a60cf50692267d137b2948bffd2c5e028d7eacd1ab02cd7da4",
+          "size": 6953,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/shard/sd/discovery.py"
+        },
+        {
+          "path": "sd/engine.py",
+          "sha256": "d7d1f8fb092f291e0e7b2cc70e63ca895cb0e29f4854068d628adf1d2ccc0d94",
+          "size": 12711,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/shard/sd/engine.py"
+        },
+        {
+          "path": "sd/frames.py",
+          "sha256": "3f5b0688f066f87df0e062753516b21d7a2ab8a9662086c3ef46230e7f130267",
+          "size": 9340,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/shard/sd/frames.py"
+        },
+        {
+          "path": "sd/inject.py",
+          "sha256": "0cb7182e3eb556ce295c0eb15e8aea16ad8a277e98c1b88c2f66901b6777619a",
+          "size": 6765,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/shard/sd/inject.py"
+        }
+      ],
+      "id": "shard",
+      "manifest": "manifest.json",
+      "name": "SHARD",
+      "requires": [],
+      "risk": "active",
+      "scopes": [
+        "fs",
+        "radio"
+      ],
+      "targets": [],
+      "timeout": 180,
+      "version": "1.0.0"
+    },
+    {
+      "category": "network",
+      "description": "Discover SMB hosts on the local network via port 445 scan.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "8ce422ed41e971748e301a5b61c5e2749bde161ead1006f9e30772b1b8f0b8da",
+          "size": 4092,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/smb-spy/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "6e7494b4535a0462a2259cc992a0d41b8f2fe675799744410411f954c9796057",
+          "size": 376,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/smb-spy/manifest.json"
+        }
+      ],
+      "id": "smb-spy",
+      "manifest": "manifest.json",
+      "name": "SMB Spy",
+      "requires": [
+        "nmap"
+      ],
+      "risk": "active",
+      "scopes": [
+        "fs",
+        "net"
+      ],
+      "targets": [],
+      "timeout": 180,
+      "version": "1.0.0"
+    },
+    {
+      "category": "diagnostics",
+      "description": "Collect read-only host facts into a local report.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "bcebe70cdef596782733b5c299d468b4b9672228d483ffe1280c7278c11dc4f9",
+          "size": 1852,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/system-report/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "06ca2b15bc3aaa23e3077bfc3f0ec7a908e45620a7ce8b78ebb650a88a0a0a88",
+          "size": 290,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/system-report/manifest.json"
+        }
+      ],
+      "id": "system-report",
+      "manifest": "manifest.json",
+      "name": "System report",
+      "requires": [],
+      "risk": "passive",
+      "scopes": [
+        "fs"
+      ],
+      "targets": [],
+      "timeout": 30,
+      "version": "1.0.0"
+    },
+    {
+      "category": "network",
+      "description": "Connect to an allowed host and report certificate expiry. Active.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "1e5a1a61dfa795c2bcdeeb008ca52bd5658cfa6e0ac57b8b8669fa3799059ba3",
+          "size": 930,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/tls-expiry/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "2d99e749f7a4d0f54d141167e8a168653ce78abc00f69555d688985b7a1a86f0",
+          "size": 372,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/tls-expiry/manifest.json"
+        }
+      ],
+      "id": "tls-expiry",
+      "manifest": "manifest.json",
+      "name": "TLS expiry check",
+      "requires": [],
+      "risk": "active",
+      "scopes": [
+        "fs",
+        "net"
+      ],
+      "targets": [],
+      "timeout": 30,
+      "version": "1.0.0"
+    },
+    {
+      "category": "wifi",
+      "description": "Read the cached scan list and write a local inventory. No probes are sent.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "1aff53fe7b94c1ff1b8131dc0d26d5d4994dbc0ffa7ad92599aff8645509495d",
+          "size": 953,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/wifi-inventory/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "4ce6ebc62c0fbc2faf7ae6bb6bdc8c37e37559573e2ef4632b2371bafffbaa51",
+          "size": 341,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/wifi-inventory/manifest.json"
+        }
+      ],
+      "id": "wifi-inventory",
+      "manifest": "manifest.json",
+      "name": "Wi-Fi inventory",
+      "requires": [
+        "nmcli"
+      ],
+      "risk": "passive",
+      "scopes": [
+        "fs",
+        "radio"
+      ],
+      "targets": [
+        "wifi"
+      ],
+      "timeout": 30,
+      "version": "1.0.0"
+    },
+    {
+      "category": "wifi",
+      "description": "Save the selected AP context (SSID, BSSID, channel, security, signal) locally.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "786aacc594ddf97728030310a789ad899a78c09bf262568a1a294e5f2c7a9bce",
+          "size": 950,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/wifi-target-report/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "08a0c0dcbfb5f82767c9f7416aa1a6e7532d9f159658e3a53b58960d95ed5349",
+          "size": 346,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/wifi-target-report/manifest.json"
+        }
+      ],
+      "id": "wifi-target-report",
+      "manifest": "manifest.json",
+      "name": "Wi-Fi target report",
+      "requires": [],
+      "risk": "passive",
+      "scopes": [
+        "fs",
+        "radio"
+      ],
+      "targets": [
+        "wifi"
+      ],
+      "timeout": 20,
+      "version": "1.0.0"
+    },
+    {
+      "category": "recon",
+      "description": "Multi-mode recon scanner: recon, discovery, red team, and extinction modes. Uses the zillascan CLI when installed, with a built-in nmap/dig fallback.",
+      "entry": "main.py",
+      "files": [
+        {
+          "path": "main.py",
+          "sha256": "9f817cd232031b1d4ed63b91595e4a324160051f081ed323cc5e20c2bce2a4f7",
+          "size": 5898,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/zillascan/main.py"
+        },
+        {
+          "path": "manifest.json",
+          "sha256": "33f50d21b21092d30c4abc15af04d6da0f989171d4710f6bd5d92a20462b85e4",
+          "size": 534,
+          "url": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master/payloads/zillascan/manifest.json"
+        }
+      ],
+      "id": "zillascan",
+      "manifest": "manifest.json",
+      "name": "ZillaScan",
+      "requires": [],
+      "risk": "active",
+      "scopes": [
+        "fs",
+        "net"
+      ],
+      "targets": [],
+      "timeout": 600,
+      "version": "1.0.0"
+    }
+  ],
+  "schema": 1,
+  "source": "https://raw.githubusercontent.com/sinXne0/cinder-field-console/master"
+}

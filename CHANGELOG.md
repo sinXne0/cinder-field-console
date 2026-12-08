@@ -1,5 +1,53 @@
 # Changelog
 
+## 0.39.0 — 2026-12-07
+
+### Added
+
+- **Signed Payload Hub.** **Payloads → Payload Hub** installs optional
+  payloads from a GitHub-hosted catalog whose detached RSA/SHA-256 signature
+  is verified against a public key bundled with CINDER. Every file is checked
+  against its signed size and SHA-256, and the manifest must agree with the
+  signed entry before an install is atomically swapped in. A failed upgrade
+  leaves the previous install untouched. See
+  [docs/payload-hub.md](docs/payload-hub.md).
+- **Hub capability scopes.** Signed payloads receive only the `radio`, `net`
+  and `fs` scopes recorded in the catalog and a local `hub-meta.json`; the SDK
+  raises `ScopeError` for helpers outside the grant. Scope grants live in the
+  signed catalog, so a payload cannot widen its own access. Built-in and
+  operator-local payloads without scopes stay unrestricted.
+- **Protocol-aware credential harvesters in MITM.** The harvest reader now
+  parses HTTP Basic, FTP, POP3, IMAP, SMTP, Telnet and IRC authentication with
+  a stateful `tcpdump -A` parser, de-duplicates entries, writes clean
+  `[cred]` lines to the live feed and a `credentials-*.jsonl` file under loot,
+  and surfaces them in the Hits view.
+- **One-tap MITM chain with auto-rollback.** **Network → MITM → One-tap
+  MITM chain** detects the default interface, gateway and first ARP neighbour,
+  then starts poisoning, capture and harvest after one typed confirmation. A
+  watchdog rolls the session back if a core process dies unexpectedly. The
+  chain never edits routes or iptables; rollback restores only `ip_forward`.
+- **Neutral `.ir` IR library.** The Infrared screen can import a `.ir` file
+  (merging it into a per-user library) and export any remote, including
+  imported signals, as a neutral `.ir` file under `loot/ir`. Parsed NEC,
+  NECext, Sony12/15/20, RC5 and JVC signals and raw pulse/space data are
+  supported; unknown protocols are reported, not imported.
+
+### Changed
+
+- Payload manifest validation is shared between local payloads and the Hub,
+  including scope validation, and hidden staging directories are ignored when
+  scanning user payloads.
+- The Payloads browser now lists **Payload Hub** first; BadUSB and the grouped
+  payloads are unchanged below it.
+- The release tarball and installer now include `hub/catalog.json`, its
+  signature and the bundled public key.
+
+### Tests
+
+- Added protocol-harvester, one-tap chain, IR library and Payload Hub suites
+  covering signature and checksum failures, scope gating, atomic rollback and
+  round-trip IR import/export.
+
 ## 0.38.9 — 2026-12-07
 
 ### Fixed

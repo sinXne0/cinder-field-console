@@ -34,7 +34,7 @@ tar -czf "$OUT/$TARBALL" \
     --exclude='.pytest_cache' \
     --exclude='.ruff_cache' \
     --exclude='screenshots' \
-    cinder payloads docs assets bin packaging tools \
+    cinder payloads docs assets bin packaging tools hub \
     pyproject.toml README.md CHANGELOG.md LICENSE
 
 SHA256=$(sha256sum "$OUT/$TARBALL" | cut -d' ' -f1)

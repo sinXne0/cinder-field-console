@@ -30,15 +30,23 @@ class IRScreen(ListScreen):
         self._build()
 
     def _build(self) -> None:
+        ir.configure(self.app.paths)
         recv_ok, recv_why = ir.can_receive()
         send_ok, send_why = ir.can_send()
         db = ir.load_database()
         brands = db["brands"]
+        imports = ir.user_brands()
         items = [
             MenuItem("Universal remote", f"{len(brands)} brands",
                      status="available" if send_ok else "unavailable",
                      enabled=send_ok, reason=send_why, icon="ir",
                      meta={"active": True}),
+            MenuItem("Import .ir library",
+                     f"merge a .ir file · {len(imports)} imported",
+                     status="available", icon="code"),
+            MenuItem("Export library",
+                     f"{len(brands)} brands · write .ir to loot",
+                     status="available", icon="code"),
             MenuItem("Receive raw", "8s, passive",
                      status="available" if recv_ok else "unavailable",
                      enabled=recv_ok, reason=recv_why, icon="ir"),
@@ -58,6 +66,11 @@ class IRScreen(ListScreen):
     def on_activate(self, item: MenuItem) -> None:
         if item.label == "Universal remote":
             self.app.push(IRBrandScreen(self.app))
+        elif item.label == "Import .ir library":
+            self.app.prompt("Import IR library", ".ir file path", "",
+                            self._import, max_len=200)
+        elif item.label == "Export library":
+            self.app.push(IRExportScreen(self.app))
         elif item.label == "Receive raw":
             run_output(self.app, "IR receive",
                        lambda job: self._receive(job), "Infrared / Receive",
@@ -76,11 +89,47 @@ class IRScreen(ListScreen):
                 "No lircd remote database is required.",
             ], "Infrared / Capability"))
 
+    def _import(self, path: str) -> None:
+        ok, message = ir.import_file(self.app.paths, path)
+        self.app.log.event("ir", "import", path=path, ok=ok, message=message)
+        self.app.toast(message)
+        self.refresh()
+
     @staticmethod
     def _receive(job) -> int:
         code = ir.receive(8, job)
         job.progress(1.0, "done")
         return code
+
+
+class IRExportScreen(ListScreen):
+    """Write one remote, including imported signals, as a neutral .ir file."""
+
+    title = "Export IR library"
+    breadcrumb = "Infrared / Export"
+    subtitle = "Pick a remote; the .ir file is written under loot/ir."
+    empty_text = "No remotes to export."
+
+    def on_enter(self) -> None:
+        ir.configure(self.app.paths)
+        self.refresh()
+
+    def refresh(self) -> None:
+        items = []
+        for brand in ir.brands():
+            items.append(MenuItem(brand, ir.remote_summary(brand),
+                                  status="available", icon="ir",
+                                  data=brand))
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        if not item.data:
+            return
+        ok, message = ir.save_export(self.app.paths, str(item.data))
+        self.app.log.event("ir", "export", remote=str(item.data), ok=ok,
+                           message=message)
+        self.app.toast(message if ok else f"Export failed: {message}")
+        self.refresh()
 
 
 class IRBrandScreen(ListScreen):
@@ -93,6 +142,7 @@ class IRBrandScreen(ListScreen):
         self._build()
 
     def _build(self) -> None:
+        ir.configure(self.app.paths)
         items = []
         for brand in ir.brands():
             items.append(MenuItem(
@@ -115,6 +165,7 @@ class IRRemoteScreen(ListScreen):
 
     def __init__(self, app, brand: str):
         super().__init__(app)
+        ir.configure(app.paths)
         self.brand = brand
         self.title = f"IR · {brand}"
         entry = ir.remote(brand) or {}
@@ -130,9 +181,9 @@ class IRRemoteScreen(ListScreen):
         items = []
         for key in keys:
             items.append(MenuItem(
-                ir.pretty_key(key),
-                f"code {functions[key]}", status="available", icon="ir",
-                data=key, meta={"active": True}))
+                ir.pretty_key(key), ir.key_detail(self.brand, key),
+                status="available", icon="ir", data=key,
+                meta={"active": True}))
         items.append(MenuItem("Remote info", ir.remote_summary(self.brand),
                               status="available", icon="shield"))
         self.set_items(items, keep=True)
@@ -149,6 +200,7 @@ class IRRemoteScreen(ListScreen):
                 f"protocol   {entry.get('protocol', '?')}",
                 f"device     {entry.get('device_id', '?')}",
                 f"subdevice  {entry.get('subdevice', '-')}",
+                f"source     {entry.get('source', 'irdb')}",
                 f"keys       {len(ir.functions(self.brand))}",
                 "",
                 "Contains/accesses irdb by Simon Peter",

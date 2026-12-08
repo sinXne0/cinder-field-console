@@ -150,8 +150,10 @@ def test_payloads_screen_exposes_badusb(tmp_path):
         screen = PayloadsScreen(app)
         app.push(screen)
         labels = [item.label for item in screen.all_items]
-        assert labels[0] == "BadUSB / Ducky scripts"
-        screen.on_activate(screen.all_items[0])
+        assert "Payload Hub" in labels
+        badusb = next(item for item in screen.all_items
+                      if item.label == "BadUSB / Ducky scripts")
+        screen.on_activate(badusb)
         assert isinstance(app.screen, BadUSBScreen)
         assert any(item.label == "HID gadget" for item in app.screen.all_items)
         category = next(item for item in app.screen.all_items

@@ -351,8 +351,10 @@ def test_start_with_harvest_and_dns(monkeypatch, tmp_path):
     assert session.dns_saved.endswith(".log")
     hosts = tmp_path / "loot" / "mitm"
     assert list(hosts.glob("dns-*.hosts"))
-    # traffic + dsniff + urlsnarf + dnsspoof readers
-    assert len(readers) == 4
+    # traffic + dsniff + urlsnarf + protocol parser + dnsspoof readers
+    assert len(readers) == 5
+    assert session.protocol is True
+    assert session.cred_saved.endswith(".jsonl")
     assert any("dsniff" in reader.argv for reader in readers)
     assert any("urlsnarf" in reader.argv for reader in readers)
     assert any("dnsspoof" in reader.argv for reader in readers)

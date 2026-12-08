@@ -15,6 +15,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import struct
 from pathlib import Path
 
@@ -47,16 +48,46 @@ RC5_HALF = 889
 
 
 _DB_CACHE: dict | None = None
-_DB_MTIME: float | None = None
+_DB_MTIME: object = None
+_USER_DB: Path | None = None
+
+
+def configure(paths) -> None:
+    """Point imports at the running installation's data directory.
+
+    The library is kept outside the package so an OTA update never replaces
+    operator-imported remotes.
+    """
+    global _USER_DB, _DB_CACHE, _DB_MTIME
+    _USER_DB = Path(paths.data) / "ir-library.json"
+    _DB_CACHE = None
+    _DB_MTIME = None
+
+
+def user_db_path() -> Path:
+    if _USER_DB is not None:
+        return _USER_DB
+    root = os.environ.get("CINDER_DATA")
+    if root:
+        return Path(root) / "ir-library.json"
+    if Path("/var/lib/cinder").is_dir():
+        return Path("/var/lib/cinder/ir-library.json")
+    return Path.home() / ".config" / "cinder" / "ir-library.json"
 
 
 def load_database() -> dict:
     global _DB_CACHE, _DB_MTIME
+    user_path = user_db_path()
     try:
-        mtime = DB_PATH.stat().st_mtime
+        builtin_mtime = DB_PATH.stat().st_mtime
     except OSError:
-        mtime = None
-    if _DB_CACHE is not None and mtime == _DB_MTIME:
+        builtin_mtime = None
+    try:
+        user_mtime = user_path.stat().st_mtime
+    except OSError:
+        user_mtime = None
+    stamp = (builtin_mtime, user_mtime)
+    if _DB_CACHE is not None and stamp == _DB_MTIME:
         return _DB_CACHE
     try:
         data = json.loads(DB_PATH.read_text(encoding="utf-8"))
@@ -65,8 +96,18 @@ def load_database() -> dict:
     brands = data.get("brands") if isinstance(data, dict) else None
     if not isinstance(brands, dict):
         brands = {}
-    _DB_CACHE = {"source": data.get("source", ""), "brands": brands}
-    _DB_MTIME = mtime
+    merged = dict(brands)
+    try:
+        user = json.loads(user_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        user = {}
+    extra = user.get("brands") if isinstance(user, dict) else None
+    if isinstance(extra, dict):
+        for name, entry in extra.items():
+            if isinstance(entry, dict):
+                merged[str(name)] = entry
+    _DB_CACHE = {"source": data.get("source", ""), "brands": merged}
+    _DB_MTIME = stamp
     return _DB_CACHE
 
 
@@ -82,7 +123,7 @@ def remote(brand: str) -> dict | None:
     return None
 
 
-def functions(brand: str) -> dict[str, int]:
+def functions(brand: str) -> dict[str, object]:
     entry = remote(brand)
     if not entry:
         return {}
@@ -107,8 +148,17 @@ def remote_summary(brand: str) -> str:
     entry = remote(brand)
     if not entry:
         return "no remote"
-    return (f"{entry.get('protocol', '?')} {entry.get('device_id', '?')}/"
-            f"{entry.get('subdevice', '-')} · {len(functions(brand))} keys")
+    funcs = functions(brand)
+    protocol = str(entry.get("protocol") or "")
+    if not protocol:
+        kinds = {str(value.get("protocol", ""))
+                 for value in funcs.values() if isinstance(value, dict)}
+        protocol = kinds.pop() if len(kinds) == 1 else (
+            "mixed" if kinds else "?")
+    if entry.get("device_id") is None:
+        return f"{protocol} · {len(funcs)} signals"
+    return (f"{protocol} {entry.get('device_id', '?')}/"
+            f"{entry.get('subdevice', '-')} · {len(funcs)} keys")
 
 
 # ---------------------------------------------------------------------------
@@ -197,17 +247,11 @@ def encode_jvc(device: int, function: int) -> list[int]:
     return frame
 
 
-def encode(entry: dict, key: str) -> tuple[list[int], int, str]:
-    funcs = entry.get("functions") or {}
-    if key not in funcs:
-        raise KeyError(key)
-    protocol = str(entry.get("protocol") or "")
-    device = int(entry.get("device_id") or 0)
-    subdevice = int(entry.get("subdevice") or -1)
-    function = int(funcs[key])
+def _encode_fields(protocol: str, device: int, subdevice: int,
+                   function: int) -> tuple[list[int], int, str]:
     if protocol in ("NEC", "NEC1", "NEC2"):
         return encode_nec(device, subdevice, function, False), 38000, protocol
-    if protocol in ("NECx1", "NECx2"):
+    if protocol in ("NECx1", "NECx2", "NECext"):
         return encode_nec(device, subdevice, function, True), 38000, protocol
     if protocol in ("Sony12", "Sony15", "Sony20"):
         return (encode_sony(protocol, device, subdevice, function), 40000,
@@ -217,6 +261,308 @@ def encode(entry: dict, key: str) -> tuple[list[int], int, str]:
     if protocol == "JVC":
         return encode_jvc(device, function), 38000, protocol
     raise ValueError(f"unsupported IR protocol: {protocol}")
+
+
+def encode_signal(signal: dict) -> tuple[list[int], int, str]:
+    """Encode one imported signal, either parsed fields or raw timings."""
+    kind = str(signal.get("type", "parsed")).lower()
+    if kind == "raw" or str(signal.get("protocol", "")).upper() == "RAW":
+        raw = [int(value) for value in signal.get("raw") or []]
+        if not raw or len(raw) % 2 == 0:
+            raise ValueError("raw IR signal must have an odd edge count")
+        if any(value <= 0 or value > 0x7FFFFFFF for value in raw):
+            raise ValueError("invalid raw IR duration")
+        carrier = int(signal.get("frequency") or 38000)
+        return raw, carrier, "RAW"
+    protocol = str(signal.get("protocol") or "")
+    return _encode_fields(protocol, int(signal.get("device_id") or 0),
+                          int(signal.get("subdevice") or -1),
+                          int(signal.get("function") or 0))
+
+
+def encode(entry: dict, key: str) -> tuple[list[int], int, str]:
+    funcs = entry.get("functions") or {}
+    if key not in funcs:
+        raise KeyError(key)
+    value = funcs[key]
+    if isinstance(value, dict):
+        return encode_signal(value)
+    return _encode_fields(str(entry.get("protocol") or ""),
+                          int(entry.get("device_id") or 0),
+                          int(entry.get("subdevice") or -1), int(value))
+
+
+def key_detail(brand: str, key: str) -> str:
+    funcs = functions(brand)
+    value = funcs.get(key)
+    if isinstance(value, dict):
+        if str(value.get("type", "")).lower() == "raw":
+            return f"raw {len(value.get('raw') or [])} edges"
+        return (f"{value.get('protocol', '?')} "
+                f"0x{int(value.get('function') or 0):02X}")
+    return f"code {value}"
+
+
+# ---------------------------------------------------------------------------
+# neutral .ir library import / export
+
+
+def _hex_bytes(value: str) -> list[int]:
+    out = []
+    for token in str(value).replace(",", " ").split():
+        try:
+            out.append(int(token, 16))
+        except ValueError:
+            try:
+                out.append(int(token, 0))
+            except ValueError:
+                return []
+    return out
+
+
+def _raw_data(value: str) -> list[int]:
+    out = []
+    for token in str(value).replace(",", " ").split():
+        try:
+            out.append(int(token))
+        except ValueError:
+            try:
+                out.append(int(token, 0))
+            except ValueError:
+                return []
+    return out
+
+
+def _protocol_name(value: str) -> str:
+    key = re.sub(r"[^a-z0-9]", "", str(value or "").lower())
+    names = {
+        "nec": "NEC", "nec1": "NEC", "nec2": "NEC",
+        "necext": "NECx1", "necx": "NECx1", "necx1": "NECx1",
+        "necx2": "NECx2",
+        "sony": "Sony12", "sirc": "Sony12", "sirc12": "Sony12",
+        "sony12": "Sony12", "sirc15": "Sony15", "sony15": "Sony15",
+        "sirc20": "Sony20", "sony20": "Sony20",
+        "rc5": "RC5", "jvc": "JVC",
+    }
+    return names.get(key, "")
+
+
+def _bytes_text(values: list[int], count: int = 4) -> str:
+    row = [int(value) & 0xFF for value in values[:count]]
+    row += [0] * (count - len(row))
+    return " ".join(f"{value:02X}" for value in row)
+
+
+def normalize_signal(fields: dict) -> dict | None:
+    """Turn one .ir signal block into a Cinder sendable signal."""
+    kind = str(fields.get("type", "")).strip().lower()
+    if kind == "raw":
+        raw = _raw_data(fields.get("data", ""))
+        if not raw or len(raw) % 2 == 0:
+            return None
+        if any(value <= 0 or value > 0x7FFFFFFF for value in raw):
+            return None
+        try:
+            frequency = int(float(fields.get("frequency", 38000)))
+            duty = float(fields.get("duty_cycle", 0.33))
+        except (TypeError, ValueError):
+            frequency, duty = 38000, 0.33
+        return {"type": "raw", "protocol": "RAW", "frequency": frequency,
+                "duty_cycle": duty, "raw": raw}
+    if kind != "parsed":
+        return None
+    protocol = _protocol_name(fields.get("protocol", ""))
+    if not protocol:
+        return None
+    address = _hex_bytes(fields.get("address", ""))
+    command = _hex_bytes(fields.get("command", ""))
+    if not address or not command:
+        return None
+    subdevice = -1
+    if protocol in ("NECx1", "NECx2", "Sony20") and len(address) > 1:
+        subdevice = address[1]
+    return {
+        "type": "parsed",
+        "protocol": protocol,
+        "device_id": address[0],
+        "subdevice": subdevice,
+        "function": command[0],
+    }
+
+
+def parse_ir_text(text: str) -> tuple[list[tuple[str, dict]], list[str]]:
+    """Parse a neutral ``.ir`` library into (name, signal) pairs."""
+    signals: list[tuple[str, dict]] = []
+    skipped: list[str] = []
+    block: dict = {}
+
+    def finish() -> None:
+        if not block:
+            return
+        name = str(block.get("name", "")).strip()
+        signal = normalize_signal(block)
+        if name and signal:
+            signals.append((name, signal))
+        elif name:
+            skipped.append(name)
+        block.clear()
+
+    for raw in str(text).splitlines():
+        line = raw.strip()
+        if not line:
+            finish()
+            continue
+        content = line[1:].strip() if line.startswith("#") else line
+        if not content:
+            finish()
+            continue
+        if ":" not in content:
+            if ("data" in block and block.get("type", "").lower() == "raw"
+                    and content.replace(" ", "").isdigit()):
+                block["data"] = block.get("data", "") + " " + content
+            continue
+        key, value = content.split(":", 1)
+        key, value = key.strip().lower(), value.strip()
+        if key in ("filetype", "version"):
+            continue
+        if key == "name":
+            finish()
+        if key == "data" and "data" in block:
+            block["data"] += " " + value
+        else:
+            block[key] = value
+    finish()
+    return signals, skipped
+
+
+def _slug(value: str) -> str:
+    text = re.sub(r"[^A-Za-z0-9 _.+()-]+", "", str(value or "")).strip()
+    return (text or "imported")[:48]
+
+
+def user_brands() -> list[str]:
+    return sorted(_user_database()["brands"], key=lambda name: str(name).lower())
+
+
+def _user_database() -> dict:
+    path = user_db_path()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    brands = data.get("brands") if isinstance(data, dict) else None
+    return {"source": "IR library imports",
+            "brands": brands if isinstance(brands, dict) else {}}
+
+
+def _save_user_database(data: dict) -> None:
+    path = user_db_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    try:
+        tmp.chmod(0o600)
+    except OSError:
+        pass
+    tmp.replace(path)
+    global _DB_CACHE, _DB_MTIME
+    _DB_CACHE = None
+    _DB_MTIME = None
+
+
+def import_library(text: str, name: str = "") -> tuple[bool, str]:
+    """Merge a ``.ir`` library into the operator's user database."""
+    signals, skipped = parse_ir_text(text)
+    if not signals:
+        return False, "no supported signals in this .ir file"
+    brand = _slug(name or "imported")
+    database = _user_database()
+    replaced = any(existing.lower() == brand.lower()
+                   for existing in load_database()["brands"])
+    protocols = {signal.get("protocol", "") for _key, signal in signals}
+    database["brands"][brand] = {
+        "source": "IR library (.ir)",
+        "protocol": protocols.pop() if len(protocols) == 1 else "mixed",
+        "functions": {key: signal for key, signal in signals},
+    }
+    _save_user_database(database)
+    message = (f"{'replaced' if replaced else 'imported'} {brand}: "
+               f"{len(signals)} signals")
+    if skipped:
+        message += f", {len(skipped)} unsupported"
+    return True, message
+
+
+def import_file(paths, path, name: str = "") -> tuple[bool, str]:
+    try:
+        text = Path(path).expanduser().read_text(encoding="utf-8",
+                                                 errors="replace")
+    except OSError as exc:
+        return False, str(exc)
+    label = name or Path(path).stem
+    return import_library(text, label)
+
+
+def export_library(brand: str) -> tuple[str, str]:
+    """Render one remote (including imports) as a neutral ``.ir`` library."""
+    entry = remote(brand)
+    if not entry:
+        return "", f"unknown remote: {brand}"
+    funcs = functions(brand)
+    if not funcs:
+        return "", f"{brand} has no signals"
+    lines = ["Filetype: IR signals file", "Version: 1", "#"]
+    for key in sorted(funcs):
+        value = funcs[key]
+        lines.append(f"name: {key}")
+        if isinstance(value, dict):
+            if str(value.get("type", "")).lower() == "raw":
+                raw = " ".join(str(int(v)) for v in value.get("raw") or [])
+                lines += [
+                    "type: raw",
+                    f"frequency: {int(value.get('frequency') or 38000)}",
+                    f"duty_cycle: {float(value.get('duty_cycle') or 0.33):.6f}",
+                    f"data: {raw}",
+                ]
+            else:
+                protocol = str(value.get("protocol") or "NEC")
+                label = "NECext" if protocol in ("NECx1", "NECx2") else protocol
+                device = int(value.get("device_id") or 0)
+                subdevice = int(value.get("subdevice") or -1)
+                address = [device]
+                if label in ("NECext", "Sony20"):
+                    address.append(subdevice if subdevice >= 0 else 0)
+                lines += [
+                    "type: parsed",
+                    f"protocol: {label}",
+                    f"address: {_bytes_text(address, 2 if len(address) > 1 else 4)}",
+                    f"command: {_bytes_text([int(value.get('function') or 0)])}",
+                ]
+        else:
+            protocol = str(entry.get("protocol") or "NEC")
+            lines += [
+                "type: parsed",
+                f"protocol: {protocol}",
+                f"address: {_bytes_text([int(entry.get('device_id') or 0)], 4)}",
+                f"command: {_bytes_text([int(value)])}",
+            ]
+        lines.append("#")
+    return "\n".join(lines) + "\n", brand
+
+
+def save_export(paths, brand: str) -> tuple[bool, str]:
+    text, message = export_library(brand)
+    if not text:
+        return False, message
+    root = Path(paths.data) / "loot" / "ir"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / (_slug(brand) + ".ir")
+    try:
+        path.write_text(text, encoding="utf-8")
+        path.chmod(0o600)
+    except OSError as exc:
+        return False, str(exc)
+    return True, str(path)
 
 
 # ---------------------------------------------------------------------------
@@ -419,6 +765,7 @@ def lines() -> list[str]:
     out.append(f"lircd.conf   {'present' if LIRC_CONF.exists() else 'missing'}")
     database = load_database()
     out.append(f"remote db    {len(database['brands'])} brands")
+    out.append(f"imports      {len(user_brands())} remotes")
     out.append("")
     out.append("# universal remotes")
     for name in brands()[:60]:

@@ -47,10 +47,12 @@ class PayloadRunner:
         data = self.paths.data / "payload-data" / payload.id
         data.mkdir(parents=True, exist_ok=True)
         env = os.environ.copy()
+        managed = payload.managed_scopes
         env.update({
             "CINDER_PAYLOAD_ID": payload.id,
             "CINDER_DRY_RUN": "1" if dry_run else "0",
             "CINDER_ALLOW_ACTIVE": "1" if (allow_active and not dry_run) else "0",
+            "CINDER_HUB": "1" if payload.hub else "0",
             "CINDER_SCOPE_JSON": json.dumps({
                 "enabled": self.settings.scope_enabled,
                 "allow": self.settings.scope_allow,
@@ -66,6 +68,10 @@ class PayloadRunner:
             "TMPDIR": str(self.paths.cache),
             "PATH": tool_path(),
         })
+        if managed is None:
+            env.pop("CINDER_SCOPES", None)
+        else:
+            env["CINDER_SCOPES"] = json.dumps(sorted(set(managed)))
         timeout = min(payload.timeout, max(5, self.settings.payload_timeout_default * 5))
         job.log(f"# {payload.name} v{payload.version} ({payload.risk})")
         if dry_run:

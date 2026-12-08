@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cinder-field-console"
-version = "0.38.8"
+version = "0.39.0"
 description = "Independent keyboard-first field console for the M5Stack CardputerZero"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -41,7 +41,7 @@ packages = [
 ]
 
 [tool.setuptools.package-data]
-cinder = ["assets/fonts/*.ttf", "assets/fonts/*.txt", "data/*.json"]
+cinder = ["assets/fonts/*.ttf", "assets/fonts/*.txt", "data/*.json", "data/*.pem"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
