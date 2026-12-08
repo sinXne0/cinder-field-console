@@ -11,7 +11,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import theme
+from . import privacy, theme
 from .config import Paths, load_settings
 from .hardware import wifi
 from .hardware.capability import Capability, cap, run, tool
@@ -71,6 +71,7 @@ class App:
         self.paths.ensure()
         wifi.set_cache_dir(self.paths.cache)
         self.settings = load_settings(self.paths)
+        privacy.set_enabled(self.settings.privacy_blur)
         self.log = SessionLog(self.paths.logs, self.settings.log_retention_days)
         self.log.purge_old()
         self.scope = ScopeGuard(self.settings.scope_enabled, self.settings.scope_allow)

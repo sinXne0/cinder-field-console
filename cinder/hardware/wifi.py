@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import privacy
 from .capability import run, tool
 
 
@@ -27,6 +28,9 @@ class WifiNetwork:
     channel: str
     security: str
     in_use: str = ""
+
+    def __post_init__(self) -> None:
+        privacy.register_ssid(self.ssid)
 
     @property
     def display(self) -> str:
@@ -354,6 +358,9 @@ class ScanEntry:
     last_seen: float = 0.0
     utilization: int = 0      # AP-reported BSS Load, 0..255
     width_mhz: int = 0        # primary/STA channel width
+
+    def __post_init__(self) -> None:
+        privacy.register_ssid(self.ssid)
 
     @property
     def signal(self) -> int:

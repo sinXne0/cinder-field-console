@@ -3,6 +3,8 @@
 
     ./tools/hub_catalog.py                 # build + sign + verify
     ./tools/hub_catalog.py --verify-only   # verify the committed catalog
+    ./tools/hub_catalog.py --check         # validate payloads/ manifests only
+    ./tools/hub_catalog.py --stale         # fail if catalog.json is out of date
     ./tools/hub_catalog.py --key ~/.config/cinder/hub-signing-key.pem
 
 The private key is never committed.  The public half lives at
@@ -137,6 +139,93 @@ def build(base: str) -> dict:
     }
 
 
+def _payload_dirs(selection) -> list[Path]:
+    if not selection:
+        root = ROOT / "payloads"
+        if not root.is_dir():
+            return []
+        return sorted(path for path in root.iterdir() if path.is_dir())
+    directories = []
+    for raw in selection:
+        path = Path(raw)
+        if not path.is_absolute():
+            path = ROOT / path
+        if not path.exists():
+            path = ROOT / "payloads" / raw
+        directories.append(path)
+    return directories
+
+
+def check(selection) -> int:
+    """Validate payload manifests without needing the signing key."""
+    directories = _payload_dirs(selection)
+    if not directories:
+        print("no payload directories found", file=sys.stderr)
+        return 1
+    ok = 0
+    failed = 0
+    for directory in directories:
+        if not directory.is_dir():
+            print(f"FAIL {directory.name}: not a directory", file=sys.stderr)
+            failed += 1
+            continue
+        manifest_file = directory / "manifest.json"
+        if not manifest_file.is_file():
+            print(f"FAIL {directory.name}: missing manifest.json", file=sys.stderr)
+            failed += 1
+            continue
+        try:
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"FAIL {directory.name}: {exc}", file=sys.stderr)
+            failed += 1
+            continue
+        problems = validate_manifest(manifest, directory)
+        if problems:
+            print(f"FAIL {directory.name}: {'; '.join(problems)}", file=sys.stderr)
+            failed += 1
+            continue
+        print(f"ok   {manifest['id']}  {manifest.get('name', '')} "
+              f"v{manifest.get('version', '?')}")
+        ok += 1
+    print(f"==> {ok} valid, {failed} failed")
+    return 0 if failed == 0 else 1
+
+
+def stale(output: Path, base: str) -> int:
+    """Fail when the committed catalog does not match payloads/."""
+    if not output.is_file():
+        print(f"stale: catalog not found: {output}", file=sys.stderr)
+        return 1
+    try:
+        committed = json.loads(output.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        print(f"stale: cannot read {output}: {exc}", file=sys.stderr)
+        return 1
+    current = build(base)
+    old = {str(entry.get("id")): entry
+           for entry in committed.get("payloads") or []}
+    new = {str(entry["id"]): entry for entry in current["payloads"]}
+    added = sorted(new.keys() - old.keys())
+    removed = sorted(old.keys() - new.keys())
+    changed = sorted(key for key in new.keys() & old.keys()
+                     if new[key] != old[key])
+    source_changed = committed.get("source") != current["source"]
+    if not (added or removed or changed or source_changed):
+        print(f"==> catalog is up to date ({len(new)} payloads)")
+        return 0
+    print("stale: hub/catalog.json does not match payloads/", file=sys.stderr)
+    for label, values in (("added", added), ("removed", removed),
+                          ("changed", changed)):
+        if values:
+            print(f"  {label}: {', '.join(values)}", file=sys.stderr)
+    if source_changed:
+        print(f"  source: {committed.get('source')!r} -> {current['source']!r}",
+              file=sys.stderr)
+    print("Run ./tools/hub_catalog.py to rebuild and sign it.", file=sys.stderr)
+    return 1
+
+
 def _openssl() -> str:
     found = shutil.which("openssl")
     if not found:
@@ -181,11 +270,20 @@ def main() -> int:
                         help="sign the catalog with the private key")
     parser.add_argument("--verify-only", action="store_true",
                         help="only verify the existing catalog")
+    parser.add_argument("--check", nargs="*", metavar="PAYLOAD",
+                        help="validate payload manifests (all, or the named dirs)")
+    parser.add_argument("--stale", action="store_true",
+                        help="fail if the committed catalog is out of date")
     parser.add_argument("--base-url", default=DEFAULT_BASE)
     parser.add_argument("--key", type=Path, default=DEFAULT_KEY)
     parser.add_argument("--public", type=Path, default=DEFAULT_PUBLIC)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args()
+
+    if args.check is not None:
+        return check(args.check)
+    if args.stale:
+        return stale(args.output, args.base_url.rstrip("/"))
 
     if args.verify_only:
         verify(args.output, args.public)

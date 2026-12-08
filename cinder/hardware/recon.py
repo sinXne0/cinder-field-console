@@ -21,6 +21,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .. import privacy
 from . import radio, wifi
 from .capability import run, tool
 
@@ -284,6 +285,9 @@ class AP:
     last_seen: float = field(default_factory=time.time)
     clients: set[str] = field(default_factory=set)
 
+    def __post_init__(self) -> None:
+        privacy.register_ssid(self.ssid)
+
     @property
     def vendor(self) -> str:
         return wifi.vendor_for(self.bssid)
@@ -315,6 +319,11 @@ class Client:
     ssid: str = ""
     probed_ssids: set[str] = field(default_factory=set)
 
+    def __post_init__(self) -> None:
+        privacy.register_ssid(self.ssid)
+        for value in self.probed_ssids:
+            privacy.register_ssid(value)
+
     @property
     def vendor(self) -> str:
         return wifi.vendor_for(self.mac)
@@ -343,6 +352,9 @@ class ProbedSSID:
     clients: set[str] = field(default_factory=set)
     count: int = 0
     last_seen: float = field(default_factory=time.time)
+
+    def __post_init__(self) -> None:
+        privacy.register_ssid(self.ssid)
 
     @property
     def display(self) -> str:

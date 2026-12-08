@@ -87,6 +87,9 @@ class PayloadHubScreen(ListScreen):
         items.append(MenuItem("How signing works", "trust, hashes, scopes",
                               status="available", icon="help",
                               data={"help": True}))
+        items.append(MenuItem("Submit a payload", "open a PR on GitHub",
+                              status="available", icon="code",
+                              data={"submit": True}))
         self.set_items(items, keep=True)
         if not self.loaded and not self.loading:
             self.subtitle = "Catalog not loaded. Press r to retry."
@@ -118,6 +121,10 @@ class PayloadHubScreen(ListScreen):
         elif isinstance(data, dict) and data.get("help"):
             self.app.push(TextScreen(self.app, "Hub signing", _SIGNING_TEXT,
                                      "Payloads / Hub / Signing"))
+        elif isinstance(data, dict) and data.get("submit"):
+            self.app.push(TextScreen(self.app, "Submit a payload",
+                                     _CONTRIBUTE_TEXT,
+                                     "Payloads / Hub / Contribute"))
         elif isinstance(data, dict):
             self.app.push(HubEntryScreen(self.app, data, self.catalog or {}))
 
@@ -288,4 +295,28 @@ _SIGNING_TEXT = [
     "Scope grants come from the signed",
     "catalog, not from the payload manifest,",
     "so a payload cannot widen its own access.",
+]
+
+_CONTRIBUTE_TEXT = [
+    "# add to the hub",
+    "Anyone can propose a payload.",
+    "",
+    "1. fork sinXne0/",
+    "   cinder-field-console on GitHub",
+    "2. add payloads/<id>/ with a",
+    "   manifest.json and entry script",
+    "3. run",
+    "   python3 tools/hub_catalog.py",
+    "   --check payloads/<id>",
+    "4. open a pull request",
+    "",
+    "CI validates every manifest. A",
+    "maintainer reviews the code, then",
+    "rebuilds and signs catalog.json",
+    "with the offline Hub key.",
+    "",
+    "Read CONTRIBUTING.md for the",
+    "manifest fields, scopes and the",
+    "review checklist. Do not include",
+    "a catalog signature in your PR.",
 ]

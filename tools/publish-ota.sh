@@ -18,6 +18,11 @@ cd "$ROOT"
 VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' cinder/version.py)
 [ -n "$VERSION" ] || { echo "publish-ota: no version in cinder/version.py" >&2; exit 1; }
 
+if ! python3 "$ROOT/tools/hub_catalog.py" --stale; then
+    echo "publish-ota: rebuild and sign hub/catalog.json first" >&2
+    exit 1
+fi
+
 "$ROOT/tools/make-release.sh"
 OUT="$ROOT/build/release"
 TARBALL="cinder-${VERSION}-source.tar.gz"

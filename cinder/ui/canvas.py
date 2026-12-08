@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from .. import theme
+from .. import privacy, theme
 from .fonts import FontBook
 
 try:  # numpy is present on the target image; it is optional for the simulator.
@@ -35,6 +35,8 @@ class Canvas:
 
     def text(self, xy, text: str, size: int = theme.BODY_FONT, fill=None,
              bold: bool = False, anchor: str | None = None, mono: bool = False) -> None:
+        if isinstance(text, str):
+            text = privacy.redact(text)
         colour = theme.TEXT if fill is None else fill
         font = self.fonts.get(size, bold, mono)
         if not text or not isinstance(text, str) or "\n" in text:
@@ -59,7 +61,7 @@ class Canvas:
 
     def text_width(self, text: str, size: int = theme.BODY_FONT, bold: bool = False,
                    mono: bool = False) -> int:
-        return self.fonts.measure(text, size, bold, mono)[0]
+        return self.fonts.measure(privacy.redact(text), size, bold, mono)[0]
 
     def fit(self, text: str, width: int, size: int = theme.BODY_FONT, bold: bool = False,
             ellipsis: str = "\u2026", mono: bool = False) -> str:

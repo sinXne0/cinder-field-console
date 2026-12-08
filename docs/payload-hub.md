@@ -76,6 +76,27 @@ Change it with **Payload Hub → Hub URL** or the `payload_hub_url` setting in
 `/var/lib/cinder/settings.json`. Only `http(s)` URLs are accepted. An empty
 value falls back to the built-in default.
 
+## Contributing a payload
+
+The Hub is open to pull requests. Anyone can add a payload under
+`payloads/<id>/` and open a PR against
+[`sinXne0/cinder-field-console`](https://github.com/sinXne0/cinder-field-console);
+the signing key stays with the maintainers.
+
+1. Add `payloads/<id>/manifest.json` and the entry script. Declare `risk` and
+   the minimum `scopes` (`radio`, `net`, `fs`).
+2. Validate it locally:
+   `python3 tools/hub_catalog.py --check payloads/<id>`.
+3. Open the pull request. CI validates every manifest and never receives the
+   private key.
+4. A maintainer reviews the code for safety and scope, merges it, then rebuilds
+   and signs `hub/catalog.json` locally.
+5. The payload appears in the Hub after the signed catalog is published.
+
+Full instructions, the manifest fields and the review checklist are in
+[CONTRIBUTING.md](../CONTRIBUTING.md). Payload PRs should not modify
+`hub/catalog.json` or `hub/catalog.json.sig`.
+
 ## Building and signing the catalog
 
 `tools/hub_catalog.py` builds the catalog from `payloads/`, signs it and
@@ -85,6 +106,13 @@ verifies the result:
 # Build + sign + verify (default)
 ./tools/hub_catalog.py
 
+# Validate payload manifests only (no key needed; used by PR CI)
+./tools/hub_catalog.py --check
+./tools/hub_catalog.py --check payloads/<id>
+
+# Fail if the committed catalog does not match payloads/
+./tools/hub_catalog.py --stale
+
 # Verify the committed catalog only
 ./tools/hub_catalog.py --verify-only
 
@@ -92,6 +120,10 @@ verifies the result:
 ./tools/hub_catalog.py --key ~/.config/cinder/hub-signing-key.pem \
                        --output hub/catalog.json
 ```
+
+`tools/publish-ota.sh` runs `--stale` before building a release, so a payload
+added without rebuilding the catalog blocks publishing rather than shipping an
+inconsistent Hub.
 
 The committed artifacts are `hub/catalog.json` and `hub/catalog.json.sig`.
 The builder records, for every payload, its manifest fields, declared or

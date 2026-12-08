@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.40.0 — 2026-12-07
+
+### Added
+
+- **Privacy blur for filming.** **Settings → Privacy blur** masks IPv4/IPv6
+  addresses, MAC/BSSIDs and learned access-point names with a shaded run on
+  every screen, dialog and toast. Masking happens in the canvas render path, so
+  no screen has to opt in. The SSID registry is process-local and is never
+  written to disk or logs.
+- **Payload Hub contributions.** Anyone can propose a payload by opening a pull
+  request under `payloads/`. The Hub screen now has a **Submit a payload** guide,
+  the repository has `CONTRIBUTING.md` and a pull request template, and CI
+  validates manifests on payload PRs without access to the signing key.
+  Maintainers review, merge, then rebuild and sign the catalog locally.
+
+### Changed
+
+- `tools/hub_catalog.py` gained `--check` (validate payload manifests without a
+  key) and `--stale` (compare the committed catalog with `payloads/`).
+  `tools/publish-ota.sh` runs the stale check before building a release.
+- README and `docs/payload-hub.md` document the contribution and signing flow.
+
+### Tests
+
+- Added privacy masking tests for IPv4/IPv6, MAC/BSSID, SSID boundaries,
+  disabled passthrough, registry reset and canvas measurement.
+
 ## 0.39.0 — 2026-12-07
 
 ### Added

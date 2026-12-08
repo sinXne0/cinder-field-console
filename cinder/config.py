@@ -93,6 +93,8 @@ class Settings:
     arasa_idle_seconds: float = 8.0
     arasa_low_battery: int = 20
     show_clock: bool = True
+    # Mask IPv4/IPv6, MAC/BSSID and known SSIDs on screen for filming.
+    privacy_blur: bool = False
     start_screen: str = "home"  # "home" | "wifi"
     webui_autostart: bool = False
     webui_port: int = 8081

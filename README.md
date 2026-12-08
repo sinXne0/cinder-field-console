@@ -51,6 +51,13 @@ live dashboard background behind the carousel.
 - A small Python payload runtime with manifests, a documented SDK, dry-run,
   timeouts, memory limits, cancellation and local logs. Payloads are grouped
   by workflow: Wireless, Recon/OSINT, Network, IoT, Hardware and System.
+- A signed **Payload Hub** catalog, browsable and installable on the device.
+  Anyone can propose a payload by opening a pull request under `payloads/`;
+  maintainers review it, rebuild and sign the catalog. See
+  [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/payload-hub.md](docs/payload-hub.md).
+- **Privacy blur** in Settings for filming and screenshots. When on, every
+  screen masks IPv4/IPv6 addresses, MAC/BSSIDs and learned access-point names
+  with a shaded run. The SSID list is in memory only and never written to disk.
 - **ZeroDesk** module: manages the third-party `zerodesk-cp0` browser
   desktop, shows its local address and can update it. ZeroDesk is an
   independent Store app; Cinder does not build it. It opens on a phone or
@@ -334,6 +341,29 @@ System → **Updates** → **Check for updates** → **Apply …** → **Restart
 The updater never touches `/var/lib/cinder` or `/var/log/cinder`, so settings,
 payloads and logs survive an update.
 
+## Contribute a payload
+
+The **Payload Hub** is open to pull requests. You do not need the signing key:
+add a folder, validate the manifest and open a PR.
+
+```sh
+payloads/my-check/
+├── manifest.json
+└── main.py
+```
+
+```sh
+python3 tools/hub_catalog.py --check payloads/my-check
+```
+
+Open the pull request against
+[`sinXne0/cinder-field-console`](https://github.com/sinXne0/cinder-field-console).
+CI validates every manifest and never receives the private key. A maintainer
+reviews the code for safety and scope, merges it, then rebuilds and signs
+`hub/catalog.json` locally. See [CONTRIBUTING.md](CONTRIBUTING.md) and
+[docs/payload-hub.md](docs/payload-hub.md) for the manifest fields, scopes and
+review checklist.
+
 ## Documentation
 
 - [docs/research.md](docs/research.md) — hardware and runtime research, with
@@ -350,6 +380,7 @@ payloads and logs survive an update.
 - [docs/mitm.md](docs/mitm.md) — ARP poisoning, traffic capture, cleartext harvest and hits triage, capture intel, DNS spoof and safe teardown.
 - [docs/payload-api.md](docs/payload-api.md) — payload manifest and SDK.
 - [docs/payload-hub.md](docs/payload-hub.md) — signed payload catalog, scopes and signing key.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — propose a Payload Hub payload or another change.
 - [docs/install.md](docs/install.md) — host install, controls and first run.
 - [docs/flashing.md](docs/flashing.md) — image writing and first boot.
 - [docs/recovery.md](docs/recovery.md) — backup, recovery and reflash.

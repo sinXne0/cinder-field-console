@@ -1,0 +1,28 @@
+name: Payload check
+
+on:
+  pull_request:
+    paths:
+      - "payloads/**"
+      - "tools/hub_catalog.py"
+      - "cinder/payloads/store.py"
+      - ".github/workflows/payload-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the pull request
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Validate payload manifests
+        run: python3 tools/hub_catalog.py --check
