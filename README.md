@@ -5,6 +5,12 @@ A keyboard-first, target-aware security-testing console for the **M5Stack
 CardputerZero**. CINDER is an independent project: it is not an extension of
 any earlier firmware 
 
+> **Cinder OS 0.1.0 image:** a complete bootable Kali-based CardputerZero image
+> with Cinder as the system shell is available at
+> **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
+> 5.52 GiB compressed · Cinder 0.42.3 · SHA-256
+> `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
+
 > **Hardware status:** CINDER 0.3.0 has been booted on a physical
 > **M5Stack CardputerZero** (CM0 Rev 1.0). Cold boot to the dashboard, the
 > 320×170 panel, the TCA8418 keyboard (Z/X/C/F arrows without Fn, plus a Sym
@@ -339,6 +345,35 @@ frequency sweep for FM, airband, 433/868/915 MHz or 2.4 GHz. See
 [docs/spectrum.md](docs/spectrum.md).
 
 ![Wi-Fi Spectrum](docs/screenshots/30-spectrum.png)
+
+## Prebuilt Cinder OS image
+
+A complete, bootable **Cinder OS 0.1.0** image is available:
+
+**<https://darkseclabs.com/cinder-os/>**
+
+| | |
+|---|---|
+| Base | Kali GNU/Linux 2026.3 + CardputerZero |
+| Cinder | 0.42.3 |
+| Size | 5.52 GiB compressed (`.img.zst`) |
+| SHA-256 | `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c` |
+
+Download, verify, decompress and write it to a 16 GB+ microSD card:
+
+```sh
+sha256sum cinder-os-0.1.0.img.zst
+zstd -d cinder-os-0.1.0.img.zst
+sudo dd if=cinder-os-0.1.0.img of=/dev/sdX bs=4M conv=fsync status=progress
+sync
+```
+
+Cinder OS boots directly into Cinder as the system shell: no Kali desktop,
+LightDM, `czctl` or launcher in front of it. The Kali kernel and CardputerZero
+drivers remain underneath. The first boot expands the root partition to fill
+the card; leave it powered until Cinder appears.
+
+This is an experimental community image. Verify the checksum before flashing.
 
 ## Build an SD image
 
