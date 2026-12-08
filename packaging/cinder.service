@@ -5,7 +5,6 @@ After=systemd-udev-settle.service systemd-user-sessions.service
 Wants=systemd-udev-settle.service
 Conflicts=display-manager.service
 Before=display-manager.service
-ConditionPathExists=/dev/fb0
 # A console device should recover from a transient crash instead of leaving
 # tty1 dead.  systemctl stop still stops it.
 StartLimitIntervalSec=0

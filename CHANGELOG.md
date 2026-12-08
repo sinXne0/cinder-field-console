@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.42.2 — 2026-12-08
+
+### Fixed
+
+- **Cinder no longer depends on `/dev/fb0` existing when systemd first checks.**
+  The framebuffer device can arrive after the unit is evaluated, or be exposed
+  only as `/dev/fb_lcd`. The hard `ConditionPathExists=/dev/fb0` in both Cinder
+  units is removed; the app now probes both nodes and the always-restart policy
+  retries if the panel is not ready yet.
+- **Persistent journald logging.** Boot failures now survive a reboot, so a
+  console that disappears can be diagnosed from `/var/log/journal` instead of
+  volatile RAM.
+
 ## 0.42.1 — 2026-12-08
 
 ### Fixed

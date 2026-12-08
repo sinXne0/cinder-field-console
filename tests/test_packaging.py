@@ -23,10 +23,16 @@ def test_service_does_not_disable_bytecode():
 
 def test_service_keeps_the_console_and_recovers():
     text = (ROOT / "packaging" / "cinder.service").read_text(encoding="utf-8")
+    boot = (ROOT / "packaging" / "cinder-boot.service").read_text(encoding="utf-8")
+    journal = (ROOT / "packaging" / "journald" / "cinder.conf").read_text(
+        encoding="utf-8")
     script = ROOT / "bin" / "claim-console"
     assert "ExecStartPre=-/opt/cinder/bin/claim-console" in text
     assert "Restart=always" in text
     assert "StartLimitIntervalSec=0" in text
+    assert "ConditionPathExists=/dev/fb0" not in text
+    assert "ConditionPathExists=/dev/fb0" not in boot
+    assert "Storage=persistent" in journal
     assert script.is_file()
     assert os.access(script, os.X_OK)
     body = script.read_text(encoding="utf-8")

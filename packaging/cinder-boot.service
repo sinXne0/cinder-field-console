@@ -2,7 +2,6 @@
 Description=ARASAKA / CINDER animated boot screen
 After=local-fs.target systemd-udev-settle.service
 Before=cinder.service
-ConditionPathExists=/dev/fb0
 
 [Service]
 Type=oneshot
