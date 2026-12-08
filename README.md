@@ -182,7 +182,8 @@ The installer:
 1. copies the application to `/opt/cinder`;
 2. creates `/var/lib/cinder` and `/var/log/cinder`;
 3. installs `cinder.service` and `cinder-setup.service`;
-4. masks the desktop display manager and `getty@tty1`;
+4. masks the desktop display manager, `czctl` (Kali Cyberdeck Edition) and
+   `getty@tty1`;
 5. enables CINDER on tty1;
 6. applies safe OS tuning (`gpu_mem=64`, log retention, root `noatime`);
 7. prepares the headless Kali desktop only when ZeroDesk is installed.

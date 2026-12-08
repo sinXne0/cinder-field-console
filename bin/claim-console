@@ -8,11 +8,29 @@
 set -u
 
 for unit in display-manager.service lightdm.service gdm3.service \
-            sddm.service xdm.service; do
-    timeout 5 systemctl mask --now "$unit" >/dev/null 2>&1 || true
+            sddm.service xdm.service czctl.service flipctl.service \
+            cz-ui-ensure.service getty@tty1.service; do
+    if [ -e "/etc/systemd/system/$unit" ] || \
+       [ -e "/lib/systemd/system/$unit" ] || \
+       [ -e "/usr/lib/systemd/system/$unit" ]; then
+        timeout 5 systemctl mask --now "$unit" >/dev/null 2>&1 || true
+    fi
 done
 
-timeout 5 systemctl disable --now getty@tty1.service >/dev/null 2>&1 || true
+# getty@tty1 is a template instance, not a literal unit file.
+timeout 5 systemctl mask --now getty@tty1.service >/dev/null 2>&1 || true
+
+# Kali Cyberdeck Edition uses a per-user APPLaunch service.  Its czctl shell
+# normally keeps APPLaunch off the panel; when czctl is masked, make sure the
+# user unit cannot start and reclaim the framebuffer.
+rm -f /home/kali/.config/systemd/user/default.target.wants/APPLaunch.service \
+      /etc/systemd/user/default.target.wants/APPLaunch.service
+if id -u kali >/dev/null 2>&1; then
+    timeout 5 systemctl --machine=kali@.host --user stop APPLaunch.service \
+        >/dev/null 2>&1 || true
+fi
+
+timeout 5 systemctl stop fb_load.service >/dev/null 2>&1 || true
 
 # Make sure the panel VT is the active one and the kernel cursor does not draw
 # over the framebuffer.  Display itself unblanks the panel.

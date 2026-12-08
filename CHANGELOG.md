@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.42.3 — 2026-12-08
+
+### Fixed
+
+- **Cinder can now claim the panel on the Kali Cyberdeck Edition image.**
+  That image boots into the `czctl` Slint shell, which owns the same 320×170
+  DRM/KMS display. The installer and the pre-start `bin/claim-console` guard now
+  mask `czctl.service`, `flipctl.service` and `cz-ui-ensure.service`, remove the
+  `APPLaunch` user-service wants, and stop `fb_load.service` before Cinder
+  starts. A manual recovery command for existing installs is in
+  `docs/troubleshooting.md`.
+- The installer now masks those Cyberdeck units as part of the normal install,
+  so a Cyberdeck system update cannot put `czctl` back on the panel.
+
+### Tests
+
+- Packaging tests cover `czctl`, `flipctl`, `cz-ui-ensure` and `APPLaunch`
+  masking in the console-claim path.
+
 ## 0.42.2 — 2026-12-08
 
 ### Fixed

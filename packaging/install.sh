@@ -94,6 +94,15 @@ fi
 for dm in lightdm gdm3 sddm xdm; do
     systemctl mask --now "$dm.service" 2>/dev/null || true
 done
+# Kali Cyberdeck Edition's czctl shell owns the same 320x170 LCD.  Mask it and
+# its boot self-heal unit so Cinder can use the panel.
+for unit in czctl.service flipctl.service cz-ui-ensure.service; do
+    if systemctl cat "$unit" >/dev/null 2>&1; then
+        systemctl mask --now "$unit" 2>/dev/null || true
+    fi
+done
+rm -f /home/kali/.config/systemd/user/default.target.wants/APPLaunch.service \
+      /etc/systemd/user/default.target.wants/APPLaunch.service
 # tty1 belongs to CINDER now.
 systemctl mask --now getty@tty1.service 2>/dev/null || true
 

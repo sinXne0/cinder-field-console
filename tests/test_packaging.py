@@ -38,6 +38,9 @@ def test_service_keeps_the_console_and_recovers():
     body = script.read_text(encoding="utf-8")
     assert "mask --now" in body
     assert "getty@tty1.service" in body
+    assert "czctl.service" in body
+    assert "cz-ui-ensure.service" in body
+    assert "APPLaunch.service" in body
 
 
 def test_release_manifest_uses_the_version_build_date():

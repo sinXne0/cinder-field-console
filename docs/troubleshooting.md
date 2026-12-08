@@ -30,7 +30,7 @@ sudo systemctl start cinder
 
 ## Cinder shows briefly then returns to the console
 
-That means the Cinder process exited, or a display manager/getty claimed tty1.
+That means the Cinder process exited, or another console UI claimed tty1.
 Check both:
 
 ```sh
@@ -46,6 +46,17 @@ sudo systemctl mask --now display-manager.service lightdm.service \
     gdm3.service sddm.service xdm.service
 sudo systemctl mask --now getty@tty1.service
 sudo systemctl enable --now cinder.service
+```
+
+If this is the **Kali Cyberdeck Edition** image, `czctl` owns the same 320x170
+display. Cinder 0.42.2+ masks it automatically in `bin/claim-console`, but on an
+older install do it once:
+
+```sh
+sudo systemctl mask --now czctl.service flipctl.service cz-ui-ensure.service
+rm -f /home/kali/.config/systemd/user/default.target.wants/APPLaunch.service \
+      /etc/systemd/user/default.target.wants/APPLaunch.service
+sudo systemctl restart cinder
 ```
 
 If `journalctl` shows a Python traceback, the service is restarting after a
