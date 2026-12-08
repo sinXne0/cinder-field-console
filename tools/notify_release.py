@@ -33,6 +33,8 @@ VERSION_JSON = ROOT / "build" / "release" / "version.json"
 CHANGELOG = ROOT / "CHANGELOG.md"
 FEED = "https://sinXne0.github.io/cinder-field-console"
 WEBHOOK_ENV = "CINDER_DISCORD_WEBHOOK"
+MENTION_ENVS = ("CINDER_DISCORD_MENTION", "DISCORD_MENTION")
+MENTION_RE = re.compile(r"^(?:@here|@everyone|<@!?\d{15,25}>|<@&\d{15,25}>)$")
 WEBHOOK_PATHS = (
     ROOT / "secrets" / "discord-webhook",
     Path.home() / ".config" / "cinder" / "discord-webhook",
@@ -60,6 +62,32 @@ def find_webhook() -> str:
 def valid_webhook(url: str) -> bool:
     return url.startswith(("https://discord.com/api/webhooks/",
                            "https://discordapp.com/api/webhooks/"))
+
+
+def mention() -> str:
+    """Optional ping prefixed to every message.
+
+    Set ``CINDER_DISCORD_MENTION`` (or ``DISCORD_MENTION``) to ``@here``,
+    ``@everyone``, ``<@user-id>`` or ``<@&role-id>``.  Webhook posts do not
+    push a notification without a mention, so this is how updates actually
+    reach the operator's phone or desktop.
+    """
+    for name in MENTION_ENVS:
+        value = os.environ.get(name, "").strip()
+        if value:
+            return value if MENTION_RE.match(value) else ""
+    return ""
+
+
+def allowed_mentions(value: str) -> dict:
+    """Build Discord's allowed_mentions object for one validated mention."""
+    if value in ("@here", "@everyone"):
+        return {"parse": ["everyone"]}
+    if value.startswith("<@&"):
+        return {"parse": [], "roles": [value[3:-1]]}
+    if value.startswith("<@"):
+        return {"parse": [], "users": [value[2:-1].lstrip("!")]}
+    return {"parse": []}
 
 
 def load_release(path: Path = VERSION_JSON) -> dict:
@@ -92,6 +120,7 @@ def build_payload(release: dict, section: str = "",
     channel = str(release.get("channel", "stable"))
     sha = str(release.get("sha256", ""))
     artifact = str(release.get("artifact", ""))
+    note = mention()
     if test:
         description = (
             "Release notifications are connected. New Cinder versions will "
@@ -117,10 +146,13 @@ def build_payload(release: dict, section: str = "",
         "value": f"{FEED}/version.json",
         "inline": False,
     })
+    content = None if test else f"**Cinder {version} released**"
+    if note:
+        content = f"{note} {content}" if content else note
     return {
         "username": "Cinder Field Console",
-        "content": None if test else f"**Cinder {version} released**",
-        "allowed_mentions": {"parse": []},
+        "content": content,
+        "allowed_mentions": allowed_mentions(note),
         "embeds": [{
             "title": title,
             "url": FEED,

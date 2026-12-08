@@ -75,3 +75,12 @@ fi
 
 echo "==> published OTA $VERSION"
 echo "    https://sinXne0.github.io/cinder-field-console/version.json"
+
+# Post the release to Discord from the publishing machine.  The GitHub
+# workflow only fires on master pushes, so a feed-only update (a new version
+# published to gh-pages) would otherwise be silent.  Best-effort: a missing
+# webhook or offline network must never fail the publish.
+if [ -f "$ROOT/tools/notify_release.py" ]; then
+    python3 "$ROOT/tools/notify_release.py" \
+        || echo "publish-ota: Discord notification skipped" >&2
+fi

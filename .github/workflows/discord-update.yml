@@ -33,4 +33,6 @@ jobs:
         env:
           CINDER_DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           CINDER_DISCORD_WEBHOOK_2: ${{ secrets.DISCORD_WEBHOOK_2 }}
+          # Optional @here/@everyone/<@role-id> so the post also pushes.
+          CINDER_DISCORD_MENTION: ${{ secrets.DISCORD_MENTION }}
         run: python3 tools/notify_github.py

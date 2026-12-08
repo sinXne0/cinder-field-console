@@ -76,6 +76,14 @@ def test_push_payload_deduplicates_the_head_commit():
     assert description.count("post GitHub updates") == 1
 
 
+def test_push_payload_mentions_here_when_configured(monkeypatch):
+    monkeypatch.setenv("CINDER_DISCORD_MENTION", "@here")
+    monkeypatch.delenv("DISCORD_MENTION", raising=False)
+    payload = notify.build_push_payload(push_event(), version="0.26.2")
+    assert payload["content"].startswith("@here ")
+    assert payload["allowed_mentions"] == {"parse": ["everyone"]}
+
+
 def test_release_payload_uses_tag_body_and_feed():
     event = {
         "release": {

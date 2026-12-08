@@ -48,3 +48,26 @@ def test_webhook_validation_and_env(monkeypatch):
     assert notify.find_webhook().endswith("/1/token")
     assert notify.valid_webhook("https://discord.com/api/webhooks/1/token")
     assert not notify.valid_webhook("https://example.com/hook")
+
+
+def test_here_mention_prefixes_content_and_enables_ping(monkeypatch):
+    monkeypatch.setenv("CINDER_DISCORD_MENTION", "@here")
+    monkeypatch.delenv("DISCORD_MENTION", raising=False)
+    payload = notify.build_payload({"version": "1.2.3"}, "")
+    assert payload["content"].startswith("@here ")
+    assert payload["allowed_mentions"] == {"parse": ["everyone"]}
+
+
+def test_role_mention_enables_only_that_role(monkeypatch):
+    monkeypatch.setenv("CINDER_DISCORD_MENTION", "<@&123456789012345678>")
+    monkeypatch.delenv("DISCORD_MENTION", raising=False)
+    assert notify.mention() == "<@&123456789012345678>"
+    assert notify.allowed_mentions(notify.mention()) == {
+        "parse": [], "roles": ["123456789012345678"]}
+
+
+def test_invalid_mention_is_ignored(monkeypatch):
+    monkeypatch.setenv("CINDER_DISCORD_MENTION", "please ping everyone")
+    monkeypatch.delenv("DISCORD_MENTION", raising=False)
+    assert notify.mention() == ""
+    assert notify.allowed_mentions("") == {"parse": []}

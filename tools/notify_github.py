@@ -18,8 +18,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from notify_release import (  # noqa: E402
+    allowed_mentions,
     changelog_section,
     find_webhook,
+    mention,
     post,
     valid_webhook,
 )
@@ -142,10 +144,14 @@ def build_push_payload(event: dict, version: str = "") -> dict:
         notes = section[:900] + ("\u2026" if len(section) > 900 else "")
         fields.append({"name": "Release notes", "value": notes, "inline": False})
     fields.append({"name": "Compare", "value": compare, "inline": False})
+    note = mention()
+    content = f"**Cinder update** `{_short_sha(after)}`"
+    if note:
+        content = f"{note} {content}"
     return {
         "username": "Cinder Field Console",
-        "content": f"**Cinder update** `{_short_sha(after)}`",
-        "allowed_mentions": {"parse": []},
+        "content": content,
+        "allowed_mentions": allowed_mentions(note),
         "embeds": [{
             "title": f"CINDER update \u2014 {branch} @ {_short_sha(after)}",
             "url": compare,
@@ -165,10 +171,14 @@ def build_release_payload(event: dict) -> dict:
     body = str(release.get("body") or release.get("name") or "")
     url = str(release.get("html_url") or FEED)
     version = _version()
+    note = mention()
+    content = f"**Cinder release {tag or version}**"
+    if note:
+        content = f"{note} {content}"
     return {
         "username": "Cinder Field Console",
-        "content": f"**Cinder release {tag or version}**",
-        "allowed_mentions": {"parse": []},
+        "content": content,
+        "allowed_mentions": allowed_mentions(note),
         "embeds": [{
             "title": f"CINDER release \u2014 {name}",
             "url": url,
@@ -220,6 +230,9 @@ def build_pr_payload(event: dict) -> dict:
     if draft and not merged:
         verb = "draft opened"
     content = f"**Cinder PR #{number} {verb} by {author}**"
+    note = mention()
+    if note:
+        content = f"{note} {content}"
     colour = 0x36C9B2 if verb in ("opened", "reopened", "merged") else 0xE8B254
     description = body[:3000] if body else f"Pull request #{number} {verb}."
     fields = [
@@ -248,7 +261,7 @@ def build_pr_payload(event: dict) -> dict:
     return {
         "username": "Cinder Field Console",
         "content": content,
-        "allowed_mentions": {"parse": []},
+        "allowed_mentions": allowed_mentions(note),
         "embeds": [{
             "title": f"CINDER PR #{number} — {title}",
             "url": url,
