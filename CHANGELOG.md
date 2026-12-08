@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.42.4 — 2026-12-08
+
+### Added
+
+- **Payload Hub diagnostics and offline catalog fallback.** A new **Diagnose
+  Hub** action shows the catalog URL, public key, openssl and CA state, and the
+  exact network/signature error. If the catalog cannot be fetched, Cinder now
+  uses the signed catalog bundled with the install so the Hub remains
+  browsable; installing still requires the network. This also makes the Hub
+  usable on images that omitted the `hub/` directory.
+- **WPS explainer.** **Wi-Fi Ops → WPS tools → What is WPS?** explains Wi-Fi
+  Protected Setup, WPS PIN/PixieDust attacks, lockout risk and the authorization
+  requirement. The WPS attack prompt now says **Attack time limit (seconds)** so
+  it is clear Cinder is not asking for the router’s WPS PIN.
+
+### Changed
+
+- The SD image builder now includes `hub/` (catalog and signature) and
+  `CONTRIBUTING.md`, so image installs and the offline Hub fallback match a
+  source install.
+- Hub network requirements are included in the signing help text.
+
+### Tests
+
+- Added a test for the bundled-catalog fallback and kept the Hub suite green.
+
 ## 0.42.3 — 2026-12-08
 
 ### Fixed

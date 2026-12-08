@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import shutil
+from pathlib import Path
+
 from ..config import save_settings
 from ..payloads import hub
 from ..ui.widgets import MenuItem
@@ -90,9 +93,15 @@ class PayloadHubScreen(ListScreen):
         items.append(MenuItem("Submit a payload", "open a PR on GitHub",
                               status="available", icon="code",
                               data={"submit": True}))
+        items.append(MenuItem("Diagnose Hub", "network, key, signature",
+                              status="available", icon="net",
+                              data={"diagnose": True}))
         self.set_items(items, keep=True)
         if not self.loaded and not self.loading:
             self.subtitle = "Catalog not loaded. Press r to retry."
+        elif self.catalog and self.catalog.get("_offline"):
+            self.subtitle = (f"{len(self.entries)} payloads · bundled offline "
+                             "catalog · installs need Wi-Fi.")
         else:
             self.subtitle = (f"{len(self.entries)} payloads · signature "
                              "verified before the list was shown.")
@@ -125,6 +134,8 @@ class PayloadHubScreen(ListScreen):
             self.app.push(TextScreen(self.app, "Submit a payload",
                                      _CONTRIBUTE_TEXT,
                                      "Payloads / Hub / Contribute"))
+        elif isinstance(data, dict) and data.get("diagnose"):
+            self._diagnose()
         elif isinstance(data, dict):
             self.app.push(HubEntryScreen(self.app, data, self.catalog or {}))
 
@@ -139,6 +150,49 @@ class PayloadHubScreen(ListScreen):
         self.entries = []
         self._build()
         self.app.toast("Hub URL saved")
+
+    def _diagnose(self) -> None:
+        def work(job):
+            url = hub.catalog_url(self.app.settings)
+            lines = [
+                "# Payload Hub diagnostics",
+                f"catalog  {url}",
+                f"key      {hub.public_key_path()}",
+                f"openssl  {shutil.which('openssl') or 'missing'}",
+                f"ca-cert  {'present' if Path('/etc/ssl/certs/ca-certificates.crt').is_file() else 'missing'}",
+                "",
+            ]
+            try:
+                catalog = hub.load_catalog(self.app.paths, self.app.settings, job)
+            except Exception as exc:
+                lines += [
+                    f"FAILED   {type(exc).__name__}",
+                    str(exc),
+                    "",
+                    "Payload Hub needs working Wi-Fi/DNS,",
+                    "a correct system clock, openssl and CA",
+                    "certificates. Connect Wi-Fi first, then",
+                    "retry. The catalog is fetched from",
+                    "raw.githubusercontent.com.",
+                ]
+            else:
+                lines += [
+                    "catalog  signature verified",
+                    f"payloads {len(catalog.get('payloads') or [])}",
+                    f"sha256   {catalog.get('_sha256', '?')}",
+                    "",
+                    "If this passes but installs fail, check",
+                    "that raw.githubusercontent.com and the",
+                    "payload file URLs are reachable.",
+                ]
+            return lines
+
+        self.start("Hub diagnostics", work, on_done=self._show_diagnosis,
+                   timeout=45)
+
+    def _show_diagnosis(self, lines) -> None:
+        self.app.push(TextScreen(self.app, "Hub diagnostics",
+                                 list(lines or []), "Payloads / Hub / Diagnose"))
 
 
 class HubEntryScreen(ListScreen):
@@ -276,6 +330,10 @@ _SIGNING_TEXT = [
     "CINDER does not trust GitHub alone: it",
     "requires a detached OpenSSL signature from",
     "the CINDER Hub key for the whole catalog.",
+    "",
+    "The Hub needs working Wi-Fi/DNS and a",
+    "correct system clock. Use 'Diagnose Hub'",
+    "if the catalog does not load.",
     "",
     "# install sequence",
     "1. fetch catalog.json and its .sig",

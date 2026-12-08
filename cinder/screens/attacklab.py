@@ -261,7 +261,7 @@ class AttackTargetScreen(ListScreen):
                 lambda: self._handshake("active", "SCALPEL"),
                 confirm_key="SCALPEL", confirm_label="Capture")
         elif item.label == "WPS attack":
-            self.app.prompt("WPS attack", "Timeout seconds", "300",
+            self.app.prompt("WPS attack", "Attack time limit (seconds)", "300",
                             lambda text: self._wps(text))
         elif item.label == "Target details":
             self.app.push(TextScreen(self.app, "Attack target", [

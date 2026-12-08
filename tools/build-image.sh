@@ -116,7 +116,8 @@ tar -C "$ROOT" \
     --exclude='__pycache__' --exclude='*.pyc' --exclude='.pytest_cache' \
     --owner=0 --group=0 \
     --transform='s,^,opt/cinder/,' \
-    -cf "$TAR" cinder payloads docs assets bin packaging tools pyproject.toml README.md CHANGELOG.md LICENSE
+    -cf "$TAR" cinder payloads docs assets bin packaging tools hub \
+    pyproject.toml README.md CHANGELOG.md CONTRIBUTING.md LICENSE
 
 # ---- 3. inject ------------------------------------------------------------
 echo "==> injecting into overlay"

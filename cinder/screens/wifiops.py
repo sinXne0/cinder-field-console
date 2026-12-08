@@ -537,6 +537,8 @@ class WpsToolsScreen(ListScreen):
                      meta={"active": True}),
             MenuItem("WPS loot", str(wps.loot_dir(self.app.paths)),
                      status="available", icon="logs"),
+            MenuItem("What is WPS?", "PIN / PixieDust explainer",
+                     status="available", icon="help"),
             MenuItem("Capability", detail, status="available", icon="shield"),
         ]
         self.set_items(items, keep=True)
@@ -555,6 +557,9 @@ class WpsToolsScreen(ListScreen):
             self.app.push(TextScreen(self.app, "WPS loot", [
                 "# WPS loot", str(root), "",
             ] + (_loot_rows(root) or ["empty"]), "Wi-Fi / Ops / WPS"))
+        elif item.label == "What is WPS?":
+            self.app.push(TextScreen(self.app, "What is WPS?",
+                                     _WPS_HELP, "Wi-Fi / Ops / WPS / Help"))
         elif item.label == "Capability":
             self.app.push(TextScreen(self.app, "WPS capability", [
                 "# WPS tools",
@@ -991,6 +996,38 @@ class RogueAPOptionsScreen(ListScreen):
             self.app.toast("must be a number")
             return
         self._save(options)
+
+
+_WPS_HELP = [
+    "# What is WPS?",
+    "",
+    "Wi-Fi Protected Setup is an easy-pairing",
+    "feature on many routers. Instead of typing",
+    "the Wi-Fi password, a device can join with",
+    "an 8-digit WPS PIN or a physical button.",
+    "",
+    "# What a WPS attack does",
+    "",
+    "reaver/bully try WPS PINs against an AP.",
+    "PixieDust is an offline attack against weak",
+    "WPS random-number generation; it can recover",
+    "the WPS PIN or WPA/WPA2 passphrase quickly",
+    "on some chipsets. PIN mode can take hours and",
+    "may lock or rate-limit the AP.",
+    "",
+    "# Why it asks for a time limit",
+    "",
+    "The prompt after 'WPS attack' is the attack",
+    "time limit in seconds, not a WPS PIN. Cinder",
+    "does not ask you for the router's PIN; it",
+    "discovers or cracks it on the target.",
+    "",
+    "# Requirements",
+    "",
+    "A monitor-capable adapter, wash for scanning,",
+    "and reaver or bully. Only use this on an AP",
+    "you own or are explicitly authorized to test.",
+]
 
 
 def _safety_lines() -> list[str]:

@@ -19,6 +19,7 @@ CATALOG_URL = "https://example.test/hub/catalog.json"
 
 class Paths:
     def __init__(self, root: Path):
+        self.app = root
         self.data = root / "data"
         self.payloads_user = self.data / "payloads"
         self.payloads_builtin = root / "payloads"
@@ -165,6 +166,28 @@ def test_load_catalog_verifies_and_returns_entries(paths, keypair, tmp_path,
                               fetch=fetcher(files, catalog, signature))
     assert loaded["payloads"][0]["scopes"] == ["net"]
     assert loaded["_sha256"] == hashlib.sha256(catalog).hexdigest()
+    assert loaded["_offline"] is False
+
+
+def test_load_catalog_falls_back_to_bundled_copy(paths, keypair, tmp_path,
+                                                  monkeypatch):
+    private, public = keypair
+    monkeypatch.setenv("CINDER_HUB_PUBKEY", str(public))
+    entry, _files = payload_entry(scopes=["net"])
+    catalog = build_catalog(entry)
+    signature = sign(catalog, private, tmp_path)
+    bundled = paths.app / "hub"
+    bundled.mkdir()
+    (bundled / "catalog.json").write_bytes(catalog)
+    (bundled / "catalog.json.sig").write_bytes(signature)
+    settings = SimpleNamespace(payload_hub_url=CATALOG_URL)
+
+    def offline(*_args, **_kwargs):
+        raise hub.HubError("offline")
+
+    loaded = hub.load_catalog(paths, settings, fetch=offline)
+    assert loaded["_offline"] is True
+    assert loaded["payloads"][0]["id"] == "hub-demo"
 
 
 def test_install_writes_files_meta_and_is_seen_by_store(paths, keypair,

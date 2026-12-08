@@ -230,20 +230,50 @@ def _read(reader, url: str, max_bytes: int) -> bytes:
         return reader(url)
 
 
+def _local_catalog(paths) -> tuple[bytes, bytes] | None:
+    """Return a bundled catalog and signature when the network is unavailable."""
+    root = Path(getattr(paths, "app", "")) / "hub"
+    if not str(getattr(paths, "app", "") or ""):
+        root = Path(paths.payloads_builtin).parent / "hub"
+    catalog = root / "catalog.json"
+    signature = root / "catalog.json.sig"
+    if not catalog.is_file() or not signature.is_file():
+        return None
+    try:
+        return catalog.read_bytes(), signature.read_bytes()
+    except OSError:
+        return None
+
+
 def load_catalog(paths, settings, job=None, fetch=None) -> dict:
-    """Fetch, verify and parse the signed catalog."""
+    """Fetch, verify and parse the signed catalog.
+
+    If the network is unavailable, a signed catalog bundled with Cinder is
+    used so the Hub remains browsable.  Installs still require the network.
+    """
     url = catalog_url(settings)
     reader = fetch or fetch_bytes
     _log(job, f"$ catalog {url}")
-    data = _read(reader, url, MAX_CATALOG_BYTES)
-    signature = _read(reader, url + ".sig", MAX_SIGNATURE_BYTES)
+    offline = False
+    try:
+        data = _read(reader, url, MAX_CATALOG_BYTES)
+        signature = _read(reader, url + ".sig", MAX_SIGNATURE_BYTES)
+    except HubError:
+        bundled = _local_catalog(paths)
+        if bundled is None:
+            raise
+        data, signature = bundled
+        offline = True
+        _log(job, "!network unavailable; using bundled catalog")
     if not verify_signature(data, signature):
         raise HubError("catalog signature does not match the CINDER Hub key")
     _log(job, "+ signature verified")
     catalog = parse_catalog(data)
     catalog["_sha256"] = catalog_digest(data)
     catalog["_url"] = url
-    _log(job, f"+ {len(catalog['payloads'])} payloads")
+    catalog["_offline"] = offline
+    _log(job, f"+ {len(catalog['payloads'])} payloads"
+             + (" (offline)" if offline else ""))
     return catalog
 
 
