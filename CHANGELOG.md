@@ -1,6 +1,24 @@
 # Changelog
 
+## 0.46.0 — 2026-12-09
+
+### Added
+
+- **Cinder Strike depth.** Added DNS resolution/reverse lookup, TLS certificate
+  subject/issuer/expiry/SAN/key details, CORS and HTTP method checks, CSP and
+  HSTS analysis, technology-disclosure headers, HTML framework fingerprinting,
+  more app ports, and a broader exposure list (Git/SVN metadata, SQL dumps,
+  manifests, Swagger/OpenAPI, GraphQL, Tomcat, Adminer).
+- **Extras phase.** `robots.txt`, `sitemap.xml`, `security.txt`, `humans.txt`,
+  crossdomain/clientaccesspolicy and favicon hash discovery.
+- **Better report product.** Executive summary, risk rating and score, coverage
+  table, findings with remediation, asset inventory, attack graph, method and
+  limits, and Markdown + JSON + HTML exports. The dashboard has a REPORT link.
+- Static-file exposure findings that return an HTML SPA fallback are downgraded
+  to info instead of being reported as a real exposed file.
+
 ## 0.45.2 — 2026-12-09
+ — 2026-12-09
 
 ### Fixed
 

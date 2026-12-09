@@ -26,10 +26,11 @@ Scope** before starting.
 
 | Phase | What runs |
 |---|---|
-| Recon | Common TCP ports with a short connect scan |
-| Web | HTTP status, title, server, framework, headers, cookies, TLS |
-| Exposure | Admin/login paths, Git metadata, `.env`, backups, server-status, actuator |
-| Report | Findings, attack graph, evidence and a Markdown report |
+| Recon | DNS resolution, common TCP ports, target port |
+| Web | HTTP status, title, server, framework, headers, cookies, CORS, CSP, HSTS, TLS certificate, technology fingerprint |
+| Exposure | Admin/login paths, Git/SVN metadata, `.env`, backups, manifests, server-status, actuator, Swagger/OpenAPI, GraphQL |
+| Extras | `robots.txt`, `sitemap.xml`, `security.txt`, `humans.txt`, crossdomain, favicon hash |
+| Report | Findings, risk rating, attack graph, evidence and Markdown/JSON/HTML reports |
 
 Every phase streams its requests and results. The workflow pauses between
 phases and can be paused at any time with **space**.
@@ -70,14 +71,18 @@ The token is generated per run. The dashboard is read-only.
 
 ## Report
 
-At the end, a Markdown report is written to:
+At the end, three reports are written:
 
 ```text
 /var/lib/cinder/loot/strike/strike-<timestamp>.md
+/var/lib/cinder/loot/strike/strike-<timestamp>.json
+/var/lib/cinder/loot/strike/strike-<timestamp>.html
 ```
 
-It includes the target, severity summary, findings, evidence, attack graph and
-a safety note.
+The report includes the target, risk rating and score, executive summary,
+coverage table, severity counts, findings with remediation and evidence, asset
+inventory, attack graph, method/limits and a safety note. The HTML report is
+also available from the dashboard's **REPORT** link.
 
 ## Controls
 
@@ -95,6 +100,9 @@ Ctrl+X / **System → Stop all radio** also stops an active workflow.
 
 - The port scan covers a fixed common-port list (including 3000, 5000, 8000,
   8080 and 8081), not a full 65k sweep. The target port is always included.
+- SPA-style fallbacks can return 200 for many paths. Static-file exposure
+  findings that return HTML are downgraded to info instead of being reported as
+  a real file.
 - The target must be reachable from the CardputerZero. Juice Shop on a laptop
   must bind `0.0.0.0:3000` and the laptop firewall must allow the device.
 - HTTP checks do not follow redirects.

@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.45.2+ over the air) · SHA-256
+> (updates to 0.46.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -358,7 +358,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.45.2+ over the air) |
+| Cinder | 0.42.3 (updates to 0.46.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -427,7 +427,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.45.2 or newer).
+   **System → Updates** to apply the latest OTA (0.46.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -767,9 +767,12 @@ capture and NAT rules.  See [docs/plug.md](docs/plug.md).
 
 **Network → Cinder Strike** is a scope-aware web engagement workflow. Set a
 target, run it, and watch the live console or the local dashboard on a laptop.
-It runs non-destructive checks for TCP ports, HTTP/TLS, security headers,
-cookies, admin/login paths, Git metadata, environment files, backups and
-server-status, then writes findings, an attack graph and a Markdown report.
+It runs non-destructive checks for DNS, TCP ports, HTTP/TLS, security headers,
+cookies, CORS, CSP, HSTS, certificate details, technology fingerprints,
+admin/login paths, Git/SVN metadata, environment files, backups, manifests,
+actuator endpoints, API docs and common discovery files. The result is a
+findings set with evidence, remediation, an attack graph and Markdown/JSON/HTML
+reports with a risk rating.
 
 The workflow streams the real requests and pauses between phases. Findings are
 evidence: Cinder does not extract secrets from responses, dump credential

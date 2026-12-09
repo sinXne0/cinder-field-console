@@ -182,3 +182,46 @@ def test_session_runs_phases_and_stops_dashboard(monkeypatch, tmp_path):
     assert calls[:4] == ["dashboard-start", "recon", "web", "exposure"]
     assert "report" in calls
     assert "dashboard-stop" in calls
+
+
+def test_web_check_finds_csp_cors_and_tech(monkeypatch):
+    session = strike.StrikeSession()
+    session.target = strike.Target.parse("http://lab.test")
+    response = FakeResponse(body=b"<title>Lab</title><link href='/wp-content/x.css'>",
+                            headers={"content-security-policy": "default-src * 'unsafe-inline'",
+                                     "x-generator": "WordPress 6.4"})
+    options = FakeResponse(status=204, headers={
+        "allow": "GET, POST, OPTIONS",
+        "access-control-allow-origin": "https://cinder.invalid",
+        "access-control-allow-credentials": "true",
+    })
+    monkeypatch.setattr(strike, "_fetch", lambda *a, **k: response)
+    monkeypatch.setattr(strike, "_request", lambda *a, **k: options)
+    session._check_web()
+    titles = {finding.title for finding in session.findings}
+    assert "Weak Content-Security-Policy" in titles
+    assert "CORS configuration" in titles
+    assert "Technology fingerprint" in titles
+    assert "Technology disclosure headers" in titles
+
+
+def test_report_exports_markdown_json_and_html(tmp_path):
+    paths = SimpleNamespace(data=tmp_path / "data")
+    finding = strike.Finding("CORS configuration", "medium", "http://lab.test/",
+                             "ACAO reflects origin", ["ACAO: x"])
+    finding.remediation = "Restrict origins."
+    session = strike.StrikeSession()
+    session.paths = paths
+    session.target = strike.Target.parse("http://lab.test")
+    session.findings = [finding]
+    session.started = 1
+    session._write_report()
+    assert session.report_lines
+    data = session.report_json()
+    assert data["risk"] in ("MEDIUM", "HIGH", "CRITICAL", "LOW", "INFO")
+    assert data["findings"][0]["remediation"] == "Restrict origins."
+    page = session.report_html()
+    assert "Cinder Strike report" in page
+    assert "CORS configuration" in page
+    assert list((paths.data / "loot" / "strike").glob("strike-*.json"))
+    assert list((paths.data / "loot" / "strike").glob("strike-*.html"))

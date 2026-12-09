@@ -10,6 +10,8 @@ the operator and used only after an explicit approval.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import html
 import json
 import re
 import secrets
@@ -36,11 +38,31 @@ EXPOSURE_PATHS = (
     ("/admin", "Admin panel"),
     ("/login", "Login panel"),
     ("/wp-admin/", "WordPress admin"),
+    ("/administrator/", "Joomla administrator"),
+    ("/user/login", "Drupal login"),
     ("/.git/HEAD", "Exposed Git metadata"),
+    ("/.git/config", "Exposed Git config"),
+    ("/.svn/entries", "Exposed Subversion metadata"),
     ("/.env", "Exposed environment file (manual review required)"),
     ("/backup.zip", "Exposed backup archive"),
+    ("/backup.sql", "Exposed SQL backup"),
+    ("/package.json", "Exposed Node package manifest"),
+    ("/composer.json", "Exposed Composer manifest"),
+    ("/web.config", "Exposed IIS web.config"),
+    ("/phpinfo.php", "PHP info page"),
     ("/server-status", "Apache server-status"),
+    ("/server-info", "Apache server-info"),
+    ("/actuator", "Spring actuator index"),
     ("/actuator/env", "Spring actuator environment"),
+    ("/actuator/health", "Spring actuator health"),
+    ("/swagger-ui.html", "Swagger UI"),
+    ("/swagger.json", "Swagger document"),
+    ("/openapi.json", "OpenAPI document"),
+    ("/api-docs", "API docs"),
+    ("/graphql", "GraphQL endpoint"),
+    ("/console", "Admin console"),
+    ("/manager/html", "Tomcat manager"),
+    ("/adminer.php", "Adminer"),
 )
 SECURITY_HEADERS = (
     ("content-security-policy", "Content-Security-Policy"),
@@ -48,8 +70,48 @@ SECURITY_HEADERS = (
     ("x-content-type-options", "X-Content-Type-Options"),
     ("strict-transport-security", "Strict-Transport-Security"),
     ("referrer-policy", "Referrer-Policy"),
+    ("permissions-policy", "Permissions-Policy"),
+    ("cross-origin-opener-policy", "Cross-Origin-Opener-Policy"),
+    ("cross-origin-resource-policy", "Cross-Origin-Resource-Policy"),
 )
-PHASES = ("Recon", "Web", "Exposure", "Report")
+TECH_HEADERS = (
+    ("x-generator", "X-Generator"),
+    ("x-drupal-cache", "X-Drupal-Cache"),
+    ("x-aspnet-version", "X-AspNet-Version"),
+    ("x-aspnetmvc-version", "X-AspNetMvc-Version"),
+    ("x-backend", "X-Backend"),
+    ("x-cache", "X-Cache"),
+    ("via", "Via"),
+    ("cf-ray", "Cloudflare"),
+)
+REMEDIATION = {
+    "Server banner exposes version": "Reduce banner detail at the reverse proxy or application server.",
+    "Application framework disclosure": "Remove X-Powered-By and framework version headers.",
+    "Missing security headers": "Add the missing headers at the edge or application layer.",
+    "Weak cookie flags": "Set Secure, HttpOnly and SameSite on session cookies.",
+    "CORS misconfiguration": "Restrict Access-Control-Allow-Origin to trusted origins; do not combine a wildcard with credentials.",
+    "Weak Content-Security-Policy": "Remove unsafe-inline/unsafe-eval and wildcard sources; use nonces or hashes.",
+    "Short HSTS max-age": "Use Strict-Transport-Security with a max-age of at least one year.",
+    "TLS certificate expiring": "Renew the certificate before expiry and automate renewal.",
+    "TLS certificate self-signed": "Use a certificate from a trusted CA.",
+    "TLS certificate hostname mismatch": "Issue a certificate that covers the requested hostname.",
+    "Exposed Git metadata": "Block .git and VCS metadata at the web server; remove it from deploy roots.",
+    "Exposed environment file (manual review required)": "Block dotfiles at the web server and rotate any secrets that may have been exposed.",
+    "Exposed backup archive": "Remove backups from the web root and restrict backup storage.",
+    "Exposed SQL backup": "Remove database dumps from the web root and rotate exposed credentials.",
+    "PHP info page": "Remove phpinfo() from production.",
+    "Apache server-status": "Restrict server-status to localhost or authorized monitors.",
+    "Apache server-info": "Restrict server-info to localhost or disable it.",
+    "Spring actuator environment": "Expose only health/info and protect actuator endpoints.",
+    "Spring actuator index": "Restrict actuator endpoints to trusted management networks.",
+    "Swagger UI": "Protect API documentation and disable Try-It-Out in production.",
+    "Swagger document": "Protect API specifications and remove sensitive examples.",
+    "OpenAPI document": "Protect API specifications and remove internal server examples.",
+    "GraphQL endpoint": "Disable introspection in production and enforce authorization.",
+    "Tomcat manager": "Restrict manager/html to trusted management networks and strong credentials.",
+    "Adminer": "Remove Adminer from production or restrict it to trusted networks.",
+}
+PHASES = ("Recon", "Web", "Exposure", "Extras", "Report")
 
 
 class StrikeError(RuntimeError):
@@ -113,6 +175,9 @@ class Finding:
     confidence: str = "high"
     kind: str = "web"
     id: str = ""
+    category: str = ""
+    remediation: str = ""
+    references: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict:
         return {
@@ -124,6 +189,9 @@ class Finding:
             "evidence": self.evidence,
             "confidence": self.confidence,
             "kind": self.kind,
+            "category": self.category or self.kind,
+            "remediation": self.remediation,
+            "references": self.references,
         }
 
 
@@ -143,13 +211,16 @@ class _Response:
         return self.headers.get(name, "") if self.headers else ""
 
 
-def _fetch(url: str, max_body: int = 4096, timeout: float = 8.0) -> _Response:
+def _request(url: str, method: str = "GET", headers: dict | None = None,
+             max_body: int = 4096, timeout: float = 8.0) -> _Response:
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     opener = urllib.request.build_opener(
         _NoRedirect, urllib.request.HTTPSHandler(context=context))
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    merged = {"User-Agent": UA}
+    merged.update(headers or {})
+    req = urllib.request.Request(url, headers=merged, method=method)
     try:
         with opener.open(req, timeout=timeout) as response:
             return _Response(response.status, response.headers,
@@ -158,6 +229,10 @@ def _fetch(url: str, max_body: int = 4096, timeout: float = 8.0) -> _Response:
         return _Response(exc.code, exc.headers, exc.read(max_body), url)
     except Exception as exc:
         raise StrikeError(f"{url}: {exc}") from exc
+
+
+def _fetch(url: str, max_body: int = 4096, timeout: float = 8.0) -> _Response:
+    return _request(url, "GET", max_body=max_body, timeout=timeout)
 
 
 def _title(body: bytes) -> str:
@@ -175,6 +250,126 @@ def _tls_info(host: str, port: int) -> tuple[str, str]:
             version = tls.version() or "?"
             cipher = tls.cipher()[0] if tls.cipher() else "?"
             return version, cipher
+
+
+def _resolve(host: str, port: int) -> tuple[list[str], list[str]]:
+    addresses: list[str] = []
+    names: list[str] = []
+    try:
+        for row in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
+            addr = row[4][0]
+            if addr not in addresses:
+                addresses.append(addr)
+    except OSError:
+        pass
+    for addr in addresses[:4]:
+        try:
+            name = socket.gethostbyaddr(addr)[0]
+        except OSError:
+            continue
+        if name and name not in names:
+            names.append(name)
+    return addresses, names
+
+
+def _tls_certificate(host: str, port: int) -> dict:
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    with socket.create_connection((host, port), timeout=5) as raw:
+        with context.wrap_socket(raw, server_hostname=host) as tls:
+            der = tls.getpeercert(binary_form=True)
+    if not der:
+        return {}
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.primitives.asymmetric import rsa, ec, ed25519
+    except Exception:
+        return {"der_sha256": hashlib.sha256(der).hexdigest()}
+    cert = x509.load_der_x509_certificate(der)
+    info = {
+        "subject": cert.subject.rfc4514_string(),
+        "issuer": cert.issuer.rfc4514_string(),
+        "der_sha256": hashlib.sha256(der).hexdigest(),
+    }
+    try:
+        info["not_after"] = cert.not_valid_after_utc.isoformat(timespec="seconds")
+        info["not_before"] = cert.not_valid_before_utc.isoformat(timespec="seconds")
+    except AttributeError:
+        info["not_after"] = cert.not_valid_after.isoformat(timespec="seconds")
+        info["not_before"] = cert.not_valid_before.isoformat(timespec="seconds")
+    try:
+        san = cert.extensions.get_extension_for_class(
+            x509.SubjectAlternativeName).value
+        info["san"] = san.get_values_for_type(x509.DNSName)
+    except Exception:
+        info["san"] = []
+    try:
+        key = cert.public_key()
+        if isinstance(key, rsa.RSAPublicKey):
+            info["key"] = f"RSA {key.key_size}"
+        elif isinstance(key, ec.EllipticCurvePublicKey):
+            info["key"] = f"EC {key.curve.name}"
+        elif isinstance(key, ed25519.Ed25519PublicKey):
+            info["key"] = "Ed25519"
+        else:
+            info["key"] = type(key).__name__
+    except Exception:
+        info["key"] = ""
+    try:
+        info["signature"] = cert.signature_hash_algorithm.name
+    except Exception:
+        info["signature"] = ""
+    return info
+
+
+def _tech_fingerprint(body: bytes) -> list[str]:
+    text = body.decode("utf-8", "replace")[:12000]
+    found: list[str] = []
+    patterns = (
+        (r"wp-content|wp-includes", "WordPress"),
+        (r"/sites/default/files|Drupal\.settings", "Drupal"),
+        (r"/media/jui/|Joomla!", "Joomla"),
+        (r"__NEXT_DATA__|/_next/", "Next.js"),
+        (r"__NUXT__|/_nuxt/", "Nuxt"),
+        (r"ng-version|angular", "Angular"),
+        (r"data-reactroot|react", "React"),
+        (r"vue(?:\.js|@)|__VUE__", "Vue"),
+        (r"jquery(?:-|\.)([0-9.]+)", "jQuery"),
+        (r"bootstrap(?:\.min)?\.(?:css|js)", "Bootstrap"),
+        (r"laravel", "Laravel"),
+        (r"django", "Django"),
+        (r"rails", "Rails"),
+        (r"asp\.net", "ASP.NET"),
+        (r"shopify", "Shopify"),
+        (r"x-aspnet", "ASP.NET"),
+    )
+    for pattern, label in patterns:
+        if re.search(pattern, text, re.I):
+            found.append(label)
+    return found
+
+
+def _is_html(response: _Response) -> bool:
+    return "text/html" in response.header("content-type").lower()
+
+
+def _csp_weak(csp: str) -> list[str]:
+    value = (csp or "").lower()
+    weak = []
+    if "'unsafe-inline'" in value:
+        weak.append("unsafe-inline")
+    if "'unsafe-eval'" in value:
+        weak.append("unsafe-eval")
+    if re.search(r"(?:^|\s)\*(?:\s|;|$)", value):
+        weak.append("wildcard source")
+    if "http:" in value and "https:" not in value:
+        weak.append("plain http source")
+    return weak
+
+
+def html_escape(value) -> str:
+    return html.escape(str(value))
 
 
 def _severity_rank(value: str) -> int:
@@ -265,6 +460,9 @@ class StrikeSession:
     def _add(self, finding: Finding) -> None:
         self._finding_seq += 1
         finding.id = f"F-{self._finding_seq:03d}"
+        finding.category = finding.category or finding.kind
+        finding.remediation = finding.remediation or REMEDIATION.get(
+            finding.title, "Review the evidence and apply the vendor or platform guidance.")
         with self._lock:
             self.findings.append(finding)
             self.revision += 1
@@ -280,6 +478,7 @@ class StrikeSession:
 
     def _run(self) -> None:
         try:
+            self._resolve_target()
             self._scan_ports()
             self._pause_point()
             self.phase = "Web"
@@ -287,6 +486,9 @@ class StrikeSession:
             self._pause_point()
             self.phase = "Exposure"
             self._check_exposure()
+            self._pause_point()
+            self.phase = "Extras"
+            self._check_extras()
             self._pause_point()
             self.phase = "Report"
             self._write_report()
@@ -310,6 +512,26 @@ class StrikeSession:
                 dashboard.stop()
 
     # ------------------------------------------------------------------
+    def _resolve_target(self) -> None:
+        target = self.target
+        assert target is not None
+        self.phase = "Recon"
+        addresses, names = _resolve(target.host, target.port)
+        self._log(f"$ resolve {target.host}: {', '.join(addresses) or 'failed'}")
+        evidence = [f"host: {target.host}", f"port: {target.port}"]
+        if addresses:
+            evidence.append("addresses: " + ", ".join(addresses))
+        if names:
+            evidence.append("reverse: " + ", ".join(names))
+        self._add(Finding("DNS resolution", "info", target.host,
+                          f"{len(addresses)} address(es)", evidence,
+                          kind="dns"))
+        if len(addresses) > 1:
+            self._add(Finding("Multiple DNS addresses", "info", target.host,
+                              "Target resolves to multiple addresses; review "
+                              "whether every address is in scope.",
+                              evidence, kind="dns"))
+
     def _scan_ports(self) -> None:
         target = self.target
         assert target is not None
@@ -431,6 +653,97 @@ class StrikeSession:
             except Exception as exc:
                 self._add(Finding("TLS handshake failed", "medium", url,
                                   str(exc), evidence, kind="web"))
+            try:
+                cert = _tls_certificate(target.host, target.port)
+            except Exception:
+                cert = {}
+            if cert:
+                cert_evidence = evidence + [
+                    f"subject: {cert.get('subject', '?')}",
+                    f"issuer: {cert.get('issuer', '?')}",
+                    f"not after: {cert.get('not_after', '?')}",
+                    f"key: {cert.get('key', '?')}",
+                    f"sha256: {cert.get('der_sha256', '?')}",
+                ]
+                if cert.get("san"):
+                    cert_evidence.append("SAN: " + ", ".join(cert["san"]))
+                self._add(Finding("TLS certificate", "info", url,
+                                  f"issuer {cert.get('issuer', '?')}",
+                                  cert_evidence, kind="tls"))
+                expires = cert.get("not_after", "")
+                try:
+                    when = dt.datetime.fromisoformat(expires)
+                    if when.tzinfo is None:
+                        when = when.replace(tzinfo=dt.timezone.utc)
+                    days = (when - dt.datetime.now(dt.timezone.utc)).days
+                    if days < 30:
+                        self._add(Finding("TLS certificate expiring", "medium",
+                                          url, f"expires in {days} day(s)",
+                                          cert_evidence, kind="tls"))
+                except (TypeError, ValueError):
+                    pass
+                if cert.get("subject") and cert.get("subject") == cert.get("issuer"):
+                    self._add(Finding("TLS certificate self-signed", "low", url,
+                                      "subject and issuer are identical",
+                                      cert_evidence, kind="tls"))
+                sans = cert.get("san") or []
+                if sans and target.host not in sans and not any(
+                        row.startswith("*.") and target.host.endswith(row[1:])
+                        for row in sans):
+                    self._add(Finding("TLS certificate hostname mismatch", "medium",
+                                      url, f"{target.host} not in certificate SAN",
+                                      cert_evidence, kind="tls"))
+        csp = response.header("content-security-policy")
+        weak_csp = _csp_weak(csp) if csp else []
+        if weak_csp:
+            self._add(Finding("Weak Content-Security-Policy", "medium", url,
+                              ", ".join(weak_csp), evidence + [f"CSP: {csp}"],
+                              kind="web"))
+        hsts = response.header("strict-transport-security")
+        if hsts:
+            match = re.search(r"max-age=(\d+)", hsts, re.I)
+            if match and int(match.group(1)) < 31536000:
+                self._add(Finding("Short HSTS max-age", "low", url,
+                                  f"max-age={match.group(1)}",
+                                  evidence + [f"HSTS: {hsts}"], kind="web"))
+        tech_headers = []
+        for key, label in TECH_HEADERS:
+            value = response.header(key)
+            if value:
+                tech_headers.append(f"{label}: {value}")
+        if tech_headers:
+            self._add(Finding("Technology disclosure headers", "low", url,
+                              "; ".join(tech_headers),
+                              evidence + tech_headers, kind="web"))
+        html_tech = _tech_fingerprint(response.body)
+        if html_tech:
+            self._add(Finding("Technology fingerprint", "info", url,
+                              ", ".join(html_tech),
+                              evidence + [f"detected: {', '.join(html_tech)}"],
+                              kind="web"))
+        try:
+            options = _request(url, "OPTIONS", headers={
+                "Origin": "https://cinder.invalid",
+                "Access-Control-Request-Method": "GET",
+            }, max_body=1024)
+            allow = options.header("allow")
+            if allow:
+                self._add(Finding("Allowed HTTP methods", "info", url,
+                                  allow, evidence + [f"Allow: {allow}"],
+                                  kind="web"))
+            acao = options.header("access-control-allow-origin")
+            acac = options.header("access-control-allow-credentials")
+            if acao:
+                detail = f"Access-Control-Allow-Origin: {acao}"
+                if acac.lower() == "true":
+                    detail += "; credentials allowed"
+                severity = "medium" if (acao == "*" and acac.lower() == "true"
+                                        or "cinder.invalid" in acao) else "low"
+                self._add(Finding("CORS configuration", severity, url, detail,
+                                  evidence + [f"ACAO: {acao}", f"ACAC: {acac}"],
+                                  kind="web"))
+        except StrikeError:
+            pass
 
     def _check_exposure(self) -> None:
         target = self.target
@@ -448,26 +761,126 @@ class StrikeSession:
                 continue
             severity = "medium" if response.status in (200, 204) else "info"
             detail = f"HTTP {response.status}"
-            if response.status in (200, 204) and path in ("/.env", "/backup.zip"):
+            static = path.endswith((".env", ".zip", ".sql", ".json", ".config",
+                                    ".xml", "HEAD", "entries"))
+            if static and _is_html(response):
+                severity = "info"
+                detail += " — HTML response; likely a SPA fallback, not the file"
+            elif response.status in (200, 204) and path in ("/.env", "/backup.zip"):
                 detail += " — manual review required; content not captured"
             self._add(Finding(label, severity, url, detail,
                               [f"GET {url}", f"status: {response.status}",
+                               f"content-type: {response.header('content-type') or '?'}",
                                "body: not stored"], kind="exposure"))
         self._log("  exposure checks complete")
+
+    def _check_extras(self) -> None:
+        target = self.target
+        assert target is not None
+        extras = (
+            ("/robots.txt", "robots.txt"),
+            ("/sitemap.xml", "sitemap.xml"),
+            ("/.well-known/security.txt", "security.txt"),
+            ("/security.txt", "security.txt"),
+            ("/humans.txt", "humans.txt"),
+            ("/crossdomain.xml", "crossdomain.xml"),
+            ("/clientaccesspolicy.xml", "clientaccesspolicy.xml"),
+        )
+        for path, label in extras:
+            if self._cancel.is_set():
+                raise StrikeError("cancelled")
+            url = target.base_url + path
+            self._log(f"$ GET {url}")
+            try:
+                response = _fetch(url, max_body=1)
+            except StrikeError:
+                continue
+            if response.status in (200, 204):
+                if _is_html(response) and label not in ("robots.txt", "sitemap.xml"):
+                    continue
+                self._add(Finding(f"{label} present", "info", url,
+                                  f"HTTP {response.status}; content not stored",
+                                  [f"GET {url}", f"status: {response.status}",
+                                   f"content-type: {response.header('content-type') or '?'}"],
+                                  kind="discovery"))
+            elif label == "security.txt" and path == "/security.txt":
+                self._add(Finding("security.txt missing", "low", url,
+                                  f"HTTP {response.status}",
+                                  [f"GET {url}", f"status: {response.status}"],
+                                  kind="discovery"))
+        favicon = target.base_url + "/favicon.ico"
+        self._log(f"$ GET {favicon}")
+        try:
+            response = _fetch(favicon, max_body=65536)
+            if (response.status == 200 and response.body
+                    and "image" in response.header("content-type").lower()):
+                digest = hashlib.sha256(response.body).hexdigest()
+                self._add(Finding("Favicon hash", "info", favicon,
+                                  f"sha256 {digest}",
+                                  [f"GET {favicon}", "status: 200",
+                                   f"sha256: {digest}"], kind="discovery"))
+        except StrikeError:
+            pass
+        self._log("  extras complete")
+
+    def risk_summary(self) -> tuple[str, int, dict[str, int]]:
+        counts = {key: 0 for key in ("critical", "high", "medium", "low", "info")}
+        for finding in self.findings:
+            counts[finding.severity] = counts.get(finding.severity, 0) + 1
+        score = (counts["critical"] * 10 + counts["high"] * 6 +
+                 counts["medium"] * 3 + counts["low"])
+        if counts["critical"] or score >= 25:
+            rating = "CRITICAL"
+        elif counts["high"] or score >= 15:
+            rating = "HIGH"
+        elif counts["medium"] or score >= 8:
+            rating = "MEDIUM"
+        elif counts["low"]:
+            rating = "LOW"
+        else:
+            rating = "INFO"
+        return rating, score, counts
 
     def _write_report(self) -> None:
         target = self.target
         assert target is not None
-        severity = {key: 0 for key in ("critical", "high", "medium", "low", "info")}
-        for finding in self.findings:
-            severity[finding.severity] = severity.get(finding.severity, 0) + 1
+        rating, score, severity = self.risk_summary()
+        ended = dt.datetime.now()
+        elapsed = max(0.0, (self.finished or time.monotonic()) - self.started)
+        top = sorted(self.findings, key=lambda row: -_severity_rank(row.severity))[:5]
         lines = [
             f"# Cinder Strike report — {target.base_url}",
             "",
-            f"- started: {dt.datetime.fromtimestamp(self.started).isoformat(timespec='seconds')}",
+            f"- generated: {ended.isoformat(timespec='seconds')}",
+            f"- duration: {elapsed:.0f}s",
+            f"- risk: **{rating}** (score {score})",
             f"- findings: {len(self.findings)}",
             "- mode: non-destructive validation",
             "- credential use: operator-initiated only",
+            "",
+            "## Executive summary",
+            "",
+            f"The target exposed **{len(self.findings)} finding(s)** across the "
+            f"recon, web, exposure and discovery phases. The overall risk rating "
+            f"is **{rating}**.",
+            "",
+        ]
+        if top:
+            lines += ["Priority findings:", ""]
+            for finding in top:
+                lines.append(f"- **{finding.severity.upper()}** {finding.title} — "
+                             f"`{finding.asset}`")
+            lines.append("")
+        lines += [
+            "## Coverage",
+            "",
+            "| Phase | Checks |",
+            "|---|---|",
+            "| Recon | DNS resolution, common TCP ports, target port |",
+            "| Web | HTTP status, title, headers, cookies, CORS, CSP, HSTS, TLS certificate, technology |",
+            "| Exposure | Admin/login, VCS metadata, environment files, backups, manifests, actuator, API docs |",
+            "| Extras | robots.txt, sitemap.xml, security.txt, humans.txt, crossdomain, favicon hash |",
+            "| Report | Findings, evidence, graph, Markdown/JSON/HTML |",
             "",
             "## Summary",
             "",
@@ -483,39 +896,136 @@ class StrikeSession:
                 f"### {finding.id} — {finding.title}",
                 "",
                 f"- severity: **{finding.severity}**",
+                f"- category: {finding.category or finding.kind}",
                 f"- confidence: {finding.confidence}",
                 f"- asset: `{finding.asset}`",
                 f"- detail: {finding.detail}",
+                "",
+                f"**Remediation:** {finding.remediation}",
                 "",
                 "Evidence:",
                 "",
             ]
             lines += [f"- `{row}`" for row in finding.evidence]
+            if finding.references:
+                lines += ["", "References:", ""]
+                lines += [f"- {row}" for row in finding.references]
             lines.append("")
         lines += [
-            "## Graph",
+            "## Assets",
+            "",
+            f"- host: `{target.host}`",
+            f"- base URL: `{target.base_url}`",
+            f"- target port: {target.port}",
+        ]
+        port_finding = next((f for f in self.findings
+                             if f.title == "Open TCP services"), None)
+        if port_finding:
+            lines.append("- open ports: " + ", ".join(port_finding.evidence))
+        lines += [
+            "",
+            "## Attack graph",
             "",
             "```text",
             *self.graph_lines(),
             "```",
             "",
+            "## Method and limits",
+            "",
+            "- The port scan is a fixed common-port connect scan, not a full sweep.",
+            "- HTTP redirects are not followed automatically.",
+            "- TLS certificates are parsed but not trusted by the scanner.",
+            "- Exposure bodies are not stored; `.env` and backup findings require manual review.",
+            "- This run did not dump credential stores, capture authentication traffic,",
+            "  open a remote session, or change target state.",
+            "",
             "## Safety note",
             "",
-            "This run did not dump credential stores, capture authentication",
-            "traffic, open a remote session, or change target state. Any",
-            "credential use requires a separate operator decision.",
+            "Any credential use requires a separate operator decision and explicit",
+            "authorization. Findings are evidence, not automatic actions.",
         ]
         self.report_lines = lines
         if self.paths is not None:
             root = self.paths.data / "loot" / "strike"
             root.mkdir(parents=True, exist_ok=True)
             stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-            path = root / f"strike-{stamp}.md"
+            base = root / f"strike-{stamp}"
             try:
-                path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-                self._log(f"+ report {path}", "accent")
+                base.with_suffix(".md").write_text(
+                    "\n".join(lines) + "\n", encoding="utf-8")
+                base.with_suffix(".json").write_text(
+                    json.dumps(self.report_json(), indent=2) + "\n",
+                    encoding="utf-8")
+                base.with_suffix(".html").write_text(
+                    self.report_html(), encoding="utf-8")
+                self._log(f"+ report {base.with_suffix('.md')}", "accent")
+                self._log(f"+ json   {base.with_suffix('.json')}", "accent")
+                self._log(f"+ html   {base.with_suffix('.html')}", "accent")
             except OSError as exc:
                 self._log(f"! report: {exc}", "red")
+
+    def report_json(self) -> dict:
+        target = self.target
+        rating, score, counts = self.risk_summary()
+        return {
+            "product": "cinder-strike",
+            "target": target.base_url if target else "",
+            "host": target.host if target else "",
+            "generated": dt.datetime.now().isoformat(timespec="seconds"),
+            "risk": rating,
+            "score": score,
+            "counts": counts,
+            "findings": [finding.as_dict() for finding in self.findings],
+            "graph": self.graph_lines(),
+        }
+
+    def report_html(self) -> str:
+        target = self.target
+        rating, score, counts = self.risk_summary()
+        cards = []
+        for finding in sorted(self.findings,
+                              key=lambda row: -_severity_rank(row.severity)):
+            evidence = "".join(
+                f"<li><code>{html_escape(row)}</code></li>"
+                for row in finding.evidence)
+            cards.append(
+                f"<article class='finding {html_escape(finding.severity)}'>"
+                f"<div class='sev'>{html_escape(finding.severity.upper())}</div>"
+                f"<h3>{html_escape(finding.id)} — {html_escape(finding.title)}</h3>"
+                f"<p class='asset'>{html_escape(finding.asset)}</p>"
+                f"<p>{html_escape(finding.detail)}</p>"
+                f"<p><strong>Remediation:</strong> {html_escape(finding.remediation)}</p>"
+                f"<ul>{evidence}</ul></article>")
+        counts_html = "".join(
+            f"<tr><td>{html_escape(key.title())}</td><td>{value}</td></tr>"
+            for key, value in counts.items())
+        graph = html_escape("\n".join(self.graph_lines()))
+        return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cinder Strike report</title>
+<style>
+:root{{color-scheme:dark;--bg:#080b0e;--panel:#10161b;--line:#24303a;
+--text:#e7eef4;--dim:#8fa0ad;--accent:#38c9b2;--red:#ff4d5f;--amber:#d9a84a}}
+body{{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,sans-serif}}
+main{{max-width:1000px;margin:0 auto;padding:30px 22px 70px}}
+h1{{font:800 34px/1 system-ui;letter-spacing:.04em;color:var(--accent);margin:0 0 8px}}
+h2{{font:800 14px system-ui;letter-spacing:.14em;color:var(--accent);margin:32px 0 10px;text-transform:uppercase}}
+.meta{{color:var(--dim)}}.risk{{font:900 46px/1 system-ui;color:var(--red);margin:18px 0}}
+table{{border-collapse:collapse;width:100%;max-width:420px}}td{{padding:6px 10px;border-bottom:1px solid var(--line)}}
+.finding{{border:1px solid var(--line);background:var(--panel);padding:16px;margin:12px 0;border-left:4px solid var(--dim)}}
+.finding.high,.finding.critical{{border-left-color:var(--red)}}.finding.medium{{border-left-color:var(--amber)}}
+.sev{{font:800 10px system-ui;letter-spacing:.14em;color:var(--dim)}}
+.asset{{color:var(--dim);word-break:break-all}}code{{color:#ffc4ca}}pre{{background:#070a0d;padding:14px;overflow:auto;border:1px solid var(--line)}}
+</style></head><body><main>
+<h1>Cinder Strike report</h1>
+<p class="meta">{html_escape(target.base_url if target else "")} · {html_escape(dt.datetime.now().isoformat(timespec='seconds'))}</p>
+<div class="risk">{html_escape(rating)}</div>
+<p>Score {score} · {len(self.findings)} findings · non-destructive validation</p>
+<h2>Summary</h2><table>{counts_html}</table>
+<h2>Findings</h2>{''.join(cards) or '<p>No findings.</p>'}
+<h2>Attack graph</h2><pre>{graph}</pre>
+<h2>Limits</h2><p>Port scanning is a fixed common-port connect scan. Redirects are not followed. Exposure bodies are not stored. No credential dumping, authentication capture, remote session or target change was performed.</p>
+</main></body></html>"""
 
     def graph_lines(self) -> list[str]:
         target = self.target
@@ -543,6 +1053,7 @@ class StrikeSession:
             log = [{"time": stamp, "text": text, "level": level}
                    for stamp, text, level in list(self.log)[-220:]]
             findings = [finding.as_dict() for finding in self.findings]
+        rating, score, counts = self.risk_summary()
         return {
             "target": target.base_url if target else "",
             "host": target.host if target else "",
@@ -555,6 +1066,9 @@ class StrikeSession:
             "findings": findings,
             "graph": self.graph_lines(),
             "dashboard": self._dashboard.url if self._dashboard else "",
+            "risk": rating,
+            "score": score,
+            "counts": counts,
         }
 
 
@@ -632,6 +1146,10 @@ class StrikeDashboard:
                     text = "\n".join(strike.report_lines) or "report not ready\n"
                     self._send(200, text.encode(), "text/markdown; charset=utf-8")
                     return
+                if path == "/report.html":
+                    self._send(200, strike.report_html().encode(),
+                               "text/html; charset=utf-8")
+                    return
                 self._send(200, _dashboard_html(token).encode(),
                            "text/html; charset=utf-8")
 
@@ -684,6 +1202,8 @@ header{display:flex;align-items:center;gap:18px;padding:12px 18px;
 border-bottom:1px solid var(--line);background:#0b1116;position:sticky;top:0}
 h1{font:800 18px/1 system-ui;letter-spacing:.12em;margin:0;color:var(--accent)}
 .meta{color:var(--dim)}.live{color:var(--accent);font-weight:700}
+#reportlink{margin-left:auto;text-decoration:none;border:1px solid var(--line);
+padding:3px 8px}#stats{color:var(--dim);margin-bottom:12px;line-height:1.7}
 main{display:grid;grid-template-columns:170px minmax(0,1fr) 340px;gap:0;
 height:calc(100vh - 54px)}
 aside,section{min-height:0;overflow:auto}aside{border-right:1px solid var(--line);
@@ -704,8 +1224,8 @@ color:var(--dim);font-size:11px}
 </style></head><body>
 <header><h1>CINDER STRIKE</h1><span class="live" id="status">starting</span>
 <span class="meta" id="target"></span><span class="meta" id="phase"></span>
-<span class="meta" id="clock"></span></header>
-<main><aside id="timeline"></aside>
+<span class="meta" id="clock"></span><a class="meta" id="reportlink" href="#">REPORT</a></header>
+<main><aside><div id="stats"></div><div id="timeline"></div></aside>
 <section><div id="term"></div><h3>Attack graph</h3><pre id="graph"></pre></section>
 <section id="findings"></section></main>
 <footer><span>non-destructive checks</span><span>no automatic credential use</span>
@@ -722,6 +1242,8 @@ async function tick(){
   document.getElementById('target').textContent=s.target;
   document.getElementById('phase').textContent=s.phase;
   document.getElementById('clock').textContent=s.elapsed.toFixed(1)+'s';
+  document.getElementById('reportlink').href='/report.html?token='+encodeURIComponent(token);
+  document.getElementById('stats').innerHTML='<b style="color:var(--red)">'+s.risk+'</b> risk<br>'+s.score+' score<br>'+s.findings.length+' findings';
   document.getElementById('timeline').innerHTML=phases.map(p=>
     `<div class="phase ${p===s.phase?'on':''}">${p}</div>`).join('');
   document.getElementById('term').textContent=s.log.map(x=>
@@ -743,14 +1265,20 @@ def format_finding(finding: Finding) -> list[str]:
         f"# {finding.id} {finding.title}",
         "",
         f"severity   {finding.severity}",
+        f"category   {finding.category or finding.kind}",
         f"confidence {finding.confidence}",
         f"asset      {finding.asset}",
         "",
         finding.detail,
         "",
+        "# remediation",
+        finding.remediation,
+        "",
         "# evidence",
     ]
     lines += [f"- {row}" for row in finding.evidence]
+    if finding.references:
+        lines += ["", "# references"] + [f"- {row}" for row in finding.references]
     lines += [
         "",
         "# next",
