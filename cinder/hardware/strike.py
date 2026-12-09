@@ -30,7 +30,8 @@ from ..config import Paths
 
 UA = "CinderStrike/1.0 (authorized testing)"
 TOP_PORTS = (21, 22, 23, 25, 53, 80, 110, 143, 443, 445, 587, 993, 995,
-             3306, 3389, 5432, 6379, 8000, 8080, 8443, 8888, 9200, 27017)
+             3000, 3001, 3306, 3389, 4000, 5000, 5432, 6379, 8000, 8008,
+             8080, 8081, 8443, 8888, 9000, 9090, 9200, 27017)
 EXPOSURE_PATHS = (
     ("/admin", "Admin panel"),
     ("/login", "Login panel"),
@@ -61,6 +62,7 @@ class Target:
     scheme: str
     host: str
     port: int
+    explicit_scheme: bool = False
 
     @property
     def host_display(self) -> str:
@@ -77,8 +79,15 @@ class Target:
         raw = str(text or "").strip()
         if not raw:
             raise StrikeError("target is empty")
-        if "://" not in raw:
-            raw = "https://" + raw
+        explicit = "://" in raw
+        if not explicit:
+            port_hint = ""
+            if not raw.startswith("[") and ":" in raw:
+                port_hint = raw.rsplit(":", 1)[1]
+            if port_hint.isdigit() and int(port_hint) not in (443, 8443):
+                raw = "http://" + raw
+            else:
+                raw = "https://" + raw
         parts = urllib.parse.urlsplit(raw)
         host = parts.hostname or ""
         if not host:
@@ -90,7 +99,8 @@ class Target:
             raise StrikeError(f"invalid port: {exc}") from exc
         if not 1 <= port <= 65535:
             raise StrikeError("port must be 1-65535")
-        return cls(raw=raw, scheme=scheme, host=host, port=port)
+        return cls(raw=raw, scheme=scheme, host=host, port=port,
+                   explicit_scheme=explicit)
 
 
 @dataclass
@@ -304,7 +314,7 @@ class StrikeSession:
         target = self.target
         assert target is not None
         self.phase = "Recon"
-        self._log(f"$ connect-scan {target.host} ({len(TOP_PORTS)} ports)")
+        self._log(f"$ connect-scan {target.host} ({len(set(TOP_PORTS + (target.port,)))} ports)")
 
         def probe(port: int) -> tuple[int, bool]:
             try:
@@ -313,9 +323,10 @@ class StrikeSession:
             except OSError:
                 return port, False
 
+        ports = sorted(set(TOP_PORTS + (target.port,)))
         open_ports = []
         with ThreadPoolExecutor(max_workers=12) as pool:
-            for port, is_open in pool.map(probe, TOP_PORTS):
+            for port, is_open in pool.map(probe, ports):
                 if self._cancel.is_set():
                     raise StrikeError("cancelled")
                 if is_open:
@@ -336,7 +347,30 @@ class StrikeSession:
         assert target is not None
         url = target.base_url + "/"
         self._log(f"$ GET {url}")
-        response = _fetch(url)
+        try:
+            response = _fetch(url)
+        except StrikeError as exc:
+            if not target.explicit_scheme and target.scheme == "https":
+                alt = f"http://{target.host_display}:{target.port}/"
+                self._log(f"! HTTPS failed: {exc}", "amber")
+                self._log(f"$ retry {alt}", "amber")
+                try:
+                    response = _fetch(alt)
+                    target.scheme = "http"
+                    target.raw = alt.rstrip("/")
+                    url = alt
+                except StrikeError as second:
+                    self._log(f"! {second}", "red")
+                    self._add(Finding("HTTP request failed", "info", url,
+                                      str(second), [f"GET {url}", str(second)],
+                                      kind="web"))
+                    return
+            else:
+                self._log(f"! {exc}", "red")
+                self._add(Finding("HTTP request failed", "info", url,
+                                  str(exc), [f"GET {url}", str(exc)],
+                                  kind="web"))
+                return
         title = _title(response.body)
         server = response.header("server")
         powered = response.header("x-powered-by")

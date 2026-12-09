@@ -13,6 +13,9 @@ A finding is evidence; the next action is an operator decision.
 
 1. Open **Network → Cinder Strike**.
 2. Set a target: `https://example.test`, `example.test`, or `10.0.0.5:8080`.
+   If the scheme is omitted, Cinder uses HTTPS for 443/8443 and HTTP for other
+   ports. A failed HTTPS request on an inferred target is retried once over
+   HTTP.
 3. Choose **Start workflow** and type `STRIKE`.
 4. Watch the live console or open the dashboard URL on a laptop/phone.
 
@@ -90,7 +93,10 @@ Ctrl+X / **System → Stop all radio** also stops an active workflow.
 
 ## Limits
 
-- The port scan covers a fixed common-port list, not a full 65k sweep.
+- The port scan covers a fixed common-port list (including 3000, 5000, 8000,
+  8080 and 8081), not a full 65k sweep. The target port is always included.
+- The target must be reachable from the CardputerZero. Juice Shop on a laptop
+  must bind `0.0.0.0:3000` and the laptop firewall must allow the device.
 - HTTP checks do not follow redirects.
 - TLS certificates are not validated by the scanner.
 - No credential extraction, password auditing, remote session or lateral

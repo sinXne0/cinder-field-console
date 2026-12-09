@@ -1,6 +1,19 @@
 # Changelog
 
+## 0.45.1 — 2026-12-09
+
+### Fixed
+
+- **Cinder Strike target handling for lab apps.** If the scheme is omitted,
+  Cinder now uses HTTP for non-443/8443 ports instead of trying HTTPS against an
+  HTTP-only target. A failed inferred HTTPS request is retried over HTTP once.
+- The target port is always included in the connect scan, and common app ports
+  such as 3000, 5000, 8000 and 8081 are now covered.
+- An HTTP request failure now becomes a finding and the workflow continues to
+  the exposure/report phases instead of aborting with a web error.
+
 ## 0.45.0 — 2026-12-09
+ — 2026-12-09
 
 ### Added
 

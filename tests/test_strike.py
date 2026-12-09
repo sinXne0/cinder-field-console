@@ -42,6 +42,10 @@ def test_target_parse_and_normalization():
     assert target.host == "10.0.0.5"
     assert target.port == 8080
     assert target.base_url == "http://10.0.0.5:8080"
+    target = strike.Target.parse("10.0.0.5:3000")
+    assert target.scheme == "http"
+    assert target.base_url == "http://10.0.0.5:3000"
+    assert target.explicit_scheme is False
 
 
 def test_web_check_records_headers_cookies_and_tls(monkeypatch):
@@ -93,6 +97,18 @@ def test_finding_note_and_report(tmp_path):
     session._write_report()
     assert any("Cinder Strike report" in line for line in session.report_lines)
     assert session.graph_lines()
+
+
+def test_web_failure_is_a_finding(monkeypatch):
+    session = strike.StrikeSession()
+    session.target = strike.Target.parse("https://lab.test")
+
+    def fail(*_args, **_kwargs):
+        raise strike.StrikeError("timed out")
+
+    monkeypatch.setattr(strike, "_fetch", fail)
+    session._check_web()
+    assert any(f.title == "HTTP request failed" for f in session.findings)
 
 
 def test_dashboard_html_contains_token_and_panels():
