@@ -47,6 +47,7 @@ MODULES = [
     ("net", "Network", "net", "tools", "network"),
     ("lanops", "LAN Ops", "net", "ethernet", "network"),
     ("mitm", "MITM", "shield", "ARP poison", "network"),
+    ("plug", "Plug", "usb", "USB implant", "network"),
     ("zerodesk", "ZeroDesk", "code", "browser", "network"),
     ("apps", "Apps", "code", "installed", "network"),
     ("store", "Store", "net", "install", "network"),
@@ -54,6 +55,7 @@ MODULES = [
     ("terminal", "Terminal", "code", "kali bash", "tools"),
     ("payloads", "Payloads", "code", "python", "tools"),
     ("ir", "Infrared", "ir", "LIRC", "tools"),
+    ("bluekey", "BlueKey", "bt", "BLE HID", "tools"),
     ("usb", "USB", "usb", "serial", "tools"),
     ("gpio", "GPIO", "gpio", "read-only", "tools"),
     ("media", "Media", "media", "media", "tools"),
@@ -530,6 +532,12 @@ class HomeScreen(Screen):
         if key == "mitm":
             from ..hardware import mitm
             return mitm.short_status()
+        if key == "plug":
+            from ..hardware import plug
+            return plug.short_status()
+        if key == "bluekey":
+            from ..hardware import bluekey
+            return bluekey.short_status()
         if key == "zerodesk":
             from ..hardware import zerodesk
             if self.app.sim:
@@ -652,6 +660,9 @@ def _make_screen(app, key: str):
     if key == "mitm":
         from .mitm import MitmScreen
         return MitmScreen(app)
+    if key == "plug":
+        from .plug import PlugScreen
+        return PlugScreen(app)
     if key == "terminal":
         from .terminal import TerminalScreen
         return TerminalScreen(app)
@@ -661,6 +672,9 @@ def _make_screen(app, key: str):
     if key == "ir":
         from .ir import IRScreen
         return IRScreen(app)
+    if key == "bluekey":
+        from .bluekey import BlueKeyScreen
+        return BlueKeyScreen(app)
     if key == "usb":
         from .usb import USBScreen
         return USBScreen(app)

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.43.0 — 2026-12-08
+
+### Added
+
+- **Cinder BlueKey** — Bluetooth Classic HID keyboard injection. Pair
+  **CINDER BlueKey** from a laptop, phone or tablet and run the existing
+  DuckyScript library over Bluetooth. Supports `STRING`, `STRINGLN`, `DELAY`,
+  `DEFAULT_DELAY`, key combos and `REPEAT`; transcripts go to `loot/bluekey`.
+  BlueKey pauses `bluetoothd`, uses the vendored Apache-2.0 Bumble stack in
+  `assets/vendor/`, restores the service on stop/panic, and requires the typed
+  `BLUEKEY` confirmation.
+- **Cinder Plug** — USB Ethernet implant over the right USB-C port. Presents
+  ECM (Linux/macOS) or RNDIS (Windows) Ethernet, runs DHCP/DNS on
+  `10.55.0.1/24`, and supports pcap capture, NAT internet sharing and a local
+  captive sign-in page. Start requires `PLUG`; stop/panic removes every process,
+  address, gadget and iptables rule.
+- New home modules, capability probes, panic-stop cleanup, tests, and
+  `docs/bluekey.md` / `docs/plug.md`.
+
 ## 0.42.6 — 2026-12-08
 
 ### Fixed

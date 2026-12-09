@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from cinder.config import Paths  # noqa: E402
-from cinder.hardware import mitm, radio  # noqa: E402
+from cinder.hardware import bluekey, mitm, plug, radio  # noqa: E402
 
 
 def _log(message: str) -> None:
@@ -18,14 +18,23 @@ def _log(message: str) -> None:
 
 
 def main() -> int:
+    paths = Paths.resolve()
     try:
-        mitm.recover(Paths.resolve(), _log)
+        mitm.recover(paths, _log)
     except Exception as exc:
         _log(f"mitm recover: {exc}")
     try:
         mitm.stop()
     except Exception as exc:
         _log(f"mitm: {exc}")
+    try:
+        plug.recover(paths)
+    except Exception as exc:
+        _log(f"plug recover: {exc}")
+    try:
+        bluekey.stop_from_panic()
+    except Exception as exc:
+        _log(f"bluekey: {exc}")
     radio.cleanup(_log)
     return 0
 

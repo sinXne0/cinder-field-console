@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.42.6+ over the air) · SHA-256
+> (updates to 0.43.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -358,7 +358,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.42.6+ over the air) |
+| Cinder | 0.42.3 (updates to 0.43.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -427,7 +427,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.42.6 or newer).
+   **System → Updates** to apply the latest OTA (0.43.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -523,6 +523,8 @@ review checklist.
 - [docs/performance.md](docs/performance.md) — safe OS tuning: GPU memory, bytecode, logs, noatime, boot wait and service pruning.
 - [docs/loot.md](docs/loot.md) — on-device loot browser, previews, deletion and ZIP export.
 - [docs/mitm.md](docs/mitm.md) — ARP poisoning, traffic capture, cleartext harvest and hits triage, capture intel, DNS spoof and safe teardown.
+- [docs/bluekey.md](docs/bluekey.md) — Bluetooth HID keyboard pairing and DuckyScript injection.
+- [docs/plug.md](docs/plug.md) — USB Ethernet implant, capture, NAT and captive page.
 - [docs/payload-api.md](docs/payload-api.md) — payload manifest and SDK.
 - [docs/payload-hub.md](docs/payload-hub.md) — signed payload catalog, scopes and signing key.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — propose a Payload Hub payload or another change.
@@ -729,6 +731,33 @@ are saved into that category folder. The page is reachable at
 test, preview a transcript and manually send one. Run transcripts are saved to
 `/var/lib/cinder/loot/ducky`; nothing is uploaded automatically.
 
+## Cinder BlueKey
+
+**Tools → Cinder BlueKey** turns the CardputerZero into a Bluetooth Classic HID
+keyboard.  Start BlueKey, pair **CINDER BlueKey** from a laptop, phone or tablet,
+then run the same DuckyScript files used by BadUSB over Bluetooth.  It supports
+`STRING`, `STRINGLN`, `DELAY`, `DEFAULT_DELAY`, key combinations and `REPEAT`,
+and writes transcripts under `/var/lib/cinder/loot/bluekey`.
+
+BlueKey pauses `bluetoothd` while active so it can own the HCI adapter, and
+restores it on stop or panic.  Pairing always happens on the host; BlueKey does
+not bypass pairing or inject silently.  It uses the vendored Bumble stack in
+`assets/vendor/` so it works offline.  See [docs/bluekey.md](docs/bluekey.md).
+
+## Cinder Plug
+
+**Network → Cinder Plug** presents the CardputerZero as a USB Ethernet adapter
+over the right USB-C port.  Cinder becomes the target's DHCP and DNS gateway on
+`10.55.0.1/24` and can:
+
+- capture traffic to a pcap,
+- share Cinder's own internet connection through NAT,
+- serve a local captive sign-in page with DNS redirect.
+
+Use **ECM** for Linux/macOS and **RNDIS** for Windows.  Start requires the typed
+token `PLUG`; **Stop and clean up** (or Ctrl+X) removes the interface, DHCP,
+capture and NAT rules.  See [docs/plug.md](docs/plug.md).
+
 ## Safety policy
 
 CINDER is a field console with diagnostic tools and explicitly scoped,
@@ -742,7 +771,10 @@ handshake capture, WPS testing, and a visit-only rogue AP. They require a
 monitor-capable adapter and typed confirmations where applicable, and are
 intended only for networks you own or have written permission to test.
 BadUSB live injection requires the typed `BADUSB` confirmation and is intended
-only for systems you own or have written permission to test. The **MITM
+only for systems you own or have written permission to test. **Cinder BlueKey**
+requires `BLUEKEY` and host-side pairing; **Cinder Plug** requires `PLUG` and can
+change the target's network path or capture its traffic. Both are limited to
+systems you own or are explicitly authorized to test. The **MITM
 Console** poisons a scoped target and its gateway, requires the typed `MITM`
 confirmation, restores IPv4 forwarding on stop or panic, and writes only under
 `/var/lib/cinder/loot/mitm`. Optional harvest, hits triage, capture intel and

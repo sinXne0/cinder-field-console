@@ -170,6 +170,8 @@ class App:
             "rfsurvey": self._survey_cap(),
             "attacklab": self._attack_cap(),
             "ktox": self._ktox_cap(),
+            "plug": self._plug_cap(),
+            "bluekey": self._bluekey_cap(),
             "power": self._power_cap(),
             "storage": cap("storage", "Storage", [], hardware=False, verified=True,
                            note="mounted rootfs; auto-expanded to 28.9 GB"),
@@ -261,6 +263,34 @@ class App:
             return ktox_hw.capability()
         except Exception as exc:
             return Capability("ktox", "KTOX", "unavailable", str(exc), [])
+
+    def _plug_cap(self) -> Capability:
+        if self.sim:
+            return Capability("plug", "Cinder Plug", "unverified",
+                              "simulator; USB gadget not checked",
+                              ["dnsmasq", "tcpdump"])
+        try:
+            from .hardware import plug as plug_hw
+            status, detail = plug_hw.capability()
+            return Capability("plug", "Cinder Plug", status, detail,
+                              ["dnsmasq", "tcpdump"])
+        except Exception as exc:
+            return Capability("plug", "Cinder Plug", "unavailable", str(exc),
+                              ["dnsmasq", "tcpdump"])
+
+    def _bluekey_cap(self) -> Capability:
+        if self.sim:
+            return Capability("bluekey", "Cinder BlueKey", "unverified",
+                              "simulator; Bluetooth HID stack not checked",
+                              ["bluetoothctl", "systemctl"])
+        try:
+            from .hardware import bluekey as bluekey_hw
+            status, detail = bluekey_hw.capability()
+            return Capability("bluekey", "Cinder BlueKey", status, detail,
+                              ["bluetoothctl", "systemctl"])
+        except Exception as exc:
+            return Capability("bluekey", "Cinder BlueKey", "unavailable",
+                              str(exc), ["bluetoothctl", "systemctl"])
 
     def _power_cap(self) -> Capability:
         for path in Path("/sys/class/power_supply").glob("*"):
@@ -586,6 +616,16 @@ class App:
             if mitm.running():
                 mitm.stop()
                 self.log.event("mitm", "cleanup", detail="panic stop")
+        except Exception:
+            pass
+        try:
+            from .hardware import plug as plug_hw
+            plug_hw.stop_from_panic(self.paths)
+        except Exception:
+            pass
+        try:
+            from .hardware import bluekey as bluekey_hw
+            bluekey_hw.stop_from_panic()
         except Exception:
             pass
         try:

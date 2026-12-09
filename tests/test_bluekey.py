@@ -1,0 +1,91 @@
+"""Cinder BlueKey HID report mapping, SDP record and screen wiring."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from cinder.hardware import bluekey
+from cinder.jobs import Job
+
+
+def test_reports_map_ascii_and_combos():
+    assert bluekey.report_for_text("a") == bytes((0, 0, 0x04, 0, 0, 0, 0, 0))
+    assert bluekey.report_for_text("A") == bytes((0x02, 0, 0x04, 0, 0, 0, 0, 0))
+    assert bluekey.report_for_text("\n") == bytes((0, 0, 0x28, 0, 0, 0, 0, 0))
+    assert bluekey.report_for_combo(["CTRL", "ALT", "t"]) == bytes(
+        (0x05, 0, 0x17, 0, 0, 0, 0, 0))
+    assert bluekey.report_for_text("€") is None
+
+
+def test_sdp_record_contains_hid_service_and_descriptor():
+    pytest.importorskip("bumble")
+    record = bluekey.sdp_record()
+    ids = {attribute.id for attribute in record}
+    assert 0x0001 in ids
+    assert 0x0004 in ids
+    assert 0x0009 in ids
+    assert 0x0206 in ids
+    assert 0x0202 in ids
+
+
+def test_capability_without_root_is_honest(monkeypatch):
+    monkeypatch.setattr(bluekey.os, "geteuid", lambda: 1000)
+    status, detail = bluekey.capability()
+    assert status == "unavailable"
+    assert "root" in detail.lower()
+
+
+def test_run_script_uses_active_session(tmp_path, monkeypatch):
+    class FakeSession:
+        running = True
+        host = "00:11:22:33:44:55"
+
+        def __init__(self):
+            self.typed = []
+            self.taps = []
+            self.reports = []
+
+        def type_string(self, text, char_delay_ms=0):
+            self.typed.append(text)
+
+        def tap(self, mod, key, hold_s=0.006):
+            self.taps.append((mod, key))
+
+        def _send(self, report):
+            self.reports.append(report)
+
+    fake = FakeSession()
+    monkeypatch.setattr(bluekey, "_SESSION", fake)
+    script = tmp_path / "demo.duck"
+    script.write_text("REM test\nSTRING hello\nENTER\n", encoding="utf-8")
+    paths = SimpleNamespace(data=tmp_path / "data")
+    (paths.data).mkdir()
+    job = Job("bluekey", lambda _job: None)
+    assert bluekey.run_script(script, paths, job) == 0
+    assert fake.typed == ["hello"]
+    assert fake.reports
+    assert any(report[2] == 0x28 for report in fake.reports)
+    logs = list((paths.data / "loot" / "bluekey").glob("*-demo.log"))
+    assert logs
+
+
+def test_bluekey_screen_constructs(tmp_path):
+    from cinder.app import App
+    from cinder.screens.bluekey import BlueKeyScreen
+    from cinder.screens.home import MODULES, _make_screen
+
+    assert any(row[0] == "bluekey" for row in MODULES)
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        screen = BlueKeyScreen(app)
+        assert isinstance(_make_screen(app, "bluekey"), BlueKeyScreen)
+        app.push(screen)
+        app.draw()
+        labels = [item.label for item in screen.all_items]
+        assert "Start BlueKey" in labels
+        assert "Run DuckyScript" in labels
+        assert "Test typing" in labels
+    finally:
+        app.shutdown()
