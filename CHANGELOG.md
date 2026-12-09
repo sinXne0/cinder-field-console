@@ -1,6 +1,16 @@
 # Changelog
 
+## 0.45.2 — 2026-12-09
+
+### Fixed
+
+- **Strike live console keys.** The screen inherited Cinder's Z/X/C/F arrow
+  aliases, so `f` became “up” and never opened Findings; `x` was also swallowed.
+  The live screen now disables those aliases, so `f` opens findings and `x`
+  stops the workflow.
+
 ## 0.45.1 — 2026-12-09
+ — 2026-12-09
 
 ### Fixed
 

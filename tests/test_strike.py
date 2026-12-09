@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from cinder.app import App
 from cinder.hardware import strike
+from cinder.input.keys import KeyEvent
 from cinder.screens.home import MODULES, _make_screen
 from cinder.screens.strike import (StrikeFindingScreen, StrikeFindingsScreen,
                                    StrikeLiveScreen, StrikeScreen)
@@ -138,8 +139,12 @@ def test_strike_screens_construct(tmp_path):
         app.draw()
         app.push(StrikeFindingScreen(app, session.findings[0]))
         app.draw()
-        app.push(StrikeLiveScreen(app))
+        live = StrikeLiveScreen(app)
+        assert live.normalize_key(KeyEvent("f")).key == "f"
+        app.push(live)
         app.draw()
+        assert live.on_key(KeyEvent("f")) is True
+        assert isinstance(app.screen, StrikeFindingsScreen)
     finally:
         app.shutdown()
 

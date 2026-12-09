@@ -205,6 +205,8 @@ class StrikeLiveScreen(Screen):
     title = "Strike live"
     breadcrumb = "Network / Strike / Live"
     subtitle = "Real requests, real findings. Space pauses the stream."
+    # Z/X/C/F are arrow aliases on most screens; here F means Findings.
+    arrow_aliases = False
 
     def __init__(self, app):
         super().__init__(app)
