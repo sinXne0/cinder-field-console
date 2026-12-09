@@ -90,6 +90,10 @@ class BlueKeyScreen(ListScreen):
                      status="available" if state == "connected" else "unavailable",
                      enabled=state == "connected",
                      reason="pair a host first", icon="ir", meta={"active": True}),
+            MenuItem("Command runner", "open a shell and type a command",
+                     status="available" if state == "connected" else "unavailable",
+                     enabled=state == "connected",
+                     reason="pair a host first", icon="code", meta={"active": True}),
             MenuItem("Host", host, status="available" if host != "not connected"
                      else "unverified", icon="bt"),
             MenuItem("How it works", "pairing + injection", status="available",
@@ -112,6 +116,8 @@ class BlueKeyScreen(ListScreen):
         elif item.label == "Test typing":
             self.app.prompt("BlueKey test", "Text to type", "echo cinder",
                             self._test, max_len=80)
+        elif item.label == "Command runner":
+            self.app.push(BlueKeyCommandTargetsScreen(self.app))
         elif item.label == "Status":
             lines = [
                 "# BlueKey status",
@@ -192,3 +198,46 @@ class BlueKeyScriptsScreen(ListScreen):
 
         run_output(self.app, f"BlueKey: {path.stem}", work,
                    "Tools / BlueKey", timeout=120)
+
+
+class BlueKeyCommandTargetsScreen(ListScreen):
+    title = "BlueKey command"
+    breadcrumb = "Tools / BlueKey / Command"
+    subtitle = "Open a shell on the paired host and type a command."
+
+    def on_enter(self) -> None:
+        items = [
+            MenuItem(label, key, status="available", icon="code", data=key)
+            for key, label in bluekey.COMMAND_TARGETS.items()
+        ]
+        self.set_items(items, keep=False)
+
+    def refresh(self) -> None:
+        self.on_enter()
+        self.app.invalidate()
+
+    def on_activate(self, item: MenuItem) -> None:
+        target = str(item.data or "generic")
+        self.app.prompt("BlueKey command", "Command to type", "",
+                        lambda text: self._confirm(text, target), max_len=220)
+
+    def _confirm(self, text: str, target: str) -> None:
+        command = text.strip()
+        if not command:
+            return
+        if not bluekey.session().host:
+            self.app.toast("pair a host first")
+            return
+        self.app.require_active(
+            "", f"Type this command on the paired host?\n\n{command}",
+            lambda: self._run(command, target), confirm_key="TYPE",
+            confirm_label="Type command")
+
+    def _run(self, command: str, target: str) -> None:
+        def work(job):
+            bluekey.launch_command(command, target, job)
+            self.app.log.event("bluekey", "command", target=target)
+            return 0
+
+        run_output(self.app, "BlueKey command", work, "Tools / BlueKey",
+                   timeout=40)

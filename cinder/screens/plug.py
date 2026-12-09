@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from ..hardware import plug
+from pathlib import Path
+
+from ..hardware import badusb, plug
 from ..ui.widgets import MenuItem
 from .base import ListScreen, TextScreen
 
@@ -19,6 +21,12 @@ _HELP = [
     "              Cinder's own Wi-Fi/Ethernet",
     "Captive page  answers DNS with the local",
     "              sign-in page and logs submits",
+    "HID payload   plugs in as Ethernet plus a",
+    "              USB keyboard and types a",
+    "              selected DuckyScript",
+    "WPAD proxy    advertises a PAC file and",
+    "              proxies browser traffic via",
+    "              mitmdump on port 8080",
     "",
     "# Before you start",
     "1. Move the left USB switch up/top",
@@ -88,6 +96,14 @@ class PlugScreen(ListScreen):
                      status=status, enabled=status == "ready" and not running,
                      reason=detail if status != "ready" else "already active",
                      icon="shield", data={"start": "portal"}),
+            MenuItem("Start + WPAD proxy", "PAC + mitmdump on 8080",
+                     status=status, enabled=status == "ready" and not running,
+                     reason=detail if status != "ready" else "already active",
+                     icon="net", data={"start": "proxy"}),
+            MenuItem("Start + HID payload", "Ethernet + USB keyboard",
+                     status=status, enabled=status == "ready" and not running,
+                     reason=detail if status != "ready" else "already active",
+                     icon="code", data={"start": "drop"}),
             MenuItem("Stop and clean up", "remove interface, DHCP, NAT",
                      status="available" if running else "unavailable",
                      enabled=running, reason="not active", icon="power"),
@@ -110,10 +126,14 @@ class PlugScreen(ListScreen):
             return
         if isinstance(item.data, dict) and item.data.get("start"):
             kind = str(item.data["start"])
+            if kind == "drop":
+                self.app.push(PlugScriptsScreen(self.app, self._confirm_drop))
+                return
             self.app.require_active(
                 "", _ETHICS, lambda: self._start(kind,
                                                  portal=kind == "portal",
-                                                 nat=kind == "nat"),
+                                                 nat=kind == "nat",
+                                                 proxy=kind == "proxy"),
                 confirm_key="PLUG", confirm_label="Start Plug")
             return
         if item.label == "Stop and clean up":
@@ -162,7 +182,14 @@ class PlugScreen(ListScreen):
             self.app.push(TextScreen(self.app, "Cinder Plug help", _HELP,
                                      "Network / Plug / Help"))
 
-    def _start(self, kind: str, portal: bool, nat: bool) -> None:
+    def _confirm_drop(self, script: Path) -> None:
+        self.app.require_active(
+            "", _ETHICS + f"\n\nHID payload: {script.name}",
+            lambda: self._start("drop", script=script),
+            confirm_key="PLUG", confirm_label="Start Drop")
+
+    def _start(self, kind: str, portal: bool = False, nat: bool = False,
+               proxy: bool = False, script: Path | None = None) -> None:
         if self.app.radio_sim:
             self.app.toast("virtual device: USB gadget disabled")
             return
@@ -170,10 +197,12 @@ class PlugScreen(ListScreen):
         def work(job):
             job.log("# starting Cinder Plug")
             iface = plug.start(self.app.paths, mode=self.mode, portal=portal,
-                               nat=nat, job=job)
+                               nat=nat, proxy=proxy, hid=kind == "drop",
+                               script=script, job=job)
             job.progress(1.0, "done")
             self.app.log.event("plug", "start", iface=iface, mode=self.mode,
-                               portal=portal, nat=nat)
+                               portal=portal, nat=nat, proxy=proxy,
+                               hid=kind == "drop", script=script.name if script else "")
             return iface
 
         self.start("Cinder Plug", work, on_done=self._started, timeout=30)
@@ -182,3 +211,32 @@ class PlugScreen(ListScreen):
         iface = str(result or "")
         self.app.toast(f"Plug active on {iface}" if iface else "Plug failed")
         self.refresh()
+
+
+class PlugScriptsScreen(ListScreen):
+    title = "Plug HID payload"
+    breadcrumb = "Network / Plug / HID"
+    empty_text = "No DuckyScript files. Add one under Payloads → BadUSB."
+
+    def __init__(self, app, on_pick):
+        super().__init__(app)
+        self.on_pick = on_pick
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        items = []
+        for path, builtin, category in badusb.script_entries(self.app.paths):
+            items.append(MenuItem(
+                path.stem,
+                f"{badusb.category_label(category)} · "
+                f"{'example' if builtin else 'user'}",
+                status="available", icon="code", data=path,
+            ))
+        self.set_items(items, keep=False)
+
+    def on_activate(self, item: MenuItem) -> None:
+        if isinstance(item.data, Path):
+            self.app.pop()
+            self.on_pick(item.data)

@@ -1,6 +1,23 @@
 # Changelog
 
+## 0.44.0 — 2026-12-08
+
+### Added
+
+- **BlueKey Command Runner.** Pick Windows, macOS, Linux or generic, enter a
+  command, and BlueKey opens the platform's command surface and types it into
+  the paired host. It uses `Win+R` + PowerShell on Windows, Spotlight +
+  Terminal on macOS, `Ctrl+Alt+T` on Linux, and direct typing for generic
+  targets.
+- **Plug WPAD proxy.** Serves a PAC file through DNS/DHCP option 252 and runs
+  `mitmdump` on `10.55.0.1:8080`, recording HTTP requests and CONNECT hosts in
+  `loot/plug/proxy-*.mitm`.
+- **Plug HID payload drop.** A composite USB gadget with Ethernet + HID
+  keyboard. Select a DuckyScript and Plug types it on plug-in while the target
+  receives DHCP/DNS on the new interface.
+
 ## 0.43.1 — 2026-12-08
+ — 2026-12-08
 
 ### Fixed
 

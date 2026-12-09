@@ -27,6 +27,11 @@ silently or keep a host connected after the session is stopped.
 ## Inject a script
 
 - **Run DuckyScript** lists the same `.duck` and `.txt` files used by BadUSB.
+- **Command runner** opens a shell on the host and types a command:
+  - Windows: `Win+R`, then PowerShell.
+  - macOS: Spotlight, Terminal, then the command.
+  - Linux: `Ctrl+Alt+T`, then the command.
+  - Generic: type directly into the focused surface.
 - **Test typing** sends a short harmless string.
 - Supported commands: `REM`, `DELAY`, `DEFAULT_DELAY`, `STRING`, `STRINGLN`,
   key combinations (`CTRL ALT t`, `GUI r`, function keys, arrows) and
@@ -35,7 +40,8 @@ silently or keep a host connected after the session is stopped.
 
 The active host is a normal Bluetooth keyboard.  Anything it can type into is
 reachable, so use this only on systems you own or have written authorization to
-test.
+test.  The command runner does not open a remote shell; it only types into the
+host's existing input focus.
 
 ## Status and cleanup
 

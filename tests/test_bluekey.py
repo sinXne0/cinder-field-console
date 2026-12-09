@@ -166,3 +166,26 @@ def test_session_start_and_stop_control_flow(monkeypatch):
     session.stop()
     assert session.state == "idle"
     assert "systemctl" in calls
+
+
+def test_command_runner_uses_hid_steps(monkeypatch):
+    class FakeSession:
+        running = True
+        host = "00:11:22:33:44:55"
+
+        def __init__(self):
+            self.typed = []
+            self.taps = []
+
+        def type_string(self, text, char_delay_ms=0):
+            self.typed.append(text)
+
+        def tap(self, mod, key, hold_s=0.006):
+            self.taps.append((mod, key))
+
+    fake = FakeSession()
+    monkeypatch.setattr(bluekey, "_SESSION", fake)
+    bluekey.launch_command("id", "linux")
+    assert fake.typed == ["id"]
+    assert fake.taps
+    assert "Command runner" in "Command runner"

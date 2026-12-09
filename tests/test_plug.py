@@ -61,7 +61,7 @@ def test_start_and_stop_manage_state_without_hardware(monkeypatch, tmp_path):
     paths.data.mkdir()
     monkeypatch.setattr(plug, "active", lambda: False)
     monkeypatch.setattr(plug, "capability", lambda: ("ready", "test"))
-    monkeypatch.setattr(plug, "_setup_gadget", lambda mode: "usb0")
+    monkeypatch.setattr(plug, "_setup_gadget", lambda mode, hid=False: "usb0")
     monkeypatch.setattr(plug, "_teardown_gadget", lambda: None)
     monkeypatch.setattr(plug, "_run", lambda argv, timeout=10: (0, ""))
     monkeypatch.setattr(plug, "_start_capture", lambda paths, iface: None)
@@ -75,8 +75,33 @@ def test_start_and_stop_manage_state_without_hardware(monkeypatch, tmp_path):
     assert plug.SESSION["iface"] == "usb0"
     assert plug.SESSION["portal"] is not None
     assert plug.SESSION["dnsmasq"] is not None
+    assert plug.SESSION["hid"] is False
     plug.stop()
     assert plug.SESSION == {}
+
+
+def test_start_hid_drop_runs_a_duckyscript(monkeypatch, tmp_path):
+    paths = SimpleNamespace(data=tmp_path / "data")
+    paths.data.mkdir()
+    script = tmp_path / "drop.duck"
+    script.write_text("STRING hello\n", encoding="utf-8")
+    ran = []
+    monkeypatch.setattr(plug, "active", lambda: False)
+    monkeypatch.setattr(plug, "capability", lambda: ("ready", "test"))
+    monkeypatch.setattr(plug, "_setup_gadget", lambda mode, hid=False: "usb0")
+    monkeypatch.setattr(plug, "_teardown_gadget", lambda: None)
+    monkeypatch.setattr(plug, "_wait_hid", lambda: True)
+    monkeypatch.setattr(plug, "_run", lambda argv, timeout=10: (0, ""))
+    monkeypatch.setattr(plug, "_start_capture", lambda paths, iface: None)
+    monkeypatch.setattr(plug.subprocess, "Popen", FakeProc)
+    monkeypatch.setattr(plug.badusb, "run_script",
+                        lambda path, paths, job: (ran.append(path), 0)[1])
+    iface = plug.start(paths, mode="ecm", hid=True, script=script)
+    assert iface == "usb0"
+    assert ran == [script]
+    assert plug.SESSION["hid"] is True
+    assert plug.SESSION["hid_code"] == 0
+    plug.stop()
 
 
 def test_status_reports_interface_and_pcap(monkeypatch, tmp_path):
@@ -115,6 +140,30 @@ def test_plug_screen_constructs(tmp_path):
         assert "Start capture" in labels
         assert "Start + share internet" in labels
         assert "Start + captive page" in labels
+        assert "Start + WPAD proxy" in labels
+        assert "Start + HID payload" in labels
         assert "How it works" in labels
     finally:
         app.shutdown()
+
+
+def test_dnsmasq_conf_adds_wpad_and_proxy(tmp_path):
+    paths = SimpleNamespace(data=tmp_path / "data")
+    (paths.data).mkdir()
+    conf = plug._dnsmasq_conf(paths, "usb0", portal=False, proxy=True)
+    text = conf.read_text(encoding="utf-8")
+    assert "address=/wpad/10.55.0.1" in text
+    assert 'dhcp-option=252,"http://10.55.0.1/wpad.dat"' in text
+    assert "PROXY 10.55.0.1:8080" in plug._WPAD_PAC
+
+
+def test_start_proxy_records_mitmdump(monkeypatch, tmp_path):
+    paths = SimpleNamespace(data=tmp_path / "data")
+    paths.data.mkdir()
+    monkeypatch.setattr(plug, "tool", lambda name: "/usr/bin/mitmdump")
+    monkeypatch.setattr(plug.subprocess, "Popen", FakeProc)
+    proc = plug._start_proxy(paths)
+    assert proc is not None
+    assert plug.SESSION["proxy_pid"] is proc
+    assert str(plug.SESSION["proxy_flows"]).endswith(".mitm")
+    plug.SESSION.clear()

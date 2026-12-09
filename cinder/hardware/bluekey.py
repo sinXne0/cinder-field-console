@@ -383,7 +383,9 @@ def test_typing(text: str, job=None) -> None:
 
 def _sleep(job, seconds: float) -> None:
     end = time.monotonic() + max(0.0, seconds)
-    while time.monotonic() < end and not job.cancel_event.is_set():
+    while time.monotonic() < end:
+        if job is not None and job.cancel_event.is_set():
+            return
         time.sleep(min(0.05, end - time.monotonic()))
 
 
@@ -469,6 +471,56 @@ def run_script(path: Path, paths: Paths, job) -> int:
     finally:
         job.log(f"# result {result}")
         handle.close()
+
+
+
+
+COMMAND_TARGETS = {
+    "windows": "Windows (Run dialog)",
+    "macos": "macOS (Spotlight + Terminal)",
+    "linux": "Linux (terminal shortcut)",
+    "generic": "Generic (type command)",
+}
+
+
+def launch_command(command: str, target: str = "linux", job=None) -> None:
+    """Open a command surface on the paired host and type a command.
+
+    This is a convenience wrapper around HID typing, not a remote shell.  The
+    host must be unlocked and must have already trusted the keyboard.
+    """
+    text = str(command or "").strip()
+    if not text:
+        raise BlueKeyError("command is empty")
+    if not _SESSION.running or not _SESSION.host:
+        raise BlueKeyError("start BlueKey and pair a host first")
+    target = target if target in COMMAND_TARGETS else "generic"
+    if job:
+        job.log(f"# {COMMAND_TARGETS[target]}")
+        job.log(f"# command {text[:80]}")
+    if target == "windows":
+        _SESSION.tap(0x08, badusb.ASCII_MAP["r"][1])
+        _sleep(job, 0.8)
+        _SESSION.type_string(f'powershell -NoP -NonI -W Hidden -Command "{text}"')
+        _SESSION.tap(0, badusb.SPECIAL_KEYS["ENTER"])
+    elif target == "macos":
+        _SESSION.tap(0x08, badusb.SPECIAL_KEYS["SPACE"])
+        _sleep(job, 0.6)
+        _SESSION.type_string("Terminal")
+        _SESSION.tap(0, badusb.SPECIAL_KEYS["ENTER"])
+        _sleep(job, 1.2)
+        _SESSION.type_string(text)
+        _SESSION.tap(0, badusb.SPECIAL_KEYS["ENTER"])
+    elif target == "linux":
+        _SESSION.tap(0x05, badusb.ASCII_MAP["t"][1])
+        _sleep(job, 1.0)
+        _SESSION.type_string(text)
+        _SESSION.tap(0, badusb.SPECIAL_KEYS["ENTER"])
+    else:
+        _SESSION.type_string(text)
+        _SESSION.tap(0, badusb.SPECIAL_KEYS["ENTER"])
+    if job:
+        job.log("+ command typed")
 
 
 def stop_from_panic() -> None:
