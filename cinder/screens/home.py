@@ -48,6 +48,7 @@ MODULES = [
     ("lanops", "LAN Ops", "net", "ethernet", "network"),
     ("mitm", "MITM", "shield", "ARP poison", "network"),
     ("plug", "Plug", "usb", "USB implant", "network"),
+    ("strike", "Strike", "shield", "web workflow", "network"),
     ("zerodesk", "ZeroDesk", "code", "browser", "network"),
     ("apps", "Apps", "code", "installed", "network"),
     ("store", "Store", "net", "install", "network"),
@@ -535,6 +536,11 @@ class HomeScreen(Screen):
         if key == "plug":
             from ..hardware import plug
             return plug.short_status()
+        if key == "strike":
+            session = getattr(self.app, "strike_session", None)
+            if session is not None and session.running:
+                return session.phase.lower()
+            return "workflow"
         if key == "bluekey":
             from ..hardware import bluekey
             return bluekey.short_status()
@@ -663,6 +669,9 @@ def _make_screen(app, key: str):
     if key == "plug":
         from .plug import PlugScreen
         return PlugScreen(app)
+    if key == "strike":
+        from .strike import StrikeScreen
+        return StrikeScreen(app)
     if key == "terminal":
         from .terminal import TerminalScreen
         return TerminalScreen(app)

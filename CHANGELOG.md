@@ -1,6 +1,24 @@
 # Changelog
 
+## 0.45.0 — 2026-12-09
+
+### Added
+
+- **Cinder Strike.** A scope-aware web engagement workflow with a live terminal
+  stream, phase timeline, findings cards, attack graph and Markdown report.
+  Phases cover common TCP ports, HTTP/TLS, security headers, cookies, admin
+  and login paths, Git metadata, environment files, backups and server-status.
+- **Local Strike dashboard.** While a workflow runs, a token-gated page on
+  `:8095` mirrors the timeline, terminal, findings and graph to a laptop or
+  phone.
+- **Finding detail and saved notes.** Findings show severity, asset,
+  confidence and evidence; `s` saves a Markdown note under `loot/strike/notes`.
+- Exposure findings store status and metadata only. Workflows do not extract
+  secrets from response bodies, dump credential stores, open remote sessions or
+  change target state.
+
 ## 0.44.0 — 2026-12-08
+ — 2026-12-08
 
 ### Added
 

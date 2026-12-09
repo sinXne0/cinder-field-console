@@ -172,6 +172,7 @@ class App:
             "ktox": self._ktox_cap(),
             "plug": self._plug_cap(),
             "bluekey": self._bluekey_cap(),
+            "strike": self._strike_cap(),
             "power": self._power_cap(),
             "storage": cap("storage", "Storage", [], hardware=False, verified=True,
                            note="mounted rootfs; auto-expanded to 28.9 GB"),
@@ -277,6 +278,13 @@ class App:
         except Exception as exc:
             return Capability("plug", "Cinder Plug", "unavailable", str(exc),
                               ["dnsmasq", "tcpdump"])
+
+    def _strike_cap(self) -> Capability:
+        if self.sim:
+            return Capability("strike", "Cinder Strike", "unverified",
+                              "simulator; network workflow not checked", [])
+        return Capability("strike", "Cinder Strike", "verified",
+                          "non-destructive HTTP/port workflow with evidence", [])
 
     def _bluekey_cap(self) -> Capability:
         if self.sim:
@@ -626,6 +634,12 @@ class App:
         try:
             from .hardware import bluekey as bluekey_hw
             bluekey_hw.stop_from_panic()
+        except Exception:
+            pass
+        try:
+            session = getattr(self, "strike_session", None)
+            if session is not None and session.running:
+                session.stop()
         except Exception:
             pass
         try:

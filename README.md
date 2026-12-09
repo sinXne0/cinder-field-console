@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.44.0+ over the air) · SHA-256
+> (updates to 0.45.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -358,7 +358,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.44.0+ over the air) |
+| Cinder | 0.42.3 (updates to 0.45.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -427,7 +427,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.44.0 or newer).
+   **System → Updates** to apply the latest OTA (0.45.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -525,6 +525,7 @@ review checklist.
 - [docs/mitm.md](docs/mitm.md) — ARP poisoning, traffic capture, cleartext harvest and hits triage, capture intel, DNS spoof and safe teardown.
 - [docs/bluekey.md](docs/bluekey.md) — Bluetooth HID keyboard pairing and DuckyScript injection.
 - [docs/plug.md](docs/plug.md) — USB Ethernet implant, capture, NAT and captive page.
+- [docs/strike.md](docs/strike.md) — scope-aware web workflow, live console, findings and report.
 - [docs/payload-api.md](docs/payload-api.md) — payload manifest and SDK.
 - [docs/payload-hub.md](docs/payload-hub.md) — signed payload catalog, scopes and signing key.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — propose a Payload Hub payload or another change.
@@ -761,6 +762,27 @@ over the right USB-C port.  Cinder becomes the target's DHCP and DNS gateway on
 Use **ECM** for Linux/macOS and **RNDIS** for Windows.  Start requires the typed
 token `PLUG`; **Stop and clean up** (or Ctrl+X) removes the interface, DHCP,
 capture and NAT rules.  See [docs/plug.md](docs/plug.md).
+
+## Cinder Strike
+
+**Network → Cinder Strike** is a scope-aware web engagement workflow. Set a
+target, run it, and watch the live console or the local dashboard on a laptop.
+It runs non-destructive checks for TCP ports, HTTP/TLS, security headers,
+cookies, admin/login paths, Git metadata, environment files, backups and
+server-status, then writes findings, an attack graph and a Markdown report.
+
+The workflow streams the real requests and pauses between phases. Findings are
+evidence: Cinder does not extract secrets from responses, dump credential
+stores, open a remote session or change target state. Exposure files such as
+`.env` are reported with status and metadata only; the body is not stored.
+
+The dashboard is available while a workflow runs:
+
+```text
+http://<device-ip>:8095/?token=<per-run-token>
+```
+
+See [docs/strike.md](docs/strike.md).
 
 ## Safety policy
 
