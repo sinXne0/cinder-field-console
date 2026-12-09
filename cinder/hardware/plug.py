@@ -318,31 +318,50 @@ def _enable_nat(iface: str) -> str:
     wan = _default_route_iface()
     if not wan:
         return "no default route; NAT not enabled"
-    _run(["sysctl", "-w", "net.ipv4.ip_forward=1"], timeout=5)
-    _run(["iptables", "-t", "nat", "-A", "POSTROUTING", "-o", wan,
-          "-j", "MASQUERADE"], timeout=5)
-    _run(["iptables", "-A", "FORWARD", "-i", iface, "-o", wan,
-          "-j", "ACCEPT"], timeout=5)
-    _run(["iptables", "-A", "FORWARD", "-i", wan, "-o", iface,
-          "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "ACCEPT"], timeout=5)
+    if tool("iptables") is None:
+        return "iptables is missing; NAT not enabled"
+    try:
+        SESSION["ip_forward"] = Path("/proc/sys/net/ipv4/ip_forward").read_text(
+            encoding="ascii").strip()
+    except OSError:
+        SESSION["ip_forward"] = ""
+    rc, text = _run(["sysctl", "-w", "net.ipv4.ip_forward=1"], timeout=5)
+    if rc != 0:
+        return f"ip_forward failed: {text[:80]}"
+    commands = [
+        ["iptables", "-t", "nat", "-A", "POSTROUTING", "-o", wan,
+         "-j", "MASQUERADE"],
+        ["iptables", "-A", "FORWARD", "-i", iface, "-o", wan,
+         "-j", "ACCEPT"],
+        ["iptables", "-A", "FORWARD", "-i", wan, "-o", iface,
+         "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "ACCEPT"],
+    ]
+    for argv in commands:
+        rc, text = _run(argv, timeout=5)
+        if rc != 0:
+            _disable_nat()
+            return f"iptables failed: {text[:80]}"
     SESSION["nat"] = {"iface": iface, "wan": wan}
     return f"NAT via {wan}"
 
 
 def _disable_nat() -> None:
     state = SESSION.get("nat")
-    if not isinstance(state, dict):
-        return
-    iface = str(state.get("iface") or "")
-    wan = str(state.get("wan") or "")
-    if iface and wan:
-        _run(["iptables", "-D", "FORWARD", "-i", iface, "-o", wan,
-              "-j", "ACCEPT"], timeout=5)
-        _run(["iptables", "-D", "FORWARD", "-i", wan, "-o", iface,
-              "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "ACCEPT"], timeout=5)
-        _run(["iptables", "-t", "nat", "-D", "POSTROUTING", "-o", wan,
-              "-j", "MASQUERADE"], timeout=5)
+    if isinstance(state, dict):
+        iface = str(state.get("iface") or "")
+        wan = str(state.get("wan") or "")
+        if iface and wan:
+            _run(["iptables", "-D", "FORWARD", "-i", iface, "-o", wan,
+                  "-j", "ACCEPT"], timeout=5)
+            _run(["iptables", "-D", "FORWARD", "-i", wan, "-o", iface,
+                  "-m", "state", "--state", "ESTABLISHED,RELATED", "-j", "ACCEPT"],
+                 timeout=5)
+            _run(["iptables", "-t", "nat", "-D", "POSTROUTING", "-o", wan,
+                  "-j", "MASQUERADE"], timeout=5)
+    if SESSION.get("ip_forward") == "0":
+        _run(["sysctl", "-w", "net.ipv4.ip_forward=0"], timeout=5)
     SESSION.pop("nat", None)
+    SESSION.pop("ip_forward", None)
 
 
 def start(paths: Paths, mode: str = "ecm", portal: bool = False,

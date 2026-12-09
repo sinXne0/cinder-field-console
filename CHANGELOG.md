@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.43.1 — 2026-12-08
+
+### Fixed
+
+- **Cinder Plug NAT reporting and cleanup.** NAT now reports a missing
+  `iptables`, `ip_forward` or rule failure instead of claiming success, rolls
+  back partial rules, and restores `/proc/sys/net/ipv4/ip_forward` when the
+  previous value was 0. The panic recovery path also kills a leftover
+  `dnsmasq` and removes the USB address before deleting the gadget.
+
 ## 0.43.0 — 2026-12-08
 
 ### Added
