@@ -89,3 +89,80 @@ def test_bluekey_screen_constructs(tmp_path):
         assert "Test typing" in labels
     finally:
         app.shutdown()
+
+
+def test_session_start_and_stop_control_flow(monkeypatch):
+    calls = []
+
+    class FakeDevice:
+        EVENT_CONNECTION = "connection"
+
+        @classmethod
+        def from_config_with_hci(cls, config, source, sink):
+            return cls()
+
+        def __init__(self):
+            self.sdp_service_records = {}
+            self.pairing_config_factory = None
+
+        def on(self, *_args):
+            pass
+
+        async def power_on(self):
+            pass
+
+        async def set_discoverable(self, _value):
+            calls.append("discoverable")
+
+        async def set_connectable(self, _value):
+            calls.append("connectable")
+
+    class FakeHid:
+        class GetSetStatus:
+            def __init__(self, data=b"", status=0):
+                self.data = data
+                self.status = status
+
+        class GetSetReturn:
+            SUCCESS = 0xFF
+
+        def __init__(self, device):
+            self.device = device
+            self.l2cap_intr_channel = None
+
+        def register_get_report_cb(self, _cb):
+            pass
+
+        def register_get_protocol_cb(self, _cb):
+            pass
+
+        def register_set_protocol_cb(self, _cb):
+            pass
+
+    class FakeTransport:
+        async def __aenter__(self):
+            return (object(), object())
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    async def fake_open(_spec):
+        return FakeTransport()
+
+    api = SimpleNamespace(
+        DeviceConfiguration=lambda: SimpleNamespace(),
+        Device=FakeDevice,
+        HidDevice=FakeHid,
+        PairingConfig=lambda **kwargs: kwargs,
+        open_transport=fake_open,
+    )
+    monkeypatch.setattr(bluekey, "_load_bumble", lambda: api)
+    monkeypatch.setattr(bluekey, "sdp_record", lambda _api=None: [])
+    monkeypatch.setattr(bluekey, "_run",
+                        lambda argv, timeout=12: (calls.append(argv[0]), (0, ""))[1])
+    session = bluekey.Session()
+    session.start()
+    assert session.state == "advertising"
+    session.stop()
+    assert session.state == "idle"
+    assert "systemctl" in calls
