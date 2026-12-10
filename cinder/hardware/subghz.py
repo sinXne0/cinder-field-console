@@ -179,6 +179,51 @@ class Capture:
         return (f"{self.freq_mhz:g}MHz{bits}{code} · "
                 f"{self.edges} edges · {self.length_us / 1000:.1f}ms")
 
+    def compact_dict(self) -> dict:
+        durations = ",".join(
+            str(int(round(duration))) if level else str(-int(round(duration)))
+            for level, duration in self.durations_us)
+        return {
+            "f": round(float(self.freq_mhz), 4),
+            "r": self.rssi,
+            "p": self.protocol,
+            "b": self.bits,
+            "c": self.code,
+            "m": self.modulation,
+            "s": self.source,
+            "k": self.key_only,
+            "l": self.label,
+            "t": self.created,
+            "d": durations,
+        }
+
+    @classmethod
+    def from_compact(cls, data: dict) -> "Capture":
+        durations = []
+        for token in str(data.get("d", "")).split(","):
+            token = token.strip()
+            if not token:
+                continue
+            try:
+                value = int(token)
+            except ValueError:
+                continue
+            if value:
+                durations.append((1 if value > 0 else 0, float(abs(value))))
+        return cls(
+            freq_mhz=float(data.get("f", DEFAULT_FREQ)),
+            durations_us=durations[:MAX_DURATIONS],
+            rssi=data.get("r"),
+            protocol=str(data.get("p", "")),
+            bits=int(data.get("b", 0)),
+            code=str(data.get("c", "")),
+            created=float(data.get("t", time.time())),
+            label=str(data.get("l", "")),
+            modulation=str(data.get("m", "OOK")),
+            source=str(data.get("s", "")),
+            key_only=bool(data.get("k", False)),
+        )
+
     def as_dict(self) -> dict:
         return {
             "freq_mhz": round(float(self.freq_mhz), 4),
@@ -566,7 +611,8 @@ _IQ_SUFFIXES = (".raw", ".iq", ".bin", ".complex", ".cs8")
 MAX_IMPORT_BYTES = 16 * 1024 * 1024
 
 
-def parse_flipper_sub(text: str, fallback_freq: float = DEFAULT_FREQ) -> Capture:
+def parse_flipper_sub(text: str, fallback_freq: float = DEFAULT_FREQ,
+                      decode: bool = True) -> Capture:
     """Parse a Flipper SubGHz ``.sub`` file into a Capture."""
     fields: dict[str, str] = {}
     raw_tokens: list[str] = []
@@ -598,7 +644,10 @@ def parse_flipper_sub(text: str, fallback_freq: float = DEFAULT_FREQ) -> Capture
             continue
         durations.append((1 if value > 0 else 0, float(abs(value))))
     if durations:
-        protocol, bits, code = decode_pwm(durations)
+        if decode:
+            protocol, bits, code = decode_pwm(durations)
+        else:
+            protocol, bits, code = "", 0, ""
         if file_protocol.upper() not in ("RAW", ""):
             protocol = file_protocol
         return Capture(
@@ -988,8 +1037,11 @@ class CaptureStore:
                         continue
                     for index, line in enumerate(handle):
                         try:
-                            yield (CaptureRef("pack", path, index),
-                                   Capture.from_dict(json.loads(line)))
+                            row = json.loads(line)
+                            capture = (Capture.from_compact(row)
+                                       if "d" in row
+                                       else Capture.from_dict(row))
+                            yield CaptureRef("pack", path, index), capture
                         except Exception:
                             continue
             except OSError:
@@ -1031,7 +1083,7 @@ class CaptureStore:
                 "created": time.time(),
             }, separators=(",", ":")) + "\n")
             for capture in unique:
-                handle.write(json.dumps(capture.as_dict(),
+                handle.write(json.dumps(capture.compact_dict(),
                                         separators=(",", ":")) + "\n")
         try:
             os.chmod(tmp, 0o600)
@@ -1040,6 +1092,37 @@ class CaptureStore:
         tmp.replace(path)
         return path, len(unique), duplicate
 
+    def save_bundle_bytes(self, data: bytes, name: str,
+                          source_sha: str = "") -> tuple[Path | None, int, int]:
+        """Install a prebuilt JSONL bundle without re-parsing its signals."""
+        self._ensure()
+        slug = "".join(ch if ch.isalnum() or ch in "-_" else "-"
+                       for ch in name.lower())[:40].strip("-") or "pack"
+        token = (source_sha or hashlib.sha256(data).hexdigest())[:12]
+        path = self.packs_dir / f"pack-{token}-{slug}.jsonl"
+        if path.exists():
+            try:
+                header = json.loads(path.read_text(
+                    encoding="utf-8").splitlines()[0])
+                count = int(header.get("count", 0))
+            except Exception:
+                count = 0
+            return None, 0, count
+        tmp = path.with_suffix(".tmp")
+        tmp.write_bytes(data)
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+        try:
+            header = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+            count = int(header.get("count", 0))
+        except Exception:
+            count = sum(1 for line in path.read_text(
+                encoding="utf-8").splitlines()[1:] if line.strip())
+        return path, count, 0
+
     def load_ref(self, ref: CaptureRef) -> Capture:
         if ref.kind == "file":
             return self.load(ref.path)
@@ -1047,7 +1130,9 @@ class CaptureStore:
             handle.readline()
             for index, line in enumerate(handle):
                 if index == ref.index:
-                    return Capture.from_dict(json.loads(line))
+                    row = json.loads(line)
+                    return (Capture.from_compact(row) if "d" in row
+                            else Capture.from_dict(row))
         raise SubGhzError("capture no longer exists")
 
     def delete_ref(self, ref: CaptureRef) -> None:

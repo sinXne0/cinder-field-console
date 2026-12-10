@@ -93,6 +93,9 @@ def _validate(pack: dict) -> dict:
         freq = float(pack.get("freq", 433.92) or 433.92)
     except (TypeError, ValueError):
         raise PackError(f"pack {name}: rate/freq is invalid")
+    pack_format = str(pack.get("format", "zip") or "zip").lower()
+    if pack_format not in ("zip", "jsonl"):
+        raise PackError(f"pack {name}: format must be zip or jsonl")
     return {
         "id": str(pack.get("id") or name).strip(),
         "name": name,
@@ -104,6 +107,7 @@ def _validate(pack: dict) -> dict:
         "note": str(pack.get("note", "")).strip(),
         "rate": rate,
         "freq": freq,
+        "format": pack_format,
     }
 
 
@@ -189,6 +193,18 @@ def install_pack(pack: dict, paths, job=None) -> dict:
     digest = hashlib.sha256(data).hexdigest()
     if digest != pack["sha256"]:
         raise PackError("SHA-256 mismatch; pack rejected")
+    if pack.get("format", "zip") == "jsonl":
+        _progress(job, 0.6, "install bundle")
+        try:
+            header = json.loads(data.split(b"\n", 1)[0].decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise PackError(f"not a JSONL pack: {exc}") from exc
+        if header.get("type") != "cinder-subghz-pack":
+            raise PackError("JSONL pack header is invalid")
+        _path, imported, duplicate = subghz.CaptureStore(paths).save_bundle_bytes(
+            data, pack.get("name", "pack"), pack["sha256"])
+        _progress(job, 1.0, "done")
+        return {"imported": imported, "duplicate": duplicate, "failed": 0}
     _progress(job, 0.45, "parse")
     rate = float(pack.get("rate", 2_000_000) or 2_000_000)
     freq = float(pack.get("freq", 433.92) or 433.92)
@@ -215,7 +231,7 @@ def install_pack(pack: dict, paths, job=None) -> dict:
                     if suffix in subghz._SUB_SUFFIXES:
                         capture = subghz.parse_flipper_sub(
                             raw.decode("utf-8", errors="replace"),
-                            fallback_freq=freq)
+                            fallback_freq=freq, decode=False)
                     else:
                         capture = subghz.parse_hackrf_iq(
                             raw, rate, freq_mhz=freq)

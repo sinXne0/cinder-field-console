@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.59.4 — 2026-12-10
+
+### Changed
+
+- **Prebuilt JSONL pack bundles.** Pack catalogs can set `"format": "jsonl"`;
+  Cinder downloads the verified bundle and installs it directly, with no
+  per-signal parsing on the device.
+- The default `cinder-sub-gig` catalog now points at a 23 MiB prebuilt bundle
+  with 10,790 fingerprint-unique Flipper signals, so install is download +
+  write instead of decoding 11k files on the CM0.
+
 ## 0.59.3 — 2026-12-10
 
 ### Fixed
