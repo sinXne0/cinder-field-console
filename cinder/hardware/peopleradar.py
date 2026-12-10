@@ -119,6 +119,8 @@ class PeopleRadar:
         self.motion_label = "STILL"
         self.quality = 0.0
         self.presence = False
+        self._presence_until = 0.0
+        self.confidence = 0.0
         self.baseline = 0.0
         self.diff_baseline = 0.0
         self.raw: deque[int] = deque(maxlen=5)
@@ -231,7 +233,8 @@ class PeopleRadar:
         except OSError as exc:
             self.dashboard_error = str(exc)
             self.dashboard = None
-        self.csi.start()
+        if not self.sim:
+            self.csi.start()
         self._thread = threading.Thread(target=self._loop, name="cinder-radar",
                                         daemon=True)
         self._thread.start()
@@ -283,6 +286,24 @@ class PeopleRadar:
             target.zone = zone_for(target.distance)
 
     def snapshot(self) -> dict:
+        csi_state = self.csi.snapshot()
+        if self.sim and not csi_state.get("fresh"):
+            csi_state = {
+                "running": False, "port": 5005, "error": "", "fresh": True,
+                "vitals": {
+                    "node": 1,
+                    "presence": bool(self.presence),
+                    "motion": bool(self.motion >= 8),
+                    "breathing_bpm": 14.2,
+                    "heart_bpm": 72.0,
+                    "rssi": self.rssi,
+                    "persons": 1,
+                    "presence_score": min(1.0, self.motion / 100.0),
+                },
+                "motion": round(max(0.0, self.motion), 1),
+                "vitals_packets": 32, "csi_packets": 640,
+                "last_vitals": 0.2, "last_csi": None,
+            }
         with self._lock:
             targets = sorted(self.targets.values(),
                              key=lambda row: (row.distance is None,
@@ -327,9 +348,10 @@ class PeopleRadar:
             "motion_label": self.motion_label,
             "motion_source": self.motion_source,
             "presence": self.presence,
-            "csi": self.csi.snapshot(),
+            "csi": csi_state,
             "room": self.room,
             "quality": self.quality,
+            "confidence": round(self.confidence, 1),
             "baseline": round(self.baseline, 2),
             "diff_baseline": round(self.diff_baseline, 2),
             "targets": rows,
@@ -401,7 +423,8 @@ class PeopleRadar:
                 floor = max(0.55, self.baseline * 0.85)
                 diff_floor = max(0.20, self.diff_baseline * 0.85)
                 score = (spread - floor) * 18.0 + (movement - diff_floor) * 26.0
-                self.motion = max(0.0, min(100.0, score))
+                score = max(0.0, min(100.0, score))
+                self.motion = self.motion * 0.65 + score * 0.35
                 if self.motion < 6.0:
                     self.baseline = self.baseline * 0.98 + spread * 0.02
                     self.diff_baseline = (self.diff_baseline * 0.98 +
@@ -418,8 +441,15 @@ class PeopleRadar:
                 self.motion_source = "RSSI"
             self.motion_label = ("STILL" if self.motion < 8 else
                                  "MOTION" if self.motion < 45 else "ACTIVE")
-            self.presence = csi_presence or self.motion >= 24.0
+            if csi_presence or self.motion >= 24.0:
+                self._presence_until = now + 2.0
+            self.presence = now < self._presence_until
             self.quality = max(0, min(100, int((rssi + 90) * 2.2)))
+            room_conf = float((self.room or {}).get("confidence") or 0)
+            csi_bonus = 22.0 if csi_presence else 0.0
+            self.confidence = max(0.0, min(100.0, self.quality * 0.35 +
+                                            min(100.0, self.motion + 15) * 0.25 +
+                                            csi_bonus + room_conf * 0.20))
             self.motion_history.append((now, self.motion, rssi))
 
     def _scan(self) -> None:
@@ -477,6 +507,7 @@ class PeopleRadar:
                 self.motion_label = ("STILL" if motion < 8 else
                                      "MOTION" if motion < 45 else "ACTIVE")
                 self.motion_source = "CSI+RSSI"
+                self.confidence = min(100.0, 55 + motion * 0.4)
                 self.motion_history.append((now, motion, rssi))
                 if "SIM:PHONE" not in self.targets:
                     self.targets["SIM:PHONE"] = Target(

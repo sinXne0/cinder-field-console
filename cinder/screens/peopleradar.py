@@ -8,6 +8,7 @@ import time
 from .. import theme
 from ..hardware import peopleradar, wifi
 from ..ui.canvas import Canvas
+from ..ui.widgets import draw_bottom_bar, draw_top_bar
 from ..ui.widgets import MenuItem
 from .base import ListScreen, Screen, TextScreen
 
@@ -308,7 +309,7 @@ class PeopleRadarLiveScreen(Screen):
         return True
 
     def hints(self):
-        return [("t", "Targets"), ("c", "Calibrate"), ("w", "Web"),
+        return [("t", "Targets"), ("c", "Cal"), ("w", "Web"),
                 ("x", "Stop"), ("esc", "Back")]
 
     def on_key(self, event) -> bool:
@@ -360,118 +361,134 @@ class PeopleRadarLiveScreen(Screen):
         self.app.toast("radar stopped")
         self.app.back()
 
-    def draw_body(self, c: Canvas) -> None:
+    def draw(self, c: Canvas) -> None:
+        draw_top_bar(c, self.app, self)
         if self.session is None:
+            draw_bottom_bar(c, self)
             return
         snap = self.session.snapshot()
-        x0, y0, x1, y1 = self.body_rect()
-        left = x0 + 146
-        c.rect((x0, y0, x1, y1), fill=theme.PANEL)
-        self._radar(c, snap, x0 + 70, y0 + 48, 40)
-        self._telemetry(c, snap, left + 6, y0 + 2, x1 - 4)
+        x0, x1 = theme.PAD, theme.WIDTH - theme.PAD
+        y0, y1 = theme.TOP_H + 2, theme.CONTENT_BOTTOM - 2
+        c.rect((x0, y0, x1, y1), fill=theme.BG)
+        self._header(c, snap, x0, y0, x1)
+        self._radar(c, snap, x0 + 82, y0 + 68, 54)
+        self._telemetry(c, snap, x0 + 176, y0 + 16, x1 - 4)
+        draw_bottom_bar(c, self)
+
+    def _header(self, c: Canvas, snap: dict, x0: int, y0: int, x1: int) -> None:
+        c.text((x0, y0), "PEOPLE RADAR", 10, theme.ACCENT, bold=True)
+        room = snap.get("room") or {}
+        name = room.get("name") or "room unknown"
+        conf = room.get("confidence") or 0
+        c.text((x0 + 96, y0), c.fit(f"· {name} {conf:.0f}%", x1 - x0 - 130, 8),
+               8, theme.TEXT_DIM, mono=True)
+        status = "LIVE" if self.session.running else "STOP"
+        c.text((x1, y0), status, 9, theme.ACID if self.session.running else
+               theme.RED, anchor="ra", bold=True)
+        c.rect((x0, y0 + 14, x1, y0 + 14), fill=theme.LINE_SOFT)
+
+    def _mix(self, first, second, amount: float):
+        amount = max(0.0, min(1.0, amount))
+        return tuple(int(a + (b - a) * amount) for a, b in zip(first, second))
 
     def _radar(self, c: Canvas, snap: dict, cx: int, cy: int, radius: int) -> None:
-        c.rect((cx - radius - 8, cy - radius - 8, cx + radius + 8, cy + radius + 8),
+        c.rect((cx - radius - 6, cy - radius - 6, cx + radius + 6, cy + radius + 6),
                fill=theme.BLACK, outline=theme.LINE)
         for ring in range(1, 7):
             rr = radius * ring / 6.0
-            c.draw.arc((cx - rr, cy - rr, cx + rr, cy + rr), 200, 340,
+            c.draw.arc((cx - rr, cy - rr, cx + rr, cy + rr), 0, 360,
                        fill=theme.LINE_SOFT)
-        c.line((cx, cy - radius, cx, cy + 4), fill=theme.LINE_SOFT)
+        c.line((cx, cy - radius, cx, cy + radius), fill=theme.LINE_SOFT)
         c.line((cx - radius, cy, cx + radius, cy), fill=theme.LINE_SOFT)
-        for label, ring in (("1m", 1), ("3m", 3), ("6m", 6)):
+        for ring in (1, 3, 6):
             rr = radius * ring / 6.0
-            c.text((cx + 2, cy - rr + 1), label, theme.SMALL_FONT,
-                   theme.TEXT_FAINT, mono=True)
+            c.text((cx + 3, cy - rr + 1), f"{ring}m", 8, theme.TEXT_FAINT, mono=True)
         motion = float(snap.get("motion") or 0)
-        if motion > 8:
+        if motion > 5:
             colour = theme.RED if motion > 65 else theme.AMBER
-            for offset in (0, 6, 12):
-                rr = max(4, radius * (0.2 + (motion / 100.0) * 0.7) + offset)
-                c.draw.ellipse((cx - rr, cy - rr, cx + rr, cy + rr),
-                               outline=colour)
-        angle = (time.monotonic() * 2.2) % 360
-        for offset, colour in ((0, theme.ACCENT), (12, theme.ACCENT_DIM),
-                               (24, theme.LINE_SOFT)):
-            a = math.radians(angle - offset)
+            strength = min(1.0, motion / 100.0)
+            for index, offset in enumerate((0, 5, 10, 16)):
+                rr = max(5, radius * (0.16 + strength * 0.74) + offset)
+                dim = self._mix(theme.BG, colour, 0.25 + 0.18 * (3 - index))
+                c.draw.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=dim)
+        angle = (time.monotonic() * 1.7) % 360
+        for offset in range(22):
+            a = math.radians(angle - offset * 1.7)
+            fade = 1.0 - offset / 22.0
+            colour = self._mix(theme.BG, theme.ACCENT, 0.12 + 0.85 * fade)
             ex = cx + math.cos(a) * radius
             ey = cy + math.sin(a) * radius
-            c.line((cx, cy, ex, ey), fill=colour, width=1)
+            c.line((cx, cy, ex, ey), fill=colour, width=1 if offset else 2)
         target = snap.get("selected")
-        if target and target.get("distance"):
+        if target and target.get("distance") is not None:
             distance = min(float(target["distance"]), float(peopleradar.MAX_RANGE))
             rr = radius * distance / float(peopleradar.MAX_RANGE)
             ty = cy - rr
-            for old in (target.get("history") or [])[-10:-1]:
+            history = (target.get("history") or [])[-12:-1]
+            for index, old in enumerate(history):
                 old_r = radius * min(float(old), float(peopleradar.MAX_RANGE)) / float(
                     peopleradar.MAX_RANGE)
+                fade = (index + 1) / max(1, len(history) + 1)
                 c.draw.ellipse((cx - 2, cy - old_r - 2, cx + 2, cy - old_r + 2),
-                               fill=theme.ACCENT_DIM)
+                               fill=self._mix(theme.BG, theme.RED, 0.25 + 0.65 * fade))
             c.line((cx, cy, cx, ty), fill=theme.RED, width=1)
-            c.draw.ellipse((cx - 4, ty - 4, cx + 4, ty + 4), fill=theme.RED)
-            c.draw.ellipse((cx - 9, ty - 9, cx + 9, ty + 9), outline=theme.RED)
-            label_y = max(cy - radius + 10, ty - 5)
-            c.text((cx + 7, label_y), f"{distance:.1f}m", theme.SMALL_FONT,
-                   theme.RED, bold=True)
+            pulse = 1.0 + 0.35 * math.sin(time.monotonic() * 5.0)
+            for rr2 in (5, 9, 14):
+                c.draw.ellipse((cx - rr2 * pulse, ty - rr2 * pulse,
+                                cx + rr2 * pulse, ty + rr2 * pulse), outline=theme.RED)
+            c.draw.ellipse((cx - 3, ty - 3, cx + 3, ty + 3), fill=theme.RED)
+            label_y = max(cy - radius + 8, ty - 5)
+            c.text((cx + 8, label_y), f"{distance:.1f}m", 9, theme.RED, bold=True)
+            c.text((cx + 8, label_y + 10), "RANGE", 7, theme.TEXT_FAINT, mono=True)
+        else:
+            c.text((cx, cy + radius - 9), "NO BLE TARGET", 8, theme.TEXT_FAINT,
+                   anchor="ma")
 
     def _telemetry(self, c: Canvas, snap: dict, x: int, y: int, right: int) -> None:
         motion = float(snap.get("motion") or 0)
-        c.text((x, y), "MOTION", theme.SMALL_FONT, theme.TEXT_FAINT, bold=True)
-        c.text((x, y + 9), f"{motion:5.1f}%", theme.TITLE_FONT,
+        c.text((x, y), "MOTION", 8, theme.TEXT_FAINT, bold=True)
+        c.text((x, y + 9), f"{motion:5.1f}%", 15,
                theme.RED if motion >= 65 else theme.AMBER, bold=True)
-        c.rect((x, y + 27, right, y + 31), fill=theme.PANEL_HI)
-        c.rect((x, y + 27, x + int((right - x) * min(100, motion) / 100), y + 31),
+        c.rect((x, y + 25, right, y + 29), fill=theme.PANEL_HI)
+        c.rect((x, y + 25, x + int((right - x) * min(100, motion) / 100), y + 29),
                fill=theme.AMBER)
-        c.text((x, y + 34), snap.get("motion_label", "STILL"),
-               theme.SMALL_FONT, theme.AMBER if snap.get("presence") else
-               theme.TEXT_FAINT, bold=True)
+        c.text((x, y + 33), f"{snap.get('motion_label', 'STILL')} · "
+                            f"{snap.get('motion_source', 'RSSI')}",
+               8, theme.TEXT_DIM, bold=True)
         target = snap.get("selected")
         if target and target.get("distance") is not None:
             distance = float(target["distance"])
-            c.text((x, y + 43), "RANGE ONLY · " + str(target.get("zone", "")).upper(),
-                   theme.SMALL_FONT, theme.TEXT_FAINT, bold=True)
-            c.text((x, y + 52), f"{distance:.1f}m", theme.TITLE_FONT,
-                   theme.RED, bold=True)
+            c.text((x, y + 43), f"RANGE · {str(target.get('zone', '')).upper()}",
+                   8, theme.TEXT_FAINT, bold=True)
+            c.text((x, y + 52), f"{distance:.1f}m", 15, theme.RED, bold=True)
             c.text((x, y + 68), f"±{target.get('uncertainty') or 0:.1f}m  "
                                 f"{target.get('rssi', '?')}dBm",
-                   theme.SMALL_FONT, theme.TEXT_DIM, mono=True)
-            c.text((x, y + 78), c.fit(
+                   8, theme.TEXT_DIM, mono=True)
+            c.text((x, y + 77), c.fit(
                 f"{target.get('name', 'target')} · {target.get('trend_text', 'steady')}",
-                right - x, theme.SMALL_FONT), theme.SMALL_FONT, theme.TEXT_DIM)
+                right - x, 8), 8, theme.TEXT_DIM)
         else:
-            c.text((x, y + 44), "NO BLE TARGET", theme.SMALL_FONT,
-                   theme.TEXT_FAINT, bold=True)
-            c.text((x, y + 56), "press t to lock", theme.SMALL_FONT,
-                   theme.TEXT_FAINT)
+            c.text((x, y + 45), "NO BLE TARGET", 8, theme.TEXT_FAINT, bold=True)
+            c.text((x, y + 57), "press t to lock", 8, theme.TEXT_FAINT)
+        csi_state = snap.get("csi") or {}
+        vitals = csi_state.get("vitals") or {}
+        if csi_state.get("fresh"):
+            c.text((x, y + 89), "C6 VITALS", 8, theme.TEXT_FAINT, bold=True)
+            line = []
+            if vitals.get("breathing_bpm"):
+                line.append(f"BR {vitals['breathing_bpm']:.0f}")
+            if vitals.get("heart_bpm"):
+                line.append(f"HR {vitals['heart_bpm']:.0f}*")
+            if not line:
+                line.append("present" if vitals.get("presence") else "clear")
+            c.text((x, y + 98), " · ".join(line), 8, theme.ACCENT, mono=True)
+        else:
+            c.text((x, y + 89), "C6 OFFLINE", 8, theme.TEXT_FAINT, bold=True)
+            c.text((x, y + 98), f"UDP {csi_state.get('port', 5005)}", 8,
+                   theme.TEXT_FAINT, mono=True)
         ap = snap.get("rssi")
-        c.text((x, y + 87), f"AP {ap if ap is not None else '--'} dBm",
-               theme.SMALL_FONT, theme.TEXT_FAINT, mono=True)
-        self._spark(c, snap, x, y + 91, right, y + 96)
-
-    def _spark(self, c: Canvas, snap: dict, x: int, y: int, right: int,
-               base: int) -> None:
-        values = [row.get("motion", 0) for row in snap.get("history", [])][-24:]
-        if len(values) < 2:
-            return
-        step = max(1, (right - x) / len(values))
-        for index, value in enumerate(values):
-            height = int(min(max(1, base - y), max(1, value / 100 * (base - y))))
-            xx = int(x + index * step)
-            c.line((xx, base - height, xx, base), fill=theme.ACCENT_DIM)
-
-    def _history(self, c: Canvas, snap: dict, x: int, y: int, right: int) -> None:
-        values = [row.get("motion", 0) for row in snap.get("history", [])][-30:]
-        if len(values) < 2:
-            return
-        c.text((x, y - 9), "MOTION HISTORY", theme.SMALL_FONT,
-               theme.TEXT_FAINT)
-        step = max(1, (right - x) / len(values))
-        base = y + 16
-        for index, value in enumerate(values):
-            height = int(min(16, max(1, value / 100 * 16)))
-            xx = int(x + index * step)
-            c.line((xx, base - height, xx, base), fill=theme.ACCENT_DIM)
-
+        c.text((x, y + 108), f"AP {ap if ap is not None else '--'} dBm", 8,
+               theme.TEXT_FAINT, mono=True)
 
 class RadarVitalsScreen(TextScreen):
     def __init__(self, app):

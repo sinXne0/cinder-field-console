@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.50.0 — 2026-12-10
+
+### Changed
+
+- **People Radar visual overhaul.** The live screen now uses the full panel:
+  a large circular radar with a fading sweep fan, range rings, motion aura,
+  pulsing target blip, target trail, room header, C6 vitals and a cleaner
+  telemetry column.
+- **Detection improvements.** Motion uses median-filtered RSSI, spread plus
+  movement, EMA smoothing, presence hysteresis and a confidence score. Fresh
+  C6 vitals are fused into the same motion/presence state.
+- **Fusion context.** The radar header shows the matched room; the right panel
+  shows motion source, BLE range/zone/trend, AP RSSI and C6 breathing/heart
+  values (experimental).
+
 ## 0.49.0 — 2026-12-10
 
 ### Added

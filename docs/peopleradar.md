@@ -18,13 +18,14 @@ collect identity data.
 4. Open **Live radar**.
 5. Press `t` to choose a BLE target.
 
-The live screen shows:
+The live screen uses the full panel:
 
-- animated range rings from 1m to 6m
-- motion aura driven by Wi-Fi RSSI variance
-- motion score and history sparkline
-- target name, RSSI and estimated range
-- AP RSSI
+- large circular radar with a fading sweep fan and 1m–6m rings
+- motion aura driven by Wi-Fi RSSI + C6 presence
+- pulsing target blip, range line and a trail of previous ranges
+- room name and fingerprint confidence in the header
+- motion score, source, confidence, BLE range/zone/trend, AP RSSI
+- C6 breathing/heart values when fresh (experimental)
 
 A larger read-only web radar is available while the module runs:
 
