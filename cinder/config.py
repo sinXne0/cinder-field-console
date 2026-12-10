@@ -97,6 +97,8 @@ class Settings:
     # Keep the selected SSID/BSSID off the radar screens for filming.
     radar_hide_target: bool = True
     show_clock: bool = True
+    # Software colour inversion fallback for a panel stuck in INVON.
+    display_invert: bool = False
     # Mask IPv4/IPv6, MAC/BSSID, hostnames and known SSIDs for filming.
     privacy_blur: bool = False
     privacy_hostnames: bool = True

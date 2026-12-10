@@ -46,6 +46,9 @@ class SettingsScreen(ListScreen):
             MenuItem("Auto-blur web UI", _onoff(s.privacy_auto_webui),
                      status="available", icon="net"),
             MenuItem("Start screen", s.start_screen, status="available", icon="wifi"),
+            MenuItem("Invert display colours",
+                     "on" if getattr(s, "display_invert", False) else "off",
+                     status="available", icon="settings"),
             MenuItem("Virtual web UI", webui_detail,
                      status="available" if ui is not None else "degraded",
                      icon="net", meta={"active": ui is not None}),
@@ -118,6 +121,14 @@ class SettingsScreen(ListScreen):
             s.privacy_auto_webui = not s.privacy_auto_webui
             self._apply()
             self.app.toast("web UI auto-blur " + _onoff(s.privacy_auto_webui))
+        elif item.label == "Invert display colours":
+            s.display_invert = not getattr(s, "display_invert", False)
+            self.app.display.invert = s.display_invert
+            self._persist()
+            self.app.toast("display inverted" if s.display_invert
+                           else "display normal")
+            self._build()
+            self.app.invalidate()
         elif item.label == "Start screen":
             s.start_screen = "wifi" if s.start_screen != "wifi" else "home"
             self._apply()

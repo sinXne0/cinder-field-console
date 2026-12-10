@@ -7,7 +7,7 @@ import os
 import struct
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from .. import privacy, theme
 from .fonts import FontBook
@@ -209,6 +209,7 @@ class Display:
         self.sim = sim
         self.snapshot = snapshot
         self.frame = 0
+        self.invert = False
         self.last: Image.Image | None = None
         self.mirrors: list = []
         self.fd: int | None = None
@@ -347,6 +348,8 @@ class Display:
     def _write(self, image: Image.Image) -> None:
         if self.fd is None:
             return
+        if self.invert:
+            image = ImageOps.invert(image.convert("RGB"))
         if self.bpp == 16:
             data = _to_rgb565(image)
         else:

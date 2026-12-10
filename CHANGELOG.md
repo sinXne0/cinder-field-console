@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.59.7 — 2026-12-10
+
+### Added
+
+- **Invert display colours** fallback in Settings. If the ST7789 is left in
+  INVON after a shared-rail reset, toggle this instead of waiting for a
+  power-cycle. A full power-cycle is still the preferred reset.
+
+### Confirmed
+
+- CC1101 detection is fixed: the cap reports `PARTNUM=0x00`, `VERSION=0x14`,
+  `MARCSTATE=0x01` and RSSI. The earlier failure was the status-read command,
+  not the cap.
+
 ## 0.59.6 — 2026-12-10
 
 ### Fixed

@@ -80,6 +80,7 @@ class App:
         self.fonts = FontBook(self.paths.app)
         self.canvas = Canvas(self.fonts)
         self.display = Display(sim=sim, snapshot=snapshot)
+        self.display.invert = bool(getattr(self.settings, "display_invert", False))
         self.input = InputManager(sim=sim, stdin=stdin)
         self.stack: list = []
         self.running = True
