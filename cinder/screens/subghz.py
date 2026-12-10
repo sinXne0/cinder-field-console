@@ -57,6 +57,27 @@ class SubGhzScreen(ListScreen):
     def on_enter(self) -> None:
         self.refresh()
 
+    def _import_path(self, text: str) -> None:
+        from pathlib import Path as _Path
+        path = _Path(text.strip()).expanduser()
+        rate = self.RATES[self.rate_index]
+        store = self.store
+        try:
+            if path.is_dir():
+                result = store.import_directory(path, sample_rate=rate)
+                self.app.toast(
+                    f"{result['imported']} new · {result['duplicate']} dup · "
+                    f"{result['failed']} failed")
+            elif path.is_file():
+                _saved, status = store.import_file(path, sample_rate=rate)
+                self.app.toast(f"imported {path.name}" if status == "imported"
+                               else status[:60])
+            else:
+                self.app.toast("path not found")
+        except Exception as exc:
+            self.app.toast(str(exc)[:60])
+        self.refresh()
+
     def refresh(self) -> None:
         snap = self.session.snapshot()
         status = ("ready" if snap["ready"] else
@@ -202,6 +223,27 @@ class SubGhzCapturesScreen(ListScreen):
     empty_text = "No captures yet. Listen and press a remote."
 
     def on_enter(self) -> None:
+        self.refresh()
+
+    def _import_path(self, text: str) -> None:
+        from pathlib import Path as _Path
+        path = _Path(text.strip()).expanduser()
+        rate = self.RATES[self.rate_index]
+        store = self.store
+        try:
+            if path.is_dir():
+                result = store.import_directory(path, sample_rate=rate)
+                self.app.toast(
+                    f"{result['imported']} new · {result['duplicate']} dup · "
+                    f"{result['failed']} failed")
+            elif path.is_file():
+                _saved, status = store.import_file(path, sample_rate=rate)
+                self.app.toast(f"imported {path.name}" if status == "imported"
+                               else status[:60])
+            else:
+                self.app.toast("path not found")
+        except Exception as exc:
+            self.app.toast(str(exc)[:60])
         self.refresh()
 
     def refresh(self) -> None:
@@ -378,6 +420,27 @@ class SubGhzImportScreen(ListScreen):
     def on_enter(self) -> None:
         self.refresh()
 
+    def _import_path(self, text: str) -> None:
+        from pathlib import Path as _Path
+        path = _Path(text.strip()).expanduser()
+        rate = self.RATES[self.rate_index]
+        store = self.store
+        try:
+            if path.is_dir():
+                result = store.import_directory(path, sample_rate=rate)
+                self.app.toast(
+                    f"{result['imported']} new · {result['duplicate']} dup · "
+                    f"{result['failed']} failed")
+            elif path.is_file():
+                _saved, status = store.import_file(path, sample_rate=rate)
+                self.app.toast(f"imported {path.name}" if status == "imported"
+                               else status[:60])
+            else:
+                self.app.toast("path not found")
+        except Exception as exc:
+            self.app.toast(str(exc)[:60])
+        self.refresh()
+
     def refresh(self) -> None:
         store = self.store
         store._ensure()
@@ -390,6 +453,8 @@ class SubGhzImportScreen(ListScreen):
         items = [
             MenuItem("Import all", f"recursive · {rate / 1e6:g} Ms/s for IQ",
                      status="available", icon="net"),
+            MenuItem("Import from path", "folder or single file",
+                     status="available", icon="usb"),
             MenuItem("HackRF sample rate", f"{rate / 1e6:g} Ms/s",
                      status="available", icon="settings"),
         ]
@@ -407,6 +472,10 @@ class SubGhzImportScreen(ListScreen):
             self.refresh()
             return
         rate = self.RATES[self.rate_index]
+        if item.label == "Import from path":
+            self.app.prompt("Import path", "Folder or file", "/home/kali",
+                            self._import_path, max_len=200)
+            return
         if item.label == "Import all":
             result = self.store.import_directory(sample_rate=rate)
             self.app.toast(

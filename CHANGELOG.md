@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.58.1 — 2026-12-10
+
+### Added
+
+- **Sub-GHz import from path.** Point the import screen at a cloned Flipper or
+  HackRF repository (folder or single file); Cinder walks it recursively,
+  converts `.sub`/`.raw`/`.iq` files and deduplicates against the library.
+
 ## 0.58.0 — 2026-12-10
 
 ### Changed

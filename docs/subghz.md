@@ -57,6 +57,19 @@ recursive, converts each file, and skips duplicates by a fingerprint of
 frequency, modulation and timings. Use **HackRF sample rate** before importing
 IQ files.
 
+You can also point directly at a cloned repository:
+
+**Sub-GHz → Import files → Import from path** → enter a folder or one file.
+Cinder walks the folder recursively, converts every `.sub`/`.raw`/`.iq` it
+finds, and skips duplicates. For example:
+
+```sh
+git clone --depth 1 https://github.com/UberGuidoZ/Flipper.git /home/kali/flipper
+```
+
+Then import `/home/kali/flipper/Sub-GHz`. Nothing is downloaded or bundled by
+Cinder itself; you supply the files.
+
 Press `e` on a capture to export it as a Flipper RAW `.sub` under
 `var/lib/cinder/subghz/exports/`.
 

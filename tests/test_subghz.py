@@ -10,8 +10,8 @@ from cinder.app import App
 from cinder.hardware import subghz
 from cinder.screens.home import MODULES, _make_screen
 from cinder.screens.subghz import (SubGhzCaptureScreen, SubGhzCapturesScreen,
-                                   SubGhzFrequencyScreen, SubGhzListenScreen,
-                                   SubGhzScreen)
+                                   SubGhzFrequencyScreen, SubGhzImportScreen,
+                                   SubGhzListenScreen, SubGhzScreen)
 
 
 class FakeSpi:
@@ -294,3 +294,22 @@ def test_hackrf_iq_import():
     assert capture.freq_mhz == 433.92
     assert capture.edges >= 20
     assert capture.source == "hackrf"
+
+
+def test_import_from_path(tmp_path):
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.subghz = FakeSession()
+        repo = tmp_path / "repo"
+        nested = repo / "Sub-GHz" / "Princeton"
+        nested.mkdir(parents=True)
+        (nested / "signal.sub").write_text(_SUB_RAW)
+        screen = SubGhzImportScreen(app)
+        app.push(screen)
+        screen._import_path(str(repo))
+        store = subghz.CaptureStore(app.paths)
+        assert len(store.list()) == 1
+        screen._import_path(str(repo))
+        assert len(store.list()) == 1
+    finally:
+        app.shutdown()
