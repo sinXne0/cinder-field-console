@@ -129,17 +129,71 @@ class Settings:
     first_run: bool = True
 
 
+def _coerce(value, default):
+    if isinstance(default, bool):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in ("true", "1", "on", "yes"):
+                return True
+            if lowered in ("false", "0", "off", "no"):
+                return False
+        return default
+    if isinstance(default, int) and not isinstance(default, bool):
+        if isinstance(value, bool):
+            return default
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            return default
+        limits = {
+            "webui_port": (1024, 65535),
+            "payload_timeout_default": (1, 600),
+            "payload_memory_mb": (32, 2048),
+            "log_retention_days": (1, 365),
+            "arasa_fps": (1, 30),
+            "arasa_idle_fps": (1, 30),
+            "arasa_idle_seconds": (1, 120),
+            "arasa_low_battery": (0, 100),
+        }
+        for key, (low, high) in limits.items():
+            if default == getattr(Settings, key, object()):
+                return max(low, min(high, number))
+        return number
+    if isinstance(default, float):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+    if isinstance(default, str):
+        return value if isinstance(value, str) else default
+    if isinstance(default, list):
+        if not isinstance(value, list):
+            return list(default)
+        return [str(item) for item in value] or list(default)
+    return value
+
+
 def load_settings(paths: Paths) -> Settings:
     try:
         raw = json.loads(paths.settings.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return Settings()
+    if not isinstance(raw, dict):
+        return Settings()
     defaults = Settings()
-    for key in asdict(defaults):
-        if key not in raw:
-            raw[key] = getattr(defaults, key)
+    # Migration: a provisioned/custom password must not silently become
+    # open access when the new flag is absent from an older settings file.
+    if raw.get("webui_password_hash") and "webui_passwordless" not in raw:
+        raw["webui_passwordless"] = False
+    values = {}
+    for key, default in asdict(defaults).items():
+        values[key] = _coerce(raw.get(key, default), default)
+    if values.get("start_screen") not in ("home", "wifi"):
+        values["start_screen"] = "home"
     try:
-        return Settings(**{k: raw[k] for k in asdict(defaults)})
+        return Settings(**values)
     except TypeError:
         return defaults
 

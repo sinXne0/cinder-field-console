@@ -31,6 +31,8 @@ class WifiNetwork:
 
     def __post_init__(self) -> None:
         privacy.register_ssid(self.ssid)
+        if re.fullmatch(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}", self.bssid or ""):
+            self.bssid = self.bssid.lower()
 
     @property
     def display(self) -> str:
@@ -218,7 +220,7 @@ def _merge_networks(*groups: list[WifiNetwork]) -> list[WifiNetwork]:
     merged: dict[str, WifiNetwork] = {}
     for group in groups:
         for net in group:
-            key = net.bssid or f"{net.ssid}|{net.channel}"
+            key = (net.bssid or f"{net.ssid}|{net.channel}").lower()
             existing = merged.get(key)
             if existing is None:
                 merged[key] = net
@@ -437,6 +439,8 @@ class ScanEntry:
 
     def __post_init__(self) -> None:
         privacy.register_ssid(self.ssid)
+        if re.fullmatch(r"[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}", self.bssid or ""):
+            self.bssid = self.bssid.lower()
 
     @property
     def signal(self) -> int:

@@ -38,6 +38,11 @@ tar -czf "$OUT/$TARBALL" \
     pyproject.toml README.md CHANGELOG.md CONTRIBUTING.md LICENSE
 
 SHA256=$(sha256sum "$OUT/$TARBALL" | cut -d' ' -f1)
+KEY=${CINDER_HUB_KEY:-$HOME/.config/cinder/hub-signing-key.pem}
+if [ ! -f "$KEY" ]; then
+    echo "make-release: signing key not found: $KEY" >&2
+    exit 1
+fi
 
 cat > "$OUT/version.json" <<EOF
 {
@@ -52,6 +57,7 @@ cat > "$OUT/version.json" <<EOF
 EOF
 
 printf '%s  %s\n' "$SHA256" "$TARBALL" > "$OUT/$TARBALL.sha256"
+openssl dgst -sha256 -sign "$KEY" -out "$OUT/version.json.sig" "$OUT/version.json"
 
 echo "==> wrote    $OUT/version.json"
 echo "==> sha256   $SHA256"

@@ -34,11 +34,15 @@ class MenuList:
         self.visible = 1
 
     def set_items(self, items: list[MenuItem], keep: bool = True) -> None:
-        old = self.items[self.index].label if self.items and self.index < len(self.items) else None
+        old_item = (self.items[self.index]
+                    if self.items and self.index < len(self.items) else None)
+        old_key = None
+        if old_item is not None:
+            old_key = old_item.meta.get("key") or old_item.label
         self.items = items
-        if keep and old:
+        if keep and old_key is not None:
             for i, item in enumerate(items):
-                if item.label == old:
+                if (item.meta.get("key") or item.label) == old_key:
                     self.index = i
                     break
             else:

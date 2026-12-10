@@ -309,3 +309,39 @@ def test_shipped_catalog_signature_matches_bundled_key():
     assert parsed["payloads"]
     for entry in parsed["payloads"]:
         assert entry["scopes"] == sorted(entry["scopes"])
+
+
+def test_hub_scope_grant_cannot_be_widened(paths):
+    payload_id = "scope-demo"
+    directory = paths.payloads_user / payload_id
+    directory.mkdir()
+    manifest = {
+        "id": payload_id, "name": "Scope demo", "version": "1.0.0",
+        "description": "test", "risk": "passive", "scopes": ["net"],
+        "entry": "main.py",
+    }
+    (directory / "manifest.json").write_text(json.dumps(manifest))
+    (directory / "main.py").write_text("print('ok')\n")
+    (directory / "hub-meta.json").write_text(json.dumps(
+        {"hub": True, "id": payload_id, "scopes": ["net"]}))
+    from cinder.payloads.store import record_grant
+    record_grant(paths, payload_id, ["net"], "1.0.0", "a" * 64)
+
+    payload = PayloadStore(paths).scan()[0]
+    assert payload.scopes == ["net"]
+    assert payload.hub is True
+    assert payload.managed_scopes == ["net"]
+
+    # A payload editing its own manifest cannot widen the grant.
+    manifest["scopes"] = ["net", "fs", "radio"]
+    (directory / "manifest.json").write_text(json.dumps(manifest))
+    payload = PayloadStore(paths).scan()[0]
+    assert payload.scopes == ["net"]
+    assert payload.managed_scopes == ["net"]
+
+    # Removing the marker does not turn it into an unrestricted local payload.
+    (directory / "hub-meta.json").unlink()
+    payload = PayloadStore(paths).scan()[0]
+    assert payload.hub is True
+    assert payload.scopes == ["net"]
+    assert payload.managed_scopes == ["net"]

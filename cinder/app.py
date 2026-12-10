@@ -26,10 +26,14 @@ from .version import __version__
 
 def _tail(path: Path, limit: int = 2400) -> str:
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - limit * 4))
+            data = handle.read()
     except OSError:
         return ""
-    return text[-limit:]
+    return data.decode("utf-8", errors="replace")[-limit:]
 
 
 def _launch_credentials() -> dict[str, object]:
@@ -508,7 +512,9 @@ class App:
     def pop(self) -> None:
         if len(self.stack) <= 1:
             return
-        self.stack.pop().on_exit()
+        removed = self.stack.pop()
+        removed.on_exit()
+        removed.on_removed()
         self.stack[-1].on_enter()
         self.invalidate()
 
@@ -517,9 +523,12 @@ class App:
 
     def replace_root(self, screen) -> None:
         while len(self.stack) > 1:
-            self.stack.pop().on_exit()
+            removed = self.stack.pop()
+            removed.on_exit()
+            removed.on_removed()
         if self.stack:
             self.stack[0].on_exit()
+            self.stack[0].on_removed()
             self.stack[0] = screen
         else:
             self.stack.append(screen)
@@ -624,8 +633,9 @@ class App:
         )
         return True
 
-    def start_job(self, label: str, fn, timeout: float | None = None) -> Job:
-        job = Job(label, fn, timeout=timeout)
+    def start_job(self, label: str, fn, timeout: float | None = None,
+                  on_done=None) -> Job:
+        job = Job(label, fn, timeout=timeout, on_done=on_done)
         self.jobs = [row for row in self.jobs if not row.done]
         self.jobs.append(job)
         if len(self.jobs) > 32:
@@ -644,7 +654,7 @@ class App:
                 except Exception:
                     pass
         for attr in ("wardrive_session", "lora_session", "tracker_monitor",
-                     "rfsurvey_session"):
+                     "rfsurvey_session", "spectrum_session"):
             obj = getattr(self, attr, None)
             if obj is not None:
                 try:
@@ -661,6 +671,7 @@ class App:
         self.lora_session = None
         self.tracker_monitor = None
         self.rfsurvey_session = None
+        self.spectrum_session = None
         self.recon_scanner = None
         try:
             from .hardware import mitm
@@ -977,6 +988,8 @@ class App:
         log_path = self.paths.logs / "apps.log"
         try:
             log_path.parent.mkdir(parents=True, exist_ok=True)
+            if log_path.exists() and log_path.stat().st_size > 2_000_000:
+                log_path.replace(log_path.with_name("apps.log.1"))
             log_handle = log_path.open("a", encoding="utf-8", errors="replace")
             log_handle.write(
                 f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} "
@@ -1038,6 +1051,22 @@ class App:
         c.text((x + 10, y + 10), text, theme.TEXT_FONT, theme.TEXT, anchor="lm")
 
     def shutdown(self) -> None:
+        for job in list(self.jobs):
+            if not job.done:
+                try:
+                    job.cancel()
+                except Exception:
+                    pass
+        while self.stack:
+            removed = self.stack.pop()
+            try:
+                removed.on_exit()
+            except Exception:
+                pass
+            try:
+                removed.on_removed()
+            except Exception:
+                pass
         self.stop_poller()
         self.stop_webui()
         session = getattr(self, "wardrive_session", None)
@@ -1068,6 +1097,26 @@ class App:
             except Exception:
                 pass
             self.rfsurvey_session = None
+        for attr in ("spectrum_session", "people_radar", "wifi_finder", "subghz"):
+            obj = getattr(self, attr, None)
+            if obj is None:
+                continue
+            try:
+                if attr == "subghz":
+                    obj.close()
+                elif getattr(obj, "running", False):
+                    obj.stop()
+            except Exception:
+                pass
+            setattr(self, attr, None)
+        strike = getattr(self, "strike_session", None)
+        if strike is not None:
+            try:
+                if strike.running:
+                    strike.stop()
+            except Exception:
+                pass
+            self.strike_session = None
         if self.suspended_log is not None:
             try:
                 self.suspended_log.close()

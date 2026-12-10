@@ -225,6 +225,8 @@ class SignalFinder:
         self._trend_candidate_at = 0.0
         self._dump: dict[str, tuple[str, int]] = {}
         self._dump_at = 0.0
+        self._fallback_at = 0.0
+        self._fallback_rows: list = []
         self._source = ""
         self.monitor: MonitorSource | None = None
         self.monitor_error = ""
@@ -320,6 +322,8 @@ class SignalFinder:
             raise FinderError("choose a target first")
         if self.running:
             return
+        if self._thread is not None and self._thread.is_alive():
+            raise FinderError("previous hunt is still stopping")
         if not self.iface:
             raise FinderError("no managed Wi-Fi interface")
         self._stop.clear()
@@ -338,9 +342,13 @@ class SignalFinder:
 
     def stop(self) -> None:
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=3)
-            self._thread = None
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=5)
+            if thread.is_alive():
+                self.error = "finder thread is still stopping"
+            else:
+                self._thread = None
         self._stop_monitor()
         self._monitor_dirty = False
         self.geiger.stop()
@@ -362,6 +370,9 @@ class SignalFinder:
             return
         source = MonitorSource(iface, self.target.bssid, channel)
         if source.start():
+            if self._stop.is_set():
+                source.stop()
+                return
             self.monitor = source
         else:
             self.monitor_error = source.error or "monitor start failed"
@@ -424,16 +435,19 @@ class SignalFinder:
     # ------------------------------------------------------------------
     def _loop(self) -> None:
         self.running = True
-        while not self._stop.is_set():
-            if self._monitor_dirty:
-                self._start_monitor()
-                self._monitor_dirty = False
-            if self.sim:
-                self._sim()
-            else:
-                self._sample()
-            self._stop.wait(0.25)
-        self.running = False
+        try:
+            while not self._stop.is_set():
+                if self._monitor_dirty:
+                    self._start_monitor()
+                    self._monitor_dirty = False
+                if self.sim:
+                    self._sim()
+                else:
+                    self._sample()
+                self._stop.wait(0.25)
+        finally:
+            self._stop_monitor()
+            self.running = False
 
     def _sim(self) -> None:
         now = time.monotonic()
@@ -482,13 +496,16 @@ class SignalFinder:
                 continue
             self._update(dbm, now)
             return
-        # Last resort: NetworkManager's cache, which only has quality percent.
-        try:
-            rows = wifi.cached_networks(self.iface)
-        except Exception as exc:
-            self.error = str(exc)
-            return
-        for row in rows:
+        # Last resort: NetworkManager's cache, throttled so a missing target
+        # cannot spawn nmcli on every 250 ms loop.
+        if now - self._fallback_at > 2.0:
+            self._fallback_at = now
+            try:
+                self._fallback_rows = wifi.cached_networks(self.iface)
+            except Exception as exc:
+                self.error = str(exc)
+                self._fallback_rows = []
+        for row in self._fallback_rows:
             if target.bssid and row.bssid.lower() != target.bssid.lower():
                 continue
             if not target.bssid and row.ssid != target.ssid:

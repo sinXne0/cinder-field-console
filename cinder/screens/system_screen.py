@@ -144,11 +144,11 @@ class UpdatesScreen(ListScreen):
                             self.app.settings.update_url, self._set_url, max_len=200)
         elif item.label == "How updates work":
             self.app.push(TextScreen(self.app, "Updates / How", _update_policy_lines(),
-                                     "System / Updates"))
+                                     "Settings / System / Updates"))
 
     def _set_url(self, text: str) -> None:
         value = text.strip().rstrip("/")
-        if value and not value.startswith(("https://", "http://")):
+        if value and not value.startswith("https://"):
             self.app.toast("Use an http(s) URL")
             return
         self.app.settings.update_url = value
@@ -166,7 +166,7 @@ class UpdatesScreen(ListScreen):
                 manifest = update.check(base)
             except Exception as exc:  # network / JSON / validation
                 job.log("!" + str(exc))
-                return None
+                raise
             job.log(f"version  {manifest['version']}")
             job.log(f"artifact {manifest['artifact']}")
             if update.newer(manifest["version"]):
@@ -291,7 +291,7 @@ def _update_policy_lines() -> list[str]:
 
 class CapabilityScreen(ListScreen):
     title = "Capabilities"
-    breadcrumb = "System / Capabilities"
+    breadcrumb = "Settings / System / Capabilities"
     subtitle = "VERIFIED on this device. READY host-tested. UNVERIFIED not tested here."
 
     def on_enter(self) -> None:
@@ -309,7 +309,7 @@ class CapabilityScreen(ListScreen):
             f"detail   {cap.detail or '-'}",
             "",
             "# tools probed",
-        ] + (cap.tools or ["none"]), f"System / {cap.label}"))
+        ] + (cap.tools or ["none"]), f"Settings / System / {cap.label}"))
 
 
 def _lines(job, lines) -> int:

@@ -11,6 +11,7 @@ import concurrent.futures
 import hashlib
 import http.cookiejar
 import io
+import re
 import json
 import threading
 import time
@@ -20,6 +21,9 @@ import urllib.request
 from pathlib import Path
 
 from PIL import Image
+
+Image.MAX_IMAGE_PIXELS = 20_000_000
+PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]*$")
 
 from ..jobs import stream_command
 from . import zerodesk
@@ -161,10 +165,10 @@ class Client:
         return 0
 
     def uninstall(self, job, package: str) -> int:
-        if not package:
-            job.log("!no package name")
+        if not package or not PACKAGE_RE.match(package) or package.startswith("-"):
+            job.log("!invalid package name")
             return 2
-        code = stream_command(job, ["apt-get", "remove", "-y", package],
+        code = stream_command(job, ["apt-get", "remove", "-y", "--", package],
                               timeout=180)
         self.fetched = 0.0
         return code
@@ -176,8 +180,11 @@ class Client:
         try:
             with self._open(path, timeout=30) as response:
                 data = response.read(4 << 20)
-            image = Image.open(io.BytesIO(data)).convert("RGB")
-        except (StoreError, OSError, ValueError):
+            image = Image.open(io.BytesIO(data))
+            if image.width * image.height > 20_000_000:
+                return None
+            image = image.convert("RGB")
+        except (StoreError, OSError, ValueError, Image.DecompressionBombError):
             return None
         image.thumbnail((size, size), Image.LANCZOS)
         canvas = Image.new("RGB", (size, size), (0, 0, 0))
@@ -196,6 +203,7 @@ class IconCache:
     def __init__(self):
         self._mem: dict[str, Image.Image] = {}
         self._pending: set[str] = set()
+        self._failed: dict[str, float] = {}
         self._lock = threading.Lock()
         self._pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
 
@@ -210,6 +218,8 @@ class IconCache:
                 return self._mem[key]
             if key in self._pending:
                 return None
+            if self._failed.get(key, 0.0) > time.monotonic():
+                return None
             self._pending.add(key)
         if path.exists():
             try:
@@ -221,6 +231,8 @@ class IconCache:
                     self._mem[key] = image
                     self._pending.discard(key)
                 return image
+            with self._lock:
+                self._pending.discard(key)
 
         def work():
             image = None
@@ -235,8 +247,11 @@ class IconCache:
                 with self._lock:
                     if image is not None:
                         self._mem[key] = image
+                        self._failed.pop(key, None)
+                    else:
+                        self._failed[key] = time.monotonic() + 60.0
                     self._pending.discard(key)
-                if notify is not None:
+                if image is not None and notify is not None:
                     try:
                         notify()
                     except Exception:

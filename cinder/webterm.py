@@ -45,6 +45,7 @@ class WebTerminal:
         self.reader: threading.Thread | None = None
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
+        self._lifecycle = threading.RLock()
         self.lines: list[str] = []
         self.current = ""
         self.running = False
@@ -54,9 +55,13 @@ class WebTerminal:
 
     # -- lifecycle -------------------------------------------------------
     def start(self) -> bool:
+        with self._lifecycle:
+            return self._start_locked()
+
+    def _start_locked(self) -> bool:
         if self.running and self.proc is not None and self.proc.poll() is None:
             return True
-        self.close()
+        self._close_locked()
         master, slave = pty.openpty()
         try:
             fcntl.ioctl(
@@ -205,13 +210,15 @@ class WebTerminal:
         }
 
     def write(self, data: str) -> bool:
-        if self.fd is None or not self.running:
-            return False
-        try:
-            os.write(self.fd, str(data).encode("utf-8", "replace"))
-            return True
-        except OSError:
-            return False
+        with self._lifecycle:
+            fd = self.fd
+            if fd is None or not self.running:
+                return False
+            try:
+                os.write(fd, str(data).encode("utf-8", "replace"))
+                return True
+            except OSError:
+                return False
 
     def resize(self, columns: int, rows: int) -> None:
         if self.fd is None:
@@ -229,6 +236,10 @@ class WebTerminal:
             pass
 
     def close(self) -> None:
+        with self._lifecycle:
+            self._close_locked()
+
+    def _close_locked(self) -> None:
         self.stop_event.set()
         proc, self.proc = self.proc, None
         if proc is not None:

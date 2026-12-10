@@ -164,6 +164,7 @@ class CsiListener:
         }
 
     def _loop(self) -> None:
+        sock = None
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -200,4 +201,10 @@ class CsiListener:
         except OSError as exc:
             self.error = str(exc)
         finally:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+            self._sock = None
             self.running = False

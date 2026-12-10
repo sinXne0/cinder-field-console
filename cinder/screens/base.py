@@ -27,6 +27,10 @@ class Screen:
     def on_exit(self) -> None:
         pass
 
+    def on_removed(self) -> None:
+        """Called when the screen is popped or replaced, not merely hidden."""
+        pass
+
     def on_tick(self, now: float) -> bool:
         """Return True when the screen needs a redraw."""
         return False
@@ -92,6 +96,14 @@ class ListScreen(Screen):
     def on_enter(self) -> None:
         if not self.all_items and not self.loading:
             self.refresh()
+
+    def on_removed(self) -> None:
+        if self.job is not None and not self.job.done:
+            try:
+                self.job.cancel()
+            except Exception:
+                pass
+        self.job = None
 
     def refresh(self) -> None:
         pass

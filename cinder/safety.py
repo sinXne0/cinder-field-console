@@ -67,16 +67,22 @@ class ScopeGuard:
             infos = socket.getaddrinfo(bare, None, proto=socket.IPPROTO_TCP)
         except OSError:
             return Decision(False, f"cannot resolve {bare}")
+        resolved = []
         for info in infos:
-            ip_text = info[4][0]
             try:
-                ip = ipaddress.ip_address(ip_text)
+                resolved.append(ipaddress.ip_address(info[4][0]))
             except ValueError:
                 continue
-            for net in self._nets:
-                if ip.version == net.version and ip in net:
-                    return Decision(True, f"{bare} -> {ip} inside {net}")
-        return Decision(False, f"{bare} resolves outside the allowed scope")
+        if not resolved:
+            return Decision(False, f"{bare} has no usable address")
+        outside = [ip for ip in resolved
+                   if not any(ip.version == net.version and ip in net
+                              for net in self._nets)]
+        if outside:
+            return Decision(
+                False, f"{bare} resolves outside the allowed scope: "
+                       + ", ".join(str(ip) for ip in outside[:3]))
+        return Decision(True, f"{bare} resolves only inside the scope")
 
 
 PASSIVE_HINT = (

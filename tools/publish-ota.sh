@@ -44,6 +44,7 @@ fi
 find "$TMP" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 
 cp "$OUT/version.json" "$TMP/version.json"
+cp "$OUT/version.json.sig" "$TMP/version.json.sig"
 cp "$OUT/$TARBALL" "$TMP/$TARBALL"
 cp "$OUT/$TARBALL.sha256" "$TMP/$TARBALL.sha256"
 for hosted in darkseclabz.sh network-inventory.sh; do
@@ -60,6 +61,7 @@ cat >"$TMP/README.md" <<EOF
 This branch is the release feed for CINDER.
 
 - \`version.json\` — current version, artifact name and SHA-256
+- \`version.json.sig\` — detached signature made by the CINDER Hub key
 - \`$TARBALL\` — source archive for CINDER $VERSION
 - \`$TARBALL.sha256\` — checksum
 

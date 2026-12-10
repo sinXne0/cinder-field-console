@@ -218,10 +218,11 @@ def install_pack(pack: dict, paths, job=None) -> dict:
         with zipfile.ZipFile(archive) as zf:
             members = [m for m in zf.infolist() if not m.is_dir()]
             for member in members:
-                if member.file_size > MAX_PACK_BYTES:
+                if member.file_size > 32 * 1024 * 1024:
+                    failed += 1
                     continue
                 total += member.file_size
-                if total > MAX_PACK_BYTES * 2:
+                if total > 128 * 1024 * 1024:
                     raise PackError("uncompressed pack exceeds the size limit")
                 relative = Path(member.filename)
                 if relative.is_absolute() or ".." in relative.parts:

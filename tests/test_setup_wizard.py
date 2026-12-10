@@ -130,3 +130,21 @@ def test_render_page_shows_join_details_and_options(setup):
     assert 'name="privacy"' in body
     assert 'name="webui_password"' in body
     assert 'name="ssh_key"' in body
+
+
+def test_apply_preferences_password_enables_protection(setup, monkeypatch):
+    captured = {}
+
+    def fake_settings(updates):
+        captured.update(updates)
+        return "saved"
+
+    monkeypatch.setattr(setup, "write_settings", fake_settings)
+    monkeypatch.setattr(setup, "set_timezone", lambda value: "tz")
+    monkeypatch.setattr(setup, "restart_cinder", lambda: "restarted")
+    setup.apply_preferences(
+        timezone="UTC", webui_password="hunter2", ssh_key="",
+        privacy=False, hostnames=True, auto_webui=True,
+        webui_autostart=False, update_check=False)
+    assert captured["webui_passwordless"] is False
+    assert captured["webui_password_hash"]

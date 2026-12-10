@@ -58,11 +58,17 @@ class ZoneMap:
             return
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            for zone, values in (data.get("profiles") or {}).items():
+            if not isinstance(data, dict):
+                return
+            profiles = data.get("profiles")
+            if not isinstance(profiles, dict):
+                return
+            stamps = data.get("stamps") if isinstance(data.get("stamps"), dict) else {}
+            for zone, values in profiles.items():
                 if zone not in ZONE_BY_ID or not isinstance(values, list):
                     continue
                 self.profiles[zone] = [float(value) for value in values]
-                self.stamps[zone] = float(data.get("stamps", {}).get(zone, 0))
+                self.stamps[zone] = float(stamps.get(zone, 0))
         except (OSError, ValueError, TypeError):
             pass
 
@@ -123,7 +129,7 @@ class ZoneMap:
             return {"zone": "", "name": "", "confidence": 0.0,
                     "x": 0.0, "y": 0.0, "trained": len(self.profiles)}
         scores = []
-        for zone, profile in self.profiles.items():
+        for zone, profile in list(self.profiles.items()):
             size = min(len(vector), len(profile))
             if size < 8:
                 continue

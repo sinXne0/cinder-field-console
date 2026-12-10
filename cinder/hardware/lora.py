@@ -182,17 +182,34 @@ class LoraSettings:
         for key in settings.as_dict():
             if key in data:
                 setattr(settings, key, data[key])
+        if not isinstance(settings.region, str) or settings.region not in REGION_BY_CODE:
+            settings.region = "US"
+        if not isinstance(settings.callsign, str):
+            settings.callsign = "N0CALL"
+        if not isinstance(settings.path, str):
+            settings.path = "WIDE1-1"
+        if not isinstance(settings.comment, str):
+            settings.comment = "CINDER"
+        if not isinstance(settings.auto_beacon, bool):
+            settings.auto_beacon = False
+        for name, low, high in (
+                ("ssid", 0, 15), ("power_dbm", -9, 22),
+                ("spreading_factor", 5, 12), ("coding_rate", 1, 4),
+                ("beacon_minutes", 1, 120)):
+            try:
+                value = int(getattr(settings, name))
+            except (TypeError, ValueError):
+                value = getattr(LoraSettings(), name)
+            setattr(settings, name, max(low, min(high, value)))
         try:
-            settings.ssid = max(0, min(15, int(settings.ssid)))
-            settings.power_dbm = max(-9, min(22, int(settings.power_dbm)))
-            settings.spreading_factor = max(5, min(12, int(settings.spreading_factor)))
             bandwidth = float(settings.bandwidth_khz)
-            settings.bandwidth_khz = bandwidth if bandwidth in (62.5, 125, 250, 500) else 125
-            settings.coding_rate = max(1, min(4, int(settings.coding_rate)))
-            settings.beacon_minutes = max(1, min(120, int(settings.beacon_minutes)))
+        except (TypeError, ValueError):
+            bandwidth = 125.0
+        settings.bandwidth_khz = bandwidth if bandwidth in (62.5, 125, 250, 500) else 125
+        try:
             settings.frequency_khz = int(settings.frequency_khz or 0)
         except (TypeError, ValueError):
-            pass
+            settings.frequency_khz = 0
         return settings
 
 
@@ -211,10 +228,13 @@ def load_settings(paths) -> LoraSettings:
 def save_settings(paths, settings: LoraSettings) -> Path:
     target = settings_path(paths)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(settings.as_dict(), indent=2) + "\n",
-                      encoding="utf-8")
     try:
-        os.chmod(target, 0o600)
+        target.write_text(json.dumps(settings.as_dict(), indent=2) + "\n",
+                          encoding="utf-8")
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
     except OSError:
         pass
     return target
@@ -589,6 +609,8 @@ class Sx1262:
 
     # -- public lifecycle ---------------------------------------------
     def open(self) -> None:
+        if self.spi is not None or self.gpio is not None:
+            self.close()
         if spidev is None:
             raise LoraError("python3-spidev is not installed")
         if not Path(self.spi_path).exists():
@@ -690,7 +712,7 @@ class Sx1262:
 
     @staticmethod
     def _bandwidth_code(khz: float) -> int:
-        return {62.5: 0x03, 125: 0x0B, 250: 0x04, 500: 0x05}.get(khz, 0x0B)
+        return {62.5: 0x03, 125: 0x04, 250: 0x05, 500: 0x06}.get(khz, 0x04)
 
     def _packet_params(self, length: int) -> None:
         self._write([self.CMD_SET_PACKET_PARAMS,
@@ -844,7 +866,9 @@ class LoraSession:
         self.last_snr = 0.0
         self.last_beacon = ""
         self._lock = threading.Lock()
+        self._radio_lock = threading.RLock()
         self._stop = threading.Event()
+        self._beacon_stop = threading.Event()
         self._rx_thread: threading.Thread | None = None
         self._beacon_thread: threading.Thread | None = None
 
@@ -856,10 +880,15 @@ class LoraSession:
         if self.running:
             return True, "already running"
         try:
-            self.radio.open()
-            self.radio.configure(self.settings)
+            with self._radio_lock:
+                self.radio.open()
+                self.radio.configure(self.settings)
         except Exception as exc:
             self.error = str(exc)
+            try:
+                self.radio.close()
+            except Exception:
+                pass
             return False, self.error
         self._stop.clear()
         self._rx_thread = threading.Thread(target=self._rx_loop,
@@ -881,7 +910,8 @@ class LoraSession:
     def _rx_loop(self) -> None:
         while not self._stop.wait(0.15):
             try:
-                result = self.radio.poll()
+                with self._radio_lock:
+                    result = self.radio.poll()
             except Exception as exc:
                 self.error = str(exc)
                 time.sleep(0.25)
@@ -930,7 +960,8 @@ class LoraSession:
         payload = self._payload(text, to)
         if len(payload) > 240:
             raise LoraError("message is too long")
-        airtime = self.radio.send(payload)
+        with self._radio_lock:
+            airtime = self.radio.send(payload)
         self.tx_count += 1
         with self._lock:
             self.messages.append(LoraMessage(
@@ -956,7 +987,8 @@ class LoraSession:
         frame = aprs.encode_frame(
             self.settings.source, info, destination="APRS",
             path=self.settings.path_list)
-        airtime = self.radio.send(frame)
+        with self._radio_lock:
+            airtime = self.radio.send(frame)
         self.tx_count += 1
         self.last_beacon = (f"{fix.lat:.5f},{fix.lon:.5f} "
                             f"{time.strftime('%H:%M:%S')}")
@@ -968,13 +1000,14 @@ class LoraSession:
         interval = max(60, int((minutes or self.settings.beacon_minutes) * 60))
         self.settings.auto_beacon = True
         save_settings(self.paths, self.settings)
+        self._beacon_stop.clear()
         self._beacon_thread = threading.Thread(
             target=self._beacon_loop, args=(interval,),
             name="cinder-lora-beacon", daemon=True)
         self._beacon_thread.start()
 
     def _beacon_loop(self, interval: int) -> None:
-        while not self._stop.wait(interval):
+        while not self._beacon_stop.wait(interval) and not self._stop.is_set():
             try:
                 self.send_aprs()
             except Exception as exc:
@@ -982,7 +1015,11 @@ class LoraSession:
 
     def stop_beacon(self) -> None:
         self.settings.auto_beacon = False
-        save_settings(self.paths, self.settings)
+        try:
+            save_settings(self.paths, self.settings)
+        except OSError:
+            pass
+        self._beacon_stop.set()
         if self._beacon_thread is not None:
             self._beacon_thread.join(timeout=2)
             self._beacon_thread = None

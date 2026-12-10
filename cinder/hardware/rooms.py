@@ -25,7 +25,8 @@ def _vector(rows) -> dict[str, float]:
             signal = int(getattr(row, "signal", 0))
         except (TypeError, ValueError):
             continue
-        value = max(0.03, min(1.0, (signal + 95.0) / 65.0))
+        dbm = -90.0 + max(0, min(100, signal)) * 0.6
+        value = max(0.03, min(1.0, (dbm + 95.0) / 65.0))
         if bssid not in values or value > values[bssid]:
             values[bssid] = value
     return values
@@ -63,7 +64,12 @@ class RoomBook:
             return
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            for name, values in (data.get("profiles") or {}).items():
+            if not isinstance(data, dict):
+                return
+            profiles = data.get("profiles")
+            if not isinstance(profiles, dict):
+                return
+            for name, values in profiles.items():
                 if not isinstance(values, dict):
                     continue
                 row = {}
@@ -113,7 +119,7 @@ class RoomBook:
         best_name = ""
         best_score = 0.0
         best_common = 0
-        for name, profile in self.profiles.items():
+        for name, profile in list(self.profiles.items()):
             score, common = _similarity(vector, profile)
             if score > best_score:
                 best_name, best_score, best_common = name, score, common

@@ -521,8 +521,12 @@ class HomeScreen(Screen):
                 return "cap missing"
             return "APRS" if cap is None or cap.ok else "unavailable"
         if key == "wififinder":
-            from ..hardware import wififinder
-            return wififinder.short_status()
+            session = getattr(self.app, "wifi_finder", None)
+            if session is not None and session.running:
+                value = (session.filtered if session.filtered is not None
+                         else session.rssi)
+                return f"{value:.0f} dBm" if value is not None else "searching"
+            return "signal + clicks"
         if key == "subghz":
             from ..hardware import subghz
             return subghz.short_status()

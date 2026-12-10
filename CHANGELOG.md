@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.59.9 — 2026-12-10
+
+### Full audit pass
+
+**UI / workflow**
+
+- System is inside Settings; the separate System tile is gone.
+- Sub-GHz `Captures / replay` opens the library again (label mismatch fixed).
+- Replay from a capture confirms, refuses without a session, and reports the
+  actual job result instead of claiming success immediately.
+- Editor saves are only marked saved when the callback accepts them.
+- Update checks no longer report `up to date` on a network/JSON failure.
+- Wi-Fi Radar stops the hunt on exit, reports scan failures, gates active
+  scans, and updates the Home status from the real session.
+- Web UI port changes roll back to the old port when the new one fails.
+- Dialog safety text scrolls instead of being silently truncated to 5 lines.
+- Menu selection follows a stable key (BSSID/id), not just the label.
+- Screen-owned jobs are cancelled when a screen is actually popped.
+- Panic/shutdown stop Spectrum and unwind screen resources/jobs.
+- Settings reset applies the display-invert state.
+
+**Hardware**
+
+- CC1101 status registers (PARTNUM/VERSION/RSSI/MARCSTATE) use `0xC0|addr`.
+- LoRa bandwidth codes corrected (125/250/500 kHz).
+- LoRa beacon stop now actually stops its thread.
+- LoRa TX/RX are serialized with a radio lock; failed configure closes GPIO/SPI.
+- Wi-Fi finder monitor startup cannot outlive stop; nmcli fallback is throttled.
+- Rooms convert 0-100 Wi-Fi quality to dBm before fingerprinting.
+- CSI closes its UDP socket on error.
+- Battery `present=0` is no longer reported as present.
+- Sub-GHz pack deletion raises a user-facing error on I/O failure.
+
+**Security / robustness**
+
+- OTA `version.json` is signed with the Cinder Hub key; clients require HTTPS
+  and verify the detached signature.
+- Provisioned/custom web UI passwords no longer become open access when the
+  `webui_passwordless` flag is missing; setup writes it explicitly.
+- Settings loading validates types and survives malformed JSON roots.
+- Hub scope grants are recorded outside the payload directory and cannot be
+  widened by editing the manifest or deleting `hub-meta.json`.
+- Payload runner enforces timeout/cancel while a payload is silent.
+- Web POSTs check origin/content-type, drain or close bodies, and reject
+  chunked bodies; upload filenames/rates are validated.
+- Store package removal validates names; icons have a pixel limit and a
+  negative cache.
+- Payload ZIP import uses a temporary tree, caps size/count and cleans up.
+- Update extraction caps member count/size and normalizes ownership/modes.
+- Uploaded pack parse caps per-member memory.
+- `apps.log` is rotated and tailed by seeking instead of reading it all.
+- Web terminal create/start/write/stop is serialized.
+- Scope hostnames require every resolved address to be in scope.
+- Payload source edits honor the manifest entry path.
+
 ## 0.59.8 — 2026-12-10
 
 ### Changed

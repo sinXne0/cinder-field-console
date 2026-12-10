@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -92,6 +93,7 @@ class Payload:
     builtin: bool = False
     manifest_error: str = ""
     hub_meta: dict | None = None
+    grant: list[str] | None = None
 
     @property
     def id(self) -> str:
@@ -147,20 +149,25 @@ class Payload:
         Hub installs keep the signed scopes in ``hub-meta.json`` so a payload
         cannot widen its own grant by editing its manifest.
         """
-        value = self.manifest.get("scopes")
-        if isinstance(value, list) and value:
-            return [str(v) for v in value]
+        if self.grant is not None:
+            return list(self.grant)
         meta = self.hub_meta or {}
         value = meta.get("scopes")
+        if isinstance(value, list):
+            return [str(v) for v in value]
+        value = self.manifest.get("scopes")
         return [str(v) for v in value] if isinstance(value, list) else []
 
     @property
     def hub(self) -> bool:
-        return bool(self.hub_meta) or self.manifest.get("hub") is True
+        return (self.grant is not None or bool(self.hub_meta)
+                or self.manifest.get("hub") is True)
 
     @property
     def managed_scopes(self) -> list[str] | None:
         """Scopes to enforce, or ``None`` for an unrestricted local payload."""
+        if self.grant is not None:
+            return list(self.grant)
         if self.hub or isinstance(self.manifest.get("scopes"), list):
             return self.scopes
         return None
@@ -170,10 +177,50 @@ class Payload:
         return not self.error and not self.manifest_error
 
 
+def _grants_path(paths: Paths) -> Path:
+    return Path(paths.data) / "hub-grants.json"
+
+
+def load_grants(paths: Paths) -> dict[str, list[str]]:
+    """Load root-owned Hub scope grants (outside the payload directory)."""
+    try:
+        raw = json.loads(_grants_path(paths).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    result = {}
+    for key, value in raw.items():
+        if isinstance(value, dict) and isinstance(value.get("scopes"), list):
+            result[str(key)] = [str(scope) for scope in value["scopes"]]
+    return result
+
+
+def record_grant(paths: Paths, payload_id: str, scopes,
+                 version: str = "", catalog_sha256: str = "") -> None:
+    path = _grants_path(paths)
+    raw = load_grants(paths)
+    raw[str(payload_id)] = {
+        "scopes": [str(scope) for scope in (scopes or [])],
+        "version": str(version),
+        "catalog_sha256": str(catalog_sha256),
+        "updated": int(time.time()),
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+    try:
+        os.chmod(tmp, 0o600)
+    except OSError:
+        pass
+    tmp.replace(path)
+
+
 class PayloadStore:
     def __init__(self, paths: Paths):
         self.paths = paths
         paths.payloads_user.mkdir(parents=True, exist_ok=True)
+        self.grants = load_grants(paths)
 
     def scan(self) -> list[Payload]:
         rows: dict[str, Payload] = {}
@@ -217,8 +264,9 @@ class PayloadStore:
             source = source_path.read_text(encoding="utf-8")
         except OSError:
             error = f"entry file missing: {source_path.name}"
+        grant = self.grants.get(str(manifest.get("id", directory.name)))
         return Payload(directory, manifest, source, error, builtin,
-                       "; ".join(problems), hub_meta)
+                       "; ".join(problems), hub_meta, grant)
 
     def validate(self, directory: Path) -> list[str]:
         try:
@@ -257,8 +305,13 @@ class PayloadStore:
     def save_source(self, payload: Payload, text: str) -> bool:
         if payload.builtin:
             return False
+        entry = Path(str(payload.manifest.get("entry", "main.py")))
+        if entry.is_absolute() or ".." in entry.parts:
+            return False
         try:
-            (payload.path / "main.py").write_text(text, encoding="utf-8")
+            target = payload.path / entry
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
             return True
         except OSError:
             return False
@@ -300,50 +353,83 @@ class PayloadStore:
         problems = self.validate(src)
         if problems:
             return False, "; ".join(problems)
+        if any(path.is_symlink() for path in src.rglob("*")):
+            return False, "source contains symlinks"
         slug = src.name
         dest = self.paths.payloads_user / slug
         if dest.exists():
             return False, f"{slug} already exists"
         shutil.copytree(src, dest)
+        _normalise_tree(dest)
         return True, f"imported {slug}"
 
     def _import_zip(self, src: Path) -> tuple[bool, str]:
+        temp = self.paths.payloads_user / f".import-{os.getpid()}-{int(time.time())}"
         try:
             with zipfile.ZipFile(src) as zf:
                 names = zf.namelist()
+                if len(names) > 512:
+                    return False, "zip has too many entries"
                 if not any(n.endswith("manifest.json") for n in names):
                     return False, "zip contains no manifest.json"
                 root = ""
                 mf = next(n for n in names if n.endswith("manifest.json"))
                 if "/" in mf:
                     root = mf.rsplit("/", 1)[0] + "/"
-                slug = Path(root.rstrip("/")).name if root else src.stem
+                try:
+                    manifest = json.loads(zf.read(mf).decode("utf-8"))
+                except (ValueError, UnicodeDecodeError) as exc:
+                    return False, f"zip manifest is invalid: {exc}"
+                slug = str(manifest.get("id", ""))
+                if not ID_RE.match(slug):
+                    return False, "zip manifest id is invalid"
                 dest = self.paths.payloads_user / slug
                 if dest.exists():
                     return False, f"{slug} already exists"
-                dest.mkdir(parents=True)
+                temp.mkdir(parents=True)
+                total = 0
                 for name in names:
                     if not name.startswith(root) or name.endswith("/"):
                         continue
                     rel = name[len(root):]
                     if rel.startswith("/") or ".." in Path(rel).parts:
-                        shutil.rmtree(dest, ignore_errors=True)
                         return False, "unsafe path in zip"
-                    target = dest / rel
+                    total += int(zf.getinfo(name).file_size)
+                    if total > 32 * 1024 * 1024:
+                        return False, "zip exceeds the uncompressed size limit"
+                    target = temp / rel
                     target.parent.mkdir(parents=True, exist_ok=True)
                     with zf.open(name) as fh, open(target, "wb") as out:
                         shutil.copyfileobj(fh, out)
-            problems = self.validate(dest)
+            problems = self.validate(temp)
             if problems:
                 return False, "; ".join(problems)
+            _normalise_tree(temp)
+            temp.replace(dest)
             return True, f"imported {slug}"
-        except (OSError, zipfile.BadZipFile) as exc:
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
             return False, str(exc)
+        finally:
+            if temp.exists():
+                shutil.rmtree(temp, ignore_errors=True)
 
     def _import_single(self, src: Path) -> tuple[bool, str]:
         if src.name != "manifest.json":
             return False, "import needs a payload folder or .zip"
         return self._import_dir(src.parent)
+
+
+def _normalise_tree(root: Path) -> None:
+    for path in root.rglob("*"):
+        try:
+            if path.is_dir():
+                path.chmod(0o755)
+            else:
+                path.chmod(0o644)
+            if os.geteuid() == 0:
+                os.chown(path, 0, 0)
+        except OSError:
+            pass
 
 
 TEMPLATE = '''"""CINDER payload.

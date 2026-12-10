@@ -1167,23 +1167,26 @@ class CaptureStore:
             self.delete(ref.path)
             return
         path = ref.path
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-        if not lines:
-            path.unlink(missing_ok=True)
-            return
-        header = lines[0]
-        keep = [line for index, line in enumerate(lines[1:])
-                if index != ref.index]
-        if keep:
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(header + "".join(keep), encoding="utf-8")
-            try:
-                os.chmod(tmp, 0o600)
-            except OSError:
-                pass
-            tmp.replace(path)
-        else:
-            path.unlink(missing_ok=True)
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+            if not lines:
+                path.unlink(missing_ok=True)
+                return
+            header = lines[0]
+            keep = [line for index, line in enumerate(lines[1:])
+                    if index != ref.index]
+            if keep:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(header + "".join(keep), encoding="utf-8")
+                try:
+                    os.chmod(tmp, 0o600)
+                except OSError:
+                    pass
+                tmp.replace(path)
+            else:
+                path.unlink(missing_ok=True)
+        except OSError as exc:
+            raise SubGhzError(str(exc)) from exc
 
     def import_file(self, path: Path, sample_rate: float = 2_000_000.0,
                     freq_mhz: float = DEFAULT_FREQ,

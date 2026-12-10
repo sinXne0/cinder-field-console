@@ -98,6 +98,13 @@ class WifiFinderScreen(ListScreen):
     def on_tick(self, now: float) -> bool:
         return self.session.running
 
+    def on_key(self, event) -> bool:
+        if event.key == "esc":
+            self.session.stop()
+            self.app.back()
+            return True
+        return super().on_key(event)
+
     def _build(self) -> None:
         snap = self.session.snapshot()
         target = snap.get("target") or {}
@@ -172,12 +179,12 @@ class WifiFinderScreen(ListScreen):
                 self.app.toast("hunt stopped")
                 self.refresh()
             else:
-                try:
-                    self.session.start()
-                except wififinder.FinderError as exc:
-                    self.app.toast(str(exc))
-                    return
-                self.app.push(WifiFinderLiveScreen(self.app))
+                self.app.require_active(
+                    "",
+                    "Start a Wi-Fi RSSI hunt. It performs local Wi-Fi scans "
+                    "(probe requests) for non-connected targets and may play "
+                    "Geiger clicks.",
+                    self._start_hunt, confirm_label="Start")
         elif item.label == "Live signal":
             self.app.push(WifiFinderLiveScreen(self.app))
         elif item.label == "Calibrate range":
@@ -203,6 +210,14 @@ class WifiFinderScreen(ListScreen):
         elif item.label == "How it works":
             self.app.push(TextScreen(self.app, "Wi-Fi Radar help", _HELP,
                                      "Field / Radar / Help"))
+
+    def _start_hunt(self) -> None:
+        try:
+            self.session.start()
+        except wififinder.FinderError as exc:
+            self.app.toast(str(exc))
+            return
+        self.app.push(WifiFinderLiveScreen(self.app))
 
     def _toggle_hidden(self) -> None:
         self.app.settings.radar_hide_target = not _hide_target(self.app)
@@ -266,24 +281,37 @@ class WifiFinderTargetsScreen(ListScreen):
                 row.ssid or "<hidden>",
                 f"{row.signal}% · ch{row.channel} · {row.security}",
                 status="available", icon="wifi", data=row,
+                meta={"key": row.bssid or row.ssid},
             ))
         self.set_items(items, keep=True)
 
     def on_key(self, event) -> bool:
         if event.key == "r":
-            def work(job):
-                session = getattr(self.app, "wifi_finder", None)
-                iface = getattr(session, "iface", "") if session is not None else ""
-                ok, message = wififinder._refresh_scan(iface)
-                job.log(("+ " if ok else "!") + message)
-                if ok and message == "scan triggered":
-                    time.sleep(1.6)
-                job.progress(1.0, "done")
-                return ok
-            self.start("Wi-Fi scan", work, on_done=lambda _r: self.refresh(),
-                       timeout=20)
+            self.app.require_active(
+                "", "Request a Wi-Fi scan (probe requests) for the target picker.",
+                self._scan, confirm_label="Scan")
             return True
         return super().on_key(event)
+
+    def _scan(self) -> None:
+        def work(job):
+            session = getattr(self.app, "wifi_finder", None)
+            iface = getattr(session, "iface", "") if session is not None else ""
+            ok, message = wififinder._refresh_scan(iface)
+            job.log(("+ " if ok else "!") + message)
+            if ok and message == "scan triggered":
+                time.sleep(1.6)
+            job.progress(1.0, "done")
+            return ok, message
+
+        def done(result):
+            if not result or not result[0]:
+                message = (result[1] if isinstance(result, tuple)
+                           and len(result) > 1 else "scan failed")
+                self.app.toast(str(message)[:60])
+            self.refresh()
+
+        self.start("Wi-Fi scan", work, on_done=done, timeout=20)
 
     def on_activate(self, item: MenuItem) -> None:
         row = item.data

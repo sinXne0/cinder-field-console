@@ -150,7 +150,9 @@ class WifiTargetScreen(ListScreen):
         ]
         if not monitor_ok:
             items[0].enabled = True
-            items[0].reason = monitor_note
+            items[0].status = "available"
+            items[0].detail = monitor_note or items[0].detail
+            items[0].reason = ""
         self.set_items(items, keep=False)
 
     def refresh(self) -> None:

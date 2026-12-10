@@ -27,13 +27,28 @@ class DialogScreen(Screen):
         self.danger = danger
         self.confirm_key = confirm_key
         self.choice = 0  # 0 = cancel, 1 = confirm
+        self.scroll = 0
+        self._wrapped: list[str] = []
+        self._scrollable = False
 
     def hints(self):
-        return [("left/right", "Choose"), ("enter", "Select"), ("esc", "Cancel")]
+        return [("left/right", "Choose"), ("up/down", "Scroll"),
+                ("enter", "Select"), ("esc", "Cancel")]
 
     def on_key(self, event) -> bool:
-        if event.key in ("left", "right", "tab", "up", "down"):
+        if event.key in ("left", "right", "tab"):
             self.choice = 1 - self.choice
+            self.app.invalidate()
+            return True
+        if event.key in ("up", "down"):
+            if self._scrollable:
+                limit = max(0, len(self._wrapped) - 5)
+                if event.key == "up":
+                    self.scroll = max(0, self.scroll - 1)
+                else:
+                    self.scroll = min(limit, self.scroll + 1)
+            else:
+                self.choice = 1 - self.choice
             self.app.invalidate()
             return True
         if event.key == "esc":
@@ -67,10 +82,21 @@ class DialogScreen(Screen):
                c.fit(self.title, w - 64, 11, bold=True), 11, theme.TEXT, bold=True, anchor="lm")
         if self.danger:
             chip(c, x + w - 62, y + 3, "ACTIVE", theme.RED)
+        self._wrapped = c.wrap(self.body, w - 26, theme.TEXT_FONT)
+        self._scrollable = len(self._wrapped) > 5
+        limit = max(0, len(self._wrapped) - 5)
+        self.scroll = max(0, min(self.scroll, limit))
         yy = y + 27
-        for line in c.wrap(self.body, w - 26, theme.TEXT_FONT)[:5]:
+        for line in self._wrapped[self.scroll:self.scroll + 5]:
             c.text((x + 13, yy), line, theme.TEXT_FONT, theme.TEXT_DIM)
             yy += theme.LINE_H
+        if self._scrollable:
+            c.text((x + w - 10, y + 27),
+                   "\u25b2" if self.scroll > 0 else " ", 8,
+                   theme.TEXT_FAINT, anchor="ra")
+            c.text((x + w - 10, y + h - 44),
+                   "\u25bc" if self.scroll < limit else " ", 8,
+                   theme.TEXT_FAINT, anchor="ra")
         by = y + h - 26
         buttons = [("Cancel", 0), (self.confirm_label, 1)]
         bx = x + 13
@@ -175,7 +201,7 @@ class EditorScreen(Screen):
 
     arrow_aliases = False
 
-    def __init__(self, app, title: str, text: str, on_save: Callable[[str], None],
+    def __init__(self, app, title: str, text: str, on_save: Callable[[str], bool],
                  breadcrumb: str = "", note: str = ""):
         super().__init__(app)
         self.title = title
@@ -195,7 +221,10 @@ class EditorScreen(Screen):
     def on_key(self, event) -> bool:
         event = text_nav_alias(event)
         if event.ctrl and event.key == "s":
-            self.on_save("\n".join(self.lines))
+            result = self.on_save("\n".join(self.lines))
+            if result is False:
+                self.status = "not saved"
+                return True
             self.dirty = False
             self.status = "saved"
             self.app.toast("Saved")

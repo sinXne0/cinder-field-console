@@ -119,7 +119,7 @@ class SubGhzScreen(ListScreen):
     def on_activate(self, item: MenuItem) -> None:
         if item.label == "Listen / capture":
             self.app.push(SubGhzListenScreen(self.app))
-        elif item.label == "Captures":
+        elif item.label.startswith("Captures"):
             self.app.push(SubGhzCapturesScreen(self.app))
         elif item.label == "Import files":
             self.app.push(SubGhzImportScreen(self.app))
@@ -196,7 +196,7 @@ class SubGhzListenScreen(Screen):
     def _save(self) -> None:
         try:
             path = self.session.save_latest()
-        except subghz.SubGhzError as exc:
+        except (subghz.SubGhzError, OSError) as exc:
             self.app.toast(str(exc))
             return
         self.app.toast(f"saved {path.name}")
@@ -502,6 +502,9 @@ class SubGhzCaptureScreen(Screen):
 
     def _confirm_replay(self) -> None:
         capture = self.capture
+        if getattr(self.app, "subghz", None) is None:
+            self.app.toast("open Sub-GHz first")
+            return
         if not capture.replayable:
             self.app.toast("capture is not replayable (FSK or key-only)")
             return
@@ -513,30 +516,37 @@ class SubGhzCaptureScreen(Screen):
     def _export(self) -> None:
         try:
             path = subghz.CaptureStore(self.app.paths).export_sub(self.capture)
-        except subghz.SubGhzError as exc:
+        except (subghz.SubGhzError, OSError) as exc:
             self.app.toast(str(exc))
             return
         self.app.toast(f"exported {path.name}")
 
     def _replay(self) -> None:
-        if self.session is None:
+        session = getattr(self.app, "subghz", None)
+        if session is None:
+            self.app.toast("open Sub-GHz first")
             return
         capture = self.capture
 
         def work(job):
-            self.session.replay(capture)
+            session.replay(capture)
             job.progress(1.0, "sent")
             return True
 
-        self.app.start_job("Sub-GHz replay", work, timeout=10)
-        self.app.log.event("subghz", "tx", freq=capture.freq_mhz,
-                           bits=capture.bits, code=capture.code)
-        self.app.toast("signal replayed")
+        def done(job):
+            if job.error:
+                self.app.toast("replay failed: " + job.error[:40])
+            else:
+                self.app.log.event("subghz", "tx", freq=capture.freq_mhz,
+                                   bits=capture.bits, code=capture.code)
+                self.app.toast("signal replayed")
+
+        self.app.start_job("Sub-GHz replay", work, timeout=10, on_done=done)
 
     def _delete(self) -> None:
         try:
             subghz.CaptureStore(self.app.paths).delete_ref(self.ref)
-        except subghz.SubGhzError as exc:
+        except (subghz.SubGhzError, OSError) as exc:
             self.app.toast(str(exc))
             return
         self.app.toast("capture deleted")

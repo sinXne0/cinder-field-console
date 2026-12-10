@@ -137,7 +137,11 @@ class BadUSBScreen(ListScreen):
         if path.exists():
             self.app.toast("script already exists")
             return
-        path.write_text(TEMPLATE, encoding="utf-8")
+        try:
+            path.write_text(TEMPLATE, encoding="utf-8")
+        except OSError as exc:
+            self.app.toast(str(exc))
+            return
         self.app.toast(f"created {path.name}")
         self.refresh()
         self.app.push(BadUSBScriptScreen(self.app, path, False))
@@ -151,7 +155,11 @@ class BadUSBScreen(ListScreen):
         if dest.exists():
             self.app.toast("script already exists")
             return
-        shutil.copy2(src, dest)
+        try:
+            shutil.copy2(src, dest)
+        except OSError as exc:
+            self.app.toast(str(exc))
+            return
         self.app.toast(f"imported {dest.name}")
         self.refresh()
 
@@ -270,13 +278,15 @@ class BadUSBScriptScreen(ListScreen):
             self.app.toast(str(exc))
             return
 
-        def save(value: str) -> None:
+        def save(value: str) -> bool:
             try:
                 self.path.write_text(value, encoding="utf-8")
                 self.app.log.event("badusb", "edit", script=self.path.name)
                 self.app.toast("saved")
+                return True
             except OSError as exc:
                 self.app.toast(str(exc))
+                return False
 
         self.app.push(EditorScreen(self.app, f"Edit {self.path.name}", text, save,
                                    "Payloads / BadUSB", note="Ctrl+S saves"))

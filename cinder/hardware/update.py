@@ -24,6 +24,8 @@ from ..version import __version__
 
 MANIFEST_NAME = "version.json"
 MAX_ARTIFACT_BYTES = 512 * 1024 * 1024
+MAX_UPDATE_MEMBERS = 20_000
+MAX_UPDATE_BYTES = 512 * 1024 * 1024
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -34,25 +36,50 @@ def _version_key(version: str) -> tuple[int, ...]:
     return tuple(parts)
 
 
-def _fetch_json(url: str, timeout: float = 10.0) -> dict:
-    limit = 1_000_000
-    with request.urlopen(url, timeout=timeout) as resp:
+def _fetch_bytes(url: str, timeout: float = 10.0,
+                 limit: int = 1_000_000) -> bytes:
+    with request.urlopen(url, timeout=timeout) as resp:  # noqa: S310
         raw = resp.read(limit + 1)
     if len(raw) > limit:
         raise ValueError("update manifest is too large")
-    return json.loads(raw.decode("utf-8"))
+    return raw
+
+
+def _fetch_json(url: str, timeout: float = 10.0) -> dict:
+    return json.loads(_fetch_bytes(url, timeout).decode("utf-8"))
+
+
+def verify_manifest(data: bytes, signature: bytes, key_path=None) -> bool:
+    """Verify the detached signature of a release manifest."""
+    try:
+        from ..payloads import hub
+        return hub.verify_signature(data, signature, key_path)
+    except Exception as exc:
+        raise ValueError(f"update signature check failed: {exc}") from exc
 
 
 def manifest_url(base_url: str) -> str:
     return base_url.rstrip("/") + "/" + MANIFEST_NAME
 
 
-def check(base_url: str, timeout: float = 10.0) -> dict:
-    """Fetch and validate the release manifest.
+def check(base_url: str, timeout: float = 10.0, verify: bool = True) -> dict:
+    """Fetch, authenticate and validate the release manifest.
 
-    Returns the manifest dict, or raises ``ValueError``/``URLError``.
+    A signed release feed requires ``https://`` and a detached
+    ``version.json.sig`` made by the bundled CINDER Hub key.  ``verify=False``
+    is only for tests and local tooling.
     """
-    manifest = _fetch_json(manifest_url(base_url), timeout)
+    url = manifest_url(base_url)
+    if verify:
+        if not str(base_url).startswith("https://"):
+            raise ValueError("update feed must use https")
+        data = _fetch_bytes(url, timeout)
+        signature = _fetch_bytes(url + ".sig", timeout, limit=32 * 1024)
+        if not verify_manifest(data, signature):
+            raise ValueError("update manifest signature is invalid")
+        manifest = json.loads(data.decode("utf-8"))
+    else:
+        manifest = _fetch_json(url, timeout)
     for field in ("version", "artifact", "sha256"):
         if field not in manifest or not manifest[field]:
             raise ValueError(f"update manifest missing field {field!r}")
@@ -135,8 +162,27 @@ def _safe_members(tar: tarfile.TarFile, root: Path) -> None:
                 f"archive member is not a regular file: {member.name!r}")
 
 
+def _normalise_tree(root: Path) -> None:
+    for path in root.rglob("*"):
+        try:
+            if path.is_dir():
+                path.chmod(0o755)
+            else:
+                path.chmod(0o644)
+            if os.geteuid() == 0:
+                os.chown(path, 0, 0)
+        except OSError:
+            pass
+
+
 def _extract(tarball: Path, dest: Path) -> None:
     with tarfile.open(tarball, "r:*") as tar:
+        members = tar.getmembers()
+        if len(members) > MAX_UPDATE_MEMBERS:
+            raise ValueError("update archive has too many members")
+        total = sum(member.size for member in members if member.isfile())
+        if total > MAX_UPDATE_BYTES:
+            raise ValueError("update archive expands beyond the size limit")
         _safe_members(tar, dest)
         # PEP 706 filters are available on Python 3.12+; keep the manual
         # checks above as the fallback for older runtimes.
@@ -144,6 +190,7 @@ def _extract(tarball: Path, dest: Path) -> None:
             tar.extractall(dest, filter="data")
         else:
             tar.extractall(dest)
+    _normalise_tree(dest)
 
 
 def _stamp() -> str:

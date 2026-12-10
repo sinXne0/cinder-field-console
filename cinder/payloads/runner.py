@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import resource
+import select
 import shutil
 import signal
 import subprocess
@@ -111,11 +112,21 @@ class PayloadRunner:
             return 126
         deadline = time.monotonic() + timeout
         assert proc.stdout is not None
+        fd = proc.stdout.fileno()
+        buffer = ""
         try:
             while True:
-                line = proc.stdout.readline(65536)
-                if line:
-                    self._consume(job, line.rstrip("\n"))
+                ready, _, _ = select.select([fd], [], [], 0.1)
+                if ready:
+                    chunk = os.read(fd, 65536)
+                    if chunk:
+                        buffer += chunk.decode("utf-8", errors="replace")
+                        while "\n" in buffer:
+                            line, buffer = buffer.split("\n", 1)
+                            self._consume(job, line)
+                        if len(buffer) > 1_000_000:
+                            self._consume(job, buffer)
+                            buffer = ""
                 if job.cancel_event.is_set():
                     self._kill(proc)
                     job.log("!cancelled")
@@ -126,8 +137,8 @@ class PayloadRunner:
                     self._kill(proc)
                     job.log(f"!timed out after {timeout}s")
                     return 124
-                if not line:
-                    time.sleep(0.02)
+            if buffer:
+                self._consume(job, buffer)
             code = proc.wait(timeout=2)
             job.log(f"# exit {code}")
             return code

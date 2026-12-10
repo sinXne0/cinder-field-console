@@ -20,6 +20,7 @@ import hmac
 import html
 import io
 import json
+import math
 import os
 import queue
 import re
@@ -382,6 +383,7 @@ class VirtualKeys:
 class WebServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 16
 
     def __init__(self, address, ui: "VirtualWebUI"):
         super().__init__(address, WebHandler)
@@ -395,7 +397,38 @@ class WebHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # keep the Cinder log quiet
         return
 
+    def setup(self):
+        super().setup()
+        try:
+            self.connection.settimeout(20)
+        except OSError:
+            pass
+
     # -- helpers ---------------------------------------------------------
+    def _same_origin(self) -> bool:
+        site = self.headers.get("Sec-Fetch-Site", "")
+        if site in ("cross-site", "same-site"):
+            return False
+        origin = self.headers.get("Origin", "")
+        if origin:
+            try:
+                netloc = urlparse(origin).netloc
+            except ValueError:
+                return False
+            if netloc != self.headers.get("Host", ""):
+                return False
+        return True
+
+    def _discard(self, length: int) -> None:
+        if length <= 0:
+            return
+        if length > MAX_UPLOAD:
+            self.close_connection = True
+            return
+        try:
+            self.rfile.read(length)
+        except OSError:
+            pass
     def _session_token(self) -> str:
         raw = self.headers.get("Cookie", "")
         for part in raw.split(";"):
@@ -429,6 +462,8 @@ class WebHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
+            if self.close_connection:
+                self.send_header("Connection", "close")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header(
@@ -449,6 +484,11 @@ class WebHandler(BaseHTTPRequestHandler):
 
     # -- routes ----------------------------------------------------------
     def do_GET(self):  # noqa: N802
+        try:
+            if int(self.headers.get("Content-Length", "0") or 0) > 0:
+                self.close_connection = True
+        except ValueError:
+            self.close_connection = True
         path = urlparse(self.path).path or "/"
         if path == "/favicon.ico":
             return self._send(204, b"", "image/x-icon")
@@ -491,43 +531,47 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path or "/"
+        if self.headers.get("Transfer-Encoding"):
+            self.close_connection = True
+            return self._json(400, {"ok": False, "error": "chunked body unsupported"})
         try:
             length = int(self.headers.get("Content-Length", "0") or 0)
         except ValueError:
+            self.close_connection = True
             return self._json(400, {"ok": False, "error": "bad length"})
+        if not self._same_origin():
+            self._discard(length)
+            return self._json(403, {"ok": False, "error": "cross-origin request"})
+        content_type = self.headers.get("Content-Type", "")
+        if path in ("/api/login", "/api/key", "/api/terminal/input") and                 "application/json" not in content_type.lower():
+            self._discard(length)
+            return self._json(415, {"ok": False, "error": "json content-type required"})
+        if path == "/api/subghz/upload" and                 "application/octet-stream" not in content_type.lower():
+            self._discard(length)
+            return self._json(415, {"ok": False, "error": "octet-stream required"})
         if path == "/api/login":
             return self._login(length)
         if path == "/api/logout":
-            if 0 < length <= MAX_BODY:
-                try:
-                    self.rfile.read(length)
-                except OSError:
-                    pass
+            self._discard(length)
             self.server.ui.drop_session(self._session_token())
             return self._json(200, {"ok": True},
                               {"Set-Cookie": self._expire_cookie()})
         if not self._allowed():
-            if 0 < length <= MAX_BODY:
-                try:
-                    self.rfile.read(length)
-                except OSError:
-                    pass
+            self._discard(length)
             return self._json(401, {"ok": False, "error": "unauthorized"})
         if path == "/api/subghz/upload":
             return self._upload_subghz(length)
         # Drain the body on routes that do not consume it so the HTTP/1.1
         # connection stays in sync.
-        if path not in ("/api/key", "/api/terminal/input") and 0 < length <= MAX_BODY:
-            try:
-                self.rfile.read(length)
-            except OSError:
-                pass
+        if path not in ("/api/key", "/api/terminal/input"):
+            self._discard(length)
         if path == "/api/terminal/start":
             ok = self.server.ui.start_terminal()
             return self._json(200 if ok else 500,
                               {"ok": ok, **self.server.ui.terminal_state()})
         if path == "/api/terminal/input":
             if length <= 0 or length > 8192:
+                self.close_connection = True
                 return self._json(400, {"ok": False, "error": "bad body"})
             try:
                 payload = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -548,6 +592,7 @@ class WebHandler(BaseHTTPRequestHandler):
         if path != "/api/key":
             return self._json(404, {"ok": False, "error": "not found"})
         if length <= 0 or length > MAX_BODY:
+            self.close_connection = True
             return self._json(400, {"ok": False, "error": "bad body"})
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
@@ -567,15 +612,23 @@ class WebHandler(BaseHTTPRequestHandler):
     def _upload_subghz(self, length: int):
         """Import an uploaded Flipper/HackRF file or a ZIP of a repo."""
         if length <= 0 or length > MAX_UPLOAD:
+            self.close_connection = True
             return self._json(413, {"ok": False, "error": "upload too large"})
         data = self.rfile.read(length)
         query = parse_qs(urlparse(self.path).query)
-        name = Path(query.get("name", ["upload"])[0]).name
+        try:
+            name = Path(query.get("name", ["upload"])[0]).name
+        except ValueError:
+            return self._json(400, {"ok": False, "error": "bad filename"})
+        if not name:
+            return self._json(400, {"ok": False, "error": "bad filename"})
         suffix = Path(name).suffix.lower()
         try:
             sample_rate = float(query.get("rate", ["2000000"])[0])
             freq_mhz = float(query.get("freq", ["433.92"])[0])
         except ValueError:
+            return self._json(400, {"ok": False, "error": "bad rate/frequency"})
+        if not math.isfinite(sample_rate) or not math.isfinite(freq_mhz):
             return self._json(400, {"ok": False, "error": "bad rate/frequency"})
         sample_rate = max(100_000.0, min(10_000_000.0, sample_rate))
         try:
@@ -661,6 +714,7 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def _login(self, length: int):
         if length <= 0 or length > MAX_BODY:
+            self.close_connection = True
             return self._json(400, {"ok": False, "error": "bad body"})
         ui = self.server.ui
         try:
@@ -672,12 +726,9 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(400, {"ok": False, "error": str(exc)})
         client = self._client()
         if ui.passwordless:
-            token = ui.new_session()
             return self._json(
                 200, {"ok": True, "passwordless": True,
-                      "password_default": ui.password_is_default},
-                {"Set-Cookie": self._login_cookie(token)},
-            )
+                      "password_default": ui.password_is_default})
         if not isinstance(password, str) or not password:
             return self._json(400, {"ok": False, "error": "password is required"})
         if len(password) > 200:
@@ -731,6 +782,7 @@ class VirtualWebUI:
         self.keys_sent = 0
         self._auth_lock = threading.Lock()
         self._addr_lock = threading.Lock()
+        self._terminal_lock = threading.RLock()
         self._addr_cache: list[str] = []
         self._addr_at = 0.0
         self.last_client = 0.0
@@ -867,29 +919,33 @@ class VirtualWebUI:
         return True
 
     def start_terminal(self) -> bool:
-        if self.terminal is None:
-            self.terminal = WebTerminal()
-        return self.terminal.start()
+        with self._terminal_lock:
+            if self.terminal is None:
+                self.terminal = WebTerminal()
+            return self.terminal.start()
 
     def terminal_state(self) -> dict:
-        if self.terminal is None:
-            self.start_terminal()
-        if self.terminal is None:
-            return {"ok": False, "text": "", "running": False}
-        return {"ok": True, **self.terminal.snapshot()}
+        with self._terminal_lock:
+            if self.terminal is None:
+                self.start_terminal()
+            if self.terminal is None:
+                return {"ok": False, "text": "", "running": False}
+            return {"ok": True, **self.terminal.snapshot()}
 
     def terminal_write(self, data: str) -> bool:
-        if self.terminal is None:
-            self.start_terminal()
-        return bool(self.terminal and self.terminal.write(data))
+        with self._terminal_lock:
+            if self.terminal is None:
+                self.start_terminal()
+            return bool(self.terminal and self.terminal.write(data))
 
     def stop_terminal(self) -> None:
-        terminal, self.terminal = self.terminal, None
-        if terminal is not None:
-            try:
-                terminal.close()
-            except Exception:
-                pass
+        with self._terminal_lock:
+            terminal, self.terminal = self.terminal, None
+            if terminal is not None:
+                try:
+                    terminal.close()
+                except Exception:
+                    pass
 
     def stop(self) -> None:
         self.running = False

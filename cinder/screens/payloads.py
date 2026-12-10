@@ -326,11 +326,12 @@ class PayloadDetailScreen(ListScreen):
             self.app.toast(str(exc))
             return
 
-        def save(value: str) -> None:
+        def save(value: str) -> bool:
             if self.store.save_source(p, value):
                 self.app.log.event("payload", "edit-source", id=p.id)
-            else:
-                self.app.toast("Could not save source")
+                return True
+            self.app.toast("Could not save source")
+            return False
 
         self.app.push(EditorScreen(self.app, f"Edit {p.id}/main.py", text, save,
                                    "Payloads / Edit", note="Ctrl+S saves"))
@@ -339,12 +340,12 @@ class PayloadDetailScreen(ListScreen):
         p = self.payload
         text = json.dumps(p.manifest, indent=2)
 
-        def save(value: str) -> None:
+        def save(value: str) -> bool:
             try:
                 data = json.loads(value)
             except ValueError as exc:
                 self.app.toast(f"JSON error: {exc}")
-                return
+                return False
             ok, message = self.store.save_manifest(p, data)
             self.app.toast(message)
             if ok:
@@ -355,6 +356,8 @@ class PayloadDetailScreen(ListScreen):
                         self.payload = candidate
                         break
                 self._build()
+                return True
+            return False
 
         self.app.push(EditorScreen(self.app, f"Edit {p.id}/manifest.json", text, save,
                                    "Payloads / Manifest", note="Ctrl+S saves"))

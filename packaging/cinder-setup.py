@@ -313,6 +313,7 @@ def apply_preferences(timezone: str, webui_password: str, ssh_key: str,
     }
     if webui_password:
         updates["webui_password_hash"] = hash_password(webui_password)
+        updates["webui_passwordless"] = False
     details.append(write_settings(updates))
     details.append(set_timezone(timezone))
     if ssh_key.strip():

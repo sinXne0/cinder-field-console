@@ -46,9 +46,11 @@ def batteries() -> list[Battery]:
             continue
         if kind.lower() not in ("battery", "mains", "usb"):
             continue
+        present_raw = _read(base / "present", lambda s: s == "1")
+        present = (kind == "battery") if present_raw is None else present_raw
         out.append(Battery(
             name=base.name,
-            present=(_read(base / "present", lambda s: s == "1") or kind == "battery"),
+            present=present,
             status=(_read(base / "status", str) or "unknown"),
             capacity=_read(base / "capacity", int),
             voltage_uv=_read(base / "voltage_now", int),

@@ -40,14 +40,14 @@ def test_manifest_validation(monkeypatch):
     good = {"version": "0.4.0", "artifact": "cinder-0.4.0-source.tar.gz",
             "sha256": "a" * 64}
     monkeypatch.setattr(update, "_fetch_json", lambda url, timeout=10: good)
-    assert update.check("https://example.test/cinder") == good
+    assert update.check("https://example.test/cinder", verify=False) == good
 
     for missing in ("version", "artifact", "sha256"):
         bad = dict(good)
         bad[missing] = ""
         monkeypatch.setattr(update, "_fetch_json", lambda url, timeout=10, b=bad: b)
         with pytest.raises(ValueError):
-            update.check("https://example.test/cinder")
+            update.check("https://example.test/cinder", verify=False)
 
 
 def test_download_rejects_path_in_artifact_name():
@@ -212,3 +212,22 @@ def test_restore_replaces_tree(tmp_path):
     assert (root / "version").read_text() == "old"
     assert not backup.exists()
     assert not list(tmp_path.glob(".cinder-restore-*"))
+
+
+def test_manifest_signature_verification(tmp_path):
+    import subprocess
+
+    key = tmp_path / "key.pem"
+    pub = tmp_path / "pub.pem"
+    data = tmp_path / "manifest.json"
+    sig = tmp_path / "manifest.sig"
+    data.write_bytes(b'{"version":"1.0.0"}')
+    subprocess.run(["openssl", "genrsa", "-out", str(key), "2048"],
+                   check=True, capture_output=True)
+    subprocess.run(["openssl", "rsa", "-in", str(key), "-pubout",
+                    "-out", str(pub)], check=True, capture_output=True)
+    subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(key),
+                    "-out", str(sig), str(data)], check=True,
+                   capture_output=True)
+    assert update.verify_manifest(data.read_bytes(), sig.read_bytes(), pub)
+    assert not update.verify_manifest(data.read_bytes() + b" ", sig.read_bytes(), pub)

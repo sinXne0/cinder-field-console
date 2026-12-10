@@ -13,10 +13,12 @@ MAX_LINES = 2000
 
 
 class Job:
-    def __init__(self, label: str, fn: Callable[["Job"], object], timeout: float | None = None):
+    def __init__(self, label: str, fn: Callable[["Job"], object], timeout: float | None = None,
+                 on_done: Callable[["Job"], None] | None = None):
         self.label = label
         self.fn = fn
         self.timeout = timeout
+        self.on_done = on_done
         self.lines: list[str] = []
         self.result: object = None
         self.error: str = ""
@@ -44,6 +46,11 @@ class Job:
             self.log("!" + self.error)
         finally:
             self.done = True
+            if self.on_done is not None:
+                try:
+                    self.on_done(self)
+                except Exception:
+                    pass
 
     def _timeout(self) -> None:
         if not self.done:

@@ -143,9 +143,9 @@ def test_sx1262_frequency_and_bandwidth():
         (expected >> 24) & 0xFF, (expected >> 16) & 0xFF,
         (expected >> 8) & 0xFF, expected & 0xFF]
     assert radio._bandwidth_code(62.5) == 0x03
-    assert radio._bandwidth_code(125) == 0x0B
-    assert radio._bandwidth_code(250) == 0x04
-    assert radio._bandwidth_code(500) == 0x05
+    assert radio._bandwidth_code(125) == 0x04
+    assert radio._bandwidth_code(250) == 0x05
+    assert radio._bandwidth_code(500) == 0x06
 
 
 def test_sx1262_configure_sequence():

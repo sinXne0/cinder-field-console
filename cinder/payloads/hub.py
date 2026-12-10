@@ -411,6 +411,12 @@ def install(paths, entry: dict, digest: str, fetch=None, job=None) -> tuple[bool
             raise
         if backup.exists():
             shutil.rmtree(backup)
+        try:
+            from .store import record_grant
+            record_grant(paths, entry_id, entry.get("scopes") or [],
+                         str(entry["version"]), digest)
+        except Exception as exc:
+            _log(job, "!could not record scope grant: " + str(exc))
         _progress(job, 1.0, "installed")
         _log(job, f"+ installed {entry_id} {entry['version']}")
         return True, f"installed {entry_id} {entry['version']}"

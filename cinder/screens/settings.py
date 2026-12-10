@@ -331,16 +331,26 @@ class SettingsScreen(ListScreen):
             self.app.toast("Port range is 1024-65535")
             return
         was_running = getattr(self.app, "webui", None) is not None
+        old_port = self.app.settings.webui_port
         if was_running:
             self.app.stop_webui()
         self.app.settings.webui_port = value
-        self._persist()
         if was_running:
             try:
                 ui = self.app.start_webui(port=value)
-                self.app.toast("web UI on port " + str(ui.port))
-            except OSError as exc:
+            except Exception as exc:
+                self.app.settings.webui_port = old_port
+                save_settings(self.app.paths, self.app.settings)
+                try:
+                    self.app.start_webui(port=old_port)
+                except Exception:
+                    pass
                 self.app.toast("web UI failed: " + str(exc)[:38])
+                self._build()
+                return
+            self.app.toast("web UI on port " + str(ui.port))
+        save_settings(self.app.paths, self.app.settings)
+        self._build()
 
     def _persist(self) -> None:
         save_settings(self.app.paths, self.app.settings)
@@ -408,6 +418,8 @@ class SettingsScreen(ListScreen):
         self.app.scope = ScopeGuard(self.app.settings.scope_enabled,
                                     self.app.settings.scope_allow)
         self.app.apply_privacy()
+        self.app.display.invert = bool(getattr(
+            self.app.settings, "display_invert", False))
         self.app._apply_theme()
         self.app.log.event("settings", "changed", **{
             k: getattr(self.app.settings, k)
