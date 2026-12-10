@@ -46,7 +46,12 @@ Cinder can read the two common community formats:
   envelope, recovers mark/space timings and decodes the burst. Pick the sample
   rate in the import screen (2, 1 or 0.5 Ms/s).
 
-Copy files into:
+The easiest path is the **Sub-GHz import** panel in the Cinder web UI
+(`http://<device-ip>:8081/`): select `.sub`, `.raw`/`.iq` or a `.zip` and press
+**Upload & import**. It uploads to the device, converts and deduplicates. No
+paths and no SSH copy.
+
+You can also copy files into:
 
 ```text
 /var/lib/cinder/subghz/import/

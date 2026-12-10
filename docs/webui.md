@@ -57,6 +57,22 @@ The default port is `8081`. The separate DarkCard package runs
 the Wi-Fi Ops dashboard uses `8090`. If 8081 is busy, Cinder tries 8082-8084
 and the Settings screen shows the actual port.
 
+## Sub-GHz upload
+
+The web UI has a **Sub-GHz import** panel. Select or drag `.sub`, HackRF
+`.raw`/`.iq`, or a `.zip` of a repository; Cinder uploads the file to the
+device, converts it and skips duplicates by timing fingerprint. No path
+typing and no SSH copy needed.
+
+- RAW Flipper files become replayable captures.
+- Key-only and FSK `.sub` files are indexed but not replayable.
+- For HackRF IQ, pick the sample rate and centre frequency in the panel.
+- ZIP files are extracted safely (no absolute paths or `..`, supported
+  suffixes only, size-capped) and imported recursively.
+
+The panel uses the same open access as the rest of the web UI; enable
+**Settings → Password protection** if the device is reachable by others.
+
 ## Settings, shell colour and loot export
 
 The header has a **SETTINGS** button. It opens a drawer with:

@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.58.2+ over the air) · SHA-256
+> (updates to 0.58.3+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -360,7 +360,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.58.2+ over the air) |
+| Cinder | 0.42.3 (updates to 0.58.3+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -429,7 +429,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.58.2 or newer).
+   **System → Updates** to apply the latest OTA (0.58.3 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -806,7 +806,9 @@ capture, PWM analysis and one-shot replay. Probe the cap, pick a band, listen,
 press the remote once, save, then replay from **Captures** with one confirm
 click. Import Flipper `.sub` (RAW/Key) and HackRF IQ captures, recursively,
 with duplicate detection; export replayable captures as Flipper RAW `.sub`.
-The analyzer labels EV1527/Princeton, CAME/Nice, Linear and Chamberlain PWM.
+Upload Flipper `.sub`, HackRF `.raw`/`.iq` or a `.zip` from the web UI, or import
+a folder already on the device; duplicates are skipped. The analyzer labels
+EV1527/Princeton, CAME/Nice, Linear and Chamberlain PWM.
 It is fixed-code only: no jamming, noise generation or rolling-code attacks,
 and no bundled signal library. Power the device off before swapping the cap
 with the LoRa module. See [docs/subghz.md](docs/subghz.md).

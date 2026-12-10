@@ -657,3 +657,78 @@ def test_webui_passwordless_allows_store_access(tmp_path):
         if ui is not None:
             ui.stop()
         app.shutdown()
+
+
+def _post_bytes(base: str, path: str, data: bytes):
+    request = urllib.request.Request(
+        base + path, data=data, method="POST",
+        headers={"Content-Type": "application/octet-stream"})
+    return urllib.request.urlopen(request, timeout=10)
+
+
+_SUB_UPLOAD = (
+    "Filetype: Flipper SubGhz RAW File\n"
+    "Version: 1\n"
+    "Frequency: 433920000\n"
+    "Preset: FuriHalSubGhzPresetOok650Async\n"
+    "Protocol: RAW\n"
+    "RAW_Data: 300 -9000 300 -300 300 -900 300 -300 300 -900 300 -900\n"
+)
+
+
+def test_webui_subghz_upload_and_dedupe(tmp_path):
+    from cinder.app import App
+    from cinder.hardware import subghz
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    ui = None
+    try:
+        app.push_initial()
+        ui = VirtualWebUI(app.paths, app, port=0, host="127.0.0.1")
+        ui.start()
+        base = f"http://127.0.0.1:{ui.port}"
+        data = _SUB_UPLOAD.encode()
+        with _post_bytes(base, "/api/subghz/upload?name=test.sub", data) as reply:
+            body = json.loads(reply.read())
+        assert body["ok"] is True and body["imported"] == 1
+        with _post_bytes(base, "/api/subghz/upload?name=test.sub", data) as reply:
+            body = json.loads(reply.read())
+        assert body["duplicate"] == 1
+        assert len(subghz.CaptureStore(app.paths).list()) == 1
+    finally:
+        if ui is not None:
+            ui.stop()
+        app.shutdown()
+
+
+def test_webui_subghz_zip_upload(tmp_path):
+    import io
+    import zipfile
+
+    from cinder.app import App
+    from cinder.hardware import subghz
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    ui = None
+    try:
+        app.push_initial()
+        ui = VirtualWebUI(app.paths, app, port=0, host="127.0.0.1")
+        ui.start()
+        base = f"http://127.0.0.1:{ui.port}"
+        first = _SUB_UPLOAD.replace("433920000", "315000000")
+        second = _SUB_UPLOAD.replace("433920000", "868000000")
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("repo/Sub-GHz/a.sub", first)
+            archive.writestr("repo/Sub-GHz/b.sub", second)
+            archive.writestr("repo/README.md", "ignored")
+        with _post_bytes(base, "/api/subghz/upload?name=repo.zip",
+                         buffer.getvalue()) as reply:
+            body = json.loads(reply.read())
+        assert body["ok"] is True
+        assert body["imported"] == 2
+        assert len(subghz.CaptureStore(app.paths).list()) == 2
+    finally:
+        if ui is not None:
+            ui.stop()
+        app.shutdown()

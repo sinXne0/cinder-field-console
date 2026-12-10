@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.58.3 — 2026-12-10
+
+### Added
+
+- **Sub-GHz drag-and-drop upload in the web UI.** Send Flipper `.sub`, HackRF
+  `.raw`/`.iq` or a `.zip` of a repo from the browser; Cinder imports it on the
+  device and skips duplicates. ZIPs are extracted with path/size checks and
+  only supported signal suffixes are processed.
+- IQ sample-rate and centre-frequency selectors in the upload panel.
+
 ## 0.58.2 — 2026-12-10
 
 ### Fixed

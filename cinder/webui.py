@@ -33,7 +33,7 @@ import time
 import zipfile
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -43,6 +43,7 @@ from .version import __version__
 from .webterm import WebTerminal
 
 MAX_BODY = 4096
+MAX_UPLOAD = 64 * 1024 * 1024
 MODIFIERS = ("shift", "ctrl", "alt")
 # The separate DarkCard package installs darkcard-web.service on 8080.  Cinder
 # uses 8081 by default so both can run and the two pages are not confused.
@@ -512,6 +513,8 @@ class WebHandler(BaseHTTPRequestHandler):
                 except OSError:
                     pass
             return self._json(401, {"ok": False, "error": "unauthorized"})
+        if path == "/api/subghz/upload":
+            return self._upload_subghz(length)
         # Drain the body on routes that do not consume it so the HTTP/1.1
         # connection stays in sync.
         if path not in ("/api/key", "/api/terminal/input") and 0 < length <= MAX_BODY:
@@ -560,6 +563,75 @@ class WebHandler(BaseHTTPRequestHandler):
         self.server.ui.keys_sent += 1
         return self._json(200, {"ok": True, "key": event.key,
                                 "mods": [m for m in MODIFIERS if getattr(event, m)]})
+
+    def _upload_subghz(self, length: int):
+        """Import an uploaded Flipper/HackRF file or a ZIP of a repo."""
+        if length <= 0 or length > MAX_UPLOAD:
+            return self._json(413, {"ok": False, "error": "upload too large"})
+        data = self.rfile.read(length)
+        query = parse_qs(urlparse(self.path).query)
+        name = Path(query.get("name", ["upload"])[0]).name
+        suffix = Path(name).suffix.lower()
+        try:
+            sample_rate = float(query.get("rate", ["2000000"])[0])
+            freq_mhz = float(query.get("freq", ["433.92"])[0])
+        except ValueError:
+            return self._json(400, {"ok": False, "error": "bad rate/frequency"})
+        sample_rate = max(100_000.0, min(10_000_000.0, sample_rate))
+        try:
+            from .hardware import subghz as sg
+        except Exception as exc:
+            return self._json(503, {"ok": False, "error": str(exc)})
+        store = sg.CaptureStore(self.server.ui.app.paths)
+        try:
+            store._ensure()
+            counts = {"imported": 0, "duplicate": 0, "failed": 0}
+            if suffix == ".zip":
+                with tempfile.TemporaryDirectory(prefix="cinder-subghz-") as tmp:
+                    archive = Path(tmp) / "upload.zip"
+                    archive.write_bytes(data)
+                    extract = Path(tmp) / "extract"
+                    extract.mkdir()
+                    total = 0
+                    with zipfile.ZipFile(archive) as zf:
+                        for member in zf.infolist():
+                            if member.is_dir():
+                                continue
+                            if member.file_size > MAX_UPLOAD:
+                                continue
+                            total += member.file_size
+                            if total > MAX_UPLOAD * 2:
+                                break
+                            relative = Path(member.filename)
+                            if relative.is_absolute() or ".." in relative.parts:
+                                continue
+                            if relative.suffix.lower() not in (
+                                    sg._SUB_SUFFIXES + sg._IQ_SUFFIXES):
+                                continue
+                            target = extract / relative
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            with zf.open(member) as src, open(target, "wb") as dst:
+                                shutil.copyfileobj(src, dst)
+                    counts = store.import_directory(
+                        extract, sample_rate=sample_rate, freq_mhz=freq_mhz)
+            elif suffix in sg._SUB_SUFFIXES + sg._IQ_SUFFIXES:
+                with tempfile.TemporaryDirectory(prefix="cinder-subghz-") as tmp:
+                    temp_path = Path(tmp) / name
+                    temp_path.write_bytes(data)
+                    _saved, status = store.import_file(
+                        temp_path, sample_rate=sample_rate, freq_mhz=freq_mhz)
+                if status in counts:
+                    counts[status] += 1
+                else:
+                    counts["failed"] += 1
+            else:
+                return self._json(400, {"ok": False,
+                                        "error": "unsupported file type"})
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            return self._json(400, {"ok": False, "error": str(exc)[:120]})
+        except Exception as exc:
+            return self._json(500, {"ok": False, "error": str(exc)[:120]})
+        return self._json(200, {"ok": True, "name": name, **counts})
 
     def _serve_loot(self):
         try:
@@ -1383,6 +1455,32 @@ main{
       </div>
     </section>
     <section class="panel">
+      <h2>Sub-GHz import</h2>
+      <p class="note">Send Flipper <b>.sub</b>, HackRF <b>.raw/.iq</b>, or a
+        <b>.zip</b> of a repo. Files import on the device and duplicates are
+        skipped by timing fingerprint.</p>
+      <input id="sgFiles" type="file" multiple
+             accept=".sub,.raw,.iq,.bin,.complex,.zip">
+      <div class="row" style="margin-top:8px">
+        <label class="note">IQ rate
+          <select id="sgRate">
+            <option value="2000000">2 Ms/s</option>
+            <option value="1000000">1 Ms/s</option>
+            <option value="500000">0.5 Ms/s</option>
+          </select>
+        </label>
+        <label class="note">IQ MHz
+          <select id="sgFreq">
+            <option>433.92</option><option>315</option><option>433</option>
+            <option>868</option><option>915</option>
+          </select>
+        </label>
+      </div>
+      <div class="row"><button class="act" id="sgUpload" type="button">
+        UPLOAD &amp; IMPORT</button></div>
+      <p class="note" id="sgResult"></p>
+    </section>
+    <section class="panel">
       <h2>How it works</h2>
       <p class="note">The page mirrors the device Canvas and injects keys into
         the running Cinder session. Jobs, loot and radio state are shared; no
@@ -1864,6 +1962,49 @@ settingsModal.addEventListener('click', (event) => {
 });
 hueInput.addEventListener('input', () => applyShell(hueInput.value));
 applyShell(shellHue, false);
+
+async function uploadSubGhz(){
+  const input = document.getElementById('sgFiles');
+  const result = document.getElementById('sgResult');
+  const files = input.files;
+  if (!files || !files.length) {
+    result.textContent = 'Choose a .sub, .raw/.iq or .zip first.';
+    return;
+  }
+  const rate = document.getElementById('sgRate').value;
+  const freq = document.getElementById('sgFreq').value;
+  const counts = {imported:0, duplicate:0, failed:0};
+  result.textContent = 'Uploading\u2026';
+  for (const file of files) {
+    try {
+      const url = '/api/subghz/upload?name=' + encodeURIComponent(file.name) +
+                  '&rate=' + encodeURIComponent(rate) +
+                  '&freq=' + encodeURIComponent(freq);
+      const response = await fetch(url, {
+        method: 'POST', body: file,
+        headers: {'Content-Type': 'application/octet-stream'}
+      });
+      if (response.status === 401) {
+        showLock('Sign in to import files.');
+        return;
+      }
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        counts.failed += 1;
+        result.textContent = body.error || ('HTTP ' + response.status);
+        continue;
+      }
+      counts.imported += Number(body.imported || 0);
+      counts.duplicate += Number(body.duplicate || 0);
+      counts.failed += Number(body.failed || 0);
+    } catch (_) {
+      counts.failed += 1;
+    }
+  }
+  result.textContent = counts.imported + ' new \u00b7 ' +
+    counts.duplicate + ' dup \u00b7 ' + counts.failed + ' failed';
+}
+document.getElementById('sgUpload').addEventListener('click', uploadSubGhz);
 
 function boot(){
   renderKeys();
