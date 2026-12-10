@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.51.0 — 2026-12-10
+
+### Changed
+
+- **Full-screen People Radar by default.** The radar now uses a large
+  semicircular sweep across the whole panel, with room, motion, C6 vitals,
+  BLE target and AP status in the HUD. Press `f` to toggle the split telemetry
+  view.
+- Larger motion aura and sweep, a bigger pulsing target blip/trail, and a
+  target line that uses the full display width.
+- HUD spacing fixed so the bottom bar no longer clips the vitals/AP lines.
+
 ## 0.50.1 — 2026-12-10
 
 ### Fixed

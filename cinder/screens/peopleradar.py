@@ -286,6 +286,7 @@ class PeopleRadarLiveScreen(Screen):
         self.session = getattr(app, "people_radar", None)
         self._last = 0.0
         self._frame = 0
+        self.full = True
 
     def on_tick(self, now: float) -> bool:
         if self.session is None or not self.session.running:
@@ -309,14 +310,18 @@ class PeopleRadarLiveScreen(Screen):
         return True
 
     def hints(self):
-        return [("t", "Targets"), ("c", "Cal"), ("w", "Web"),
-                ("x", "Stop"), ("esc", "Back")]
+        return [("f", "Full"), ("t", "Tgt"), ("c", "Cal"),
+                ("w", "Web"), ("x", "Stop")]
 
     def on_key(self, event) -> bool:
         if self.session is None:
             return False
         if event.key == "esc":
             self.app.back()
+            return True
+        if event.key == "f":
+            self.full = not self.full
+            self.app.invalidate()
             return True
         if event.key == "t":
             self.app.push(RadarTargetsScreen(self.app))
@@ -370,10 +375,108 @@ class PeopleRadarLiveScreen(Screen):
         x0, x1 = theme.PAD, theme.WIDTH - theme.PAD
         y0, y1 = theme.TOP_H + 2, theme.CONTENT_BOTTOM - 2
         c.rect((x0, y0, x1, y1), fill=theme.BG)
-        self._header(c, snap, x0, y0, x1)
-        self._radar(c, snap, x0 + 82, y0 + 68, 54)
-        self._telemetry(c, snap, x0 + 176, y0 + 16, x1 - 4)
+        if self.full:
+            self._full(c, snap, x0, y0, x1, y1)
+        else:
+            self._header(c, snap, x0, y0, x1)
+            self._radar(c, snap, x0 + 82, y0 + 68, 54)
+            self._telemetry(c, snap, x0 + 176, y0 + 16, x1 - 4)
         draw_bottom_bar(c, self)
+
+    def _full(self, c: Canvas, snap: dict, x0: int, y0: int, x1: int,
+              y1: int) -> None:
+        cx = (x0 + x1) // 2
+        cy = y1 - 1
+        radius = min(120, (x1 - x0) // 2 - 4, y1 - y0 - 8)
+        motion = float(snap.get("motion") or 0)
+        c.text((x0, y0), "PEOPLE RADAR", 10, theme.ACCENT, bold=True)
+        room = snap.get("room") or {}
+        room_text = room.get("name") or "room unknown"
+        c.text((cx, y0), c.fit(f"{room_text} {room.get('confidence', 0):.0f}%",
+                               x1 - x0 - 150, 8), 8, theme.TEXT_DIM,
+               anchor="ma", mono=True)
+        c.text((x1, y0), "LIVE", 9, theme.ACID, anchor="ra", bold=True)
+        for ring in range(1, 7):
+            rr = radius * ring / 6.0
+            c.draw.arc((cx - rr, cy - rr, cx + rr, cy + rr), 180, 360,
+                       fill=theme.LINE_SOFT)
+        for deg in range(0, 181, 30):
+            a = math.radians(180 + deg)
+            c.line((cx, cy, cx + math.cos(a) * radius, cy + math.sin(a) * radius),
+                   fill=theme.LINE_SOFT)
+        c.line((cx, cy, cx, cy - radius), fill=theme.ACCENT_DIM)
+        for ring in (1, 3, 6):
+            rr = radius * ring / 6.0
+            c.text((cx + 3, cy - rr + 1), f"{ring}m", 8, theme.TEXT_FAINT, mono=True)
+        if motion > 5:
+            colour = theme.RED if motion > 65 else theme.AMBER
+            strength = min(1.0, motion / 100.0)
+            for index, offset in enumerate((0, 5, 10, 16)):
+                rr = max(6, radius * (0.15 + strength * 0.8) + offset)
+                dim = self._mix(theme.BG, colour, 0.18 + 0.22 * (3 - index))
+                c.draw.arc((cx - rr, cy - rr, cx + rr, cy + rr), 180, 360,
+                           fill=dim, width=2 if index == 0 else 1)
+        angle = 180 + (time.monotonic() * 70.0) % 180.0
+        for offset in range(26):
+            a = math.radians(angle - offset * 1.2)
+            if a < math.pi or a > 2 * math.pi:
+                continue
+            fade = 1.0 - offset / 26.0
+            colour = self._mix(theme.BG, theme.ACCENT, 0.08 + 0.85 * fade)
+            c.line((cx, cy, cx + math.cos(a) * radius, cy + math.sin(a) * radius),
+                   fill=colour, width=2 if offset == 0 else 1)
+        target = snap.get("selected")
+        if target and target.get("distance") is not None:
+            distance = min(float(target["distance"]), float(peopleradar.MAX_RANGE))
+            rr = radius * distance / float(peopleradar.MAX_RANGE)
+            ty = cy - rr
+            for index, old in enumerate((target.get("history") or [])[-12:-1]):
+                old_r = radius * min(float(old), float(peopleradar.MAX_RANGE)) / float(
+                    peopleradar.MAX_RANGE)
+                fade = (index + 1) / 13.0
+                c.draw.ellipse((cx - 2, cy - old_r - 2, cx + 2, cy - old_r + 2),
+                               fill=self._mix(theme.BG, theme.RED, 0.2 + 0.7 * fade))
+            c.line((cx, cy, cx, ty), fill=theme.RED, width=1)
+            pulse = 1.0 + 0.4 * math.sin(time.monotonic() * 5.5)
+            for rr2 in (6, 12, 19):
+                c.draw.ellipse((cx - rr2 * pulse, ty - rr2 * pulse,
+                                cx + rr2 * pulse, ty + rr2 * pulse),
+                               outline=theme.RED)
+            c.draw.ellipse((cx - 4, ty - 4, cx + 4, ty + 4), fill=theme.RED)
+            c.text((cx + 10, max(y0 + 34, ty - 5)), f"{distance:.1f}m", 10,
+                   theme.RED, bold=True)
+        c.rect((x0, y1 - 30, x1, y1 - 30), fill=theme.LINE_SOFT)
+        c.text((x0, y1 - 27), f"MOTION {motion:4.1f}%", 9,
+               theme.RED if motion > 65 else theme.AMBER, bold=True)
+        c.text((x0, y1 - 17), f"{snap.get('motion_label', 'STILL')} · "
+                              f"{snap.get('motion_source', 'RSSI')}", 7,
+               theme.TEXT_DIM)
+        csi_state = snap.get("csi") or {}
+        vitals = csi_state.get("vitals") or {}
+        if target and target.get("distance") is not None:
+            c.text((x1, y1 - 27), f"TARGET {float(target['distance']):.1f}m", 9,
+                   theme.RED, anchor="ra", bold=True)
+            c.text((x1, y1 - 17), f"±{target.get('uncertainty') or 0:.1f} · "
+                                  f"{target.get('zone', '')} · "
+                                  f"{target.get('trend_text', 'steady')}", 7,
+                   theme.TEXT_DIM, anchor="ra")
+        else:
+            c.text((x1, y1 - 27), "NO BLE TARGET", 9, theme.TEXT_FAINT,
+                   anchor="ra", bold=True)
+            c.text((x1, y1 - 17), "press t to lock", 7, theme.TEXT_FAINT,
+                   anchor="ra")
+        if csi_state.get("fresh"):
+            line = f"C6 {vitals.get('presence') and 'PRESENT' or 'CLEAR'}"
+            if vitals.get("breathing_bpm"):
+                line += f" · BR {vitals['breathing_bpm']:.0f}"
+            if vitals.get("heart_bpm"):
+                line += f" · HR {vitals['heart_bpm']:.0f}*"
+            c.text((x0, y1 - 8), line, 7, theme.ACCENT, mono=True)
+        else:
+            c.text((x0, y1 - 8), f"C6 OFFLINE · UDP {csi_state.get('port', 5005)}",
+                   7, theme.TEXT_FAINT, mono=True)
+        c.text((x1, y1 - 8), f"AP {snap.get('rssi') if snap.get('rssi') is not None else '--'}dBm",
+               7, theme.TEXT_FAINT, anchor="ra", mono=True)
 
     def _header(self, c: Canvas, snap: dict, x0: int, y0: int, x1: int) -> None:
         c.text((x0, y0), "PEOPLE RADAR", 10, theme.ACCENT, bold=True)
