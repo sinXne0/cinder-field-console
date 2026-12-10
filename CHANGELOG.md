@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.57.2 — 2026-12-10
+
+### Fixed
+
+- A failed CC1101 probe no longer reports `ready: True`; the session now
+  tracks its own ready flag instead of treating the version byte as success.
+  The RF switch/GDO0 pins are released back to their alternate function after
+  a probe. Probe results with the wrong cap or a missing cap show
+  `CC1101 did not answer` and leave Listen disabled.
+
 ## 0.57.1 — 2026-12-10
 
 ### Fixed

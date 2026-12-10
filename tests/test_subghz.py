@@ -77,6 +77,15 @@ def test_probe_rejects_missing_chip():
         raise AssertionError("missing chip was accepted")
 
 
+def test_session_probe_failure_is_not_ready(tmp_path):
+    session = subghz.SubGhzSession(
+        type("P", (), {"data": tmp_path})(), radio=_radio(0xFF))
+    result = session.probe()
+    assert result["ready"] is False
+    assert session.ready is False
+    assert "did not answer" in result["error"]
+
+
 def _ev1527(code: int, bits: int = 24) -> list[tuple[int, float]]:
     unit = 300.0
     out = [(1, unit), (0, 9000.0)]  # sync

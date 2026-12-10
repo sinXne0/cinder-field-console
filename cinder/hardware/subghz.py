@@ -250,6 +250,10 @@ class _Power:
             except Exception:
                 pass
             self.gpio26 = None
+        # G14/G15 are the cap's RF_SW0/GDO0, not power rails; release them.
+        if tool("pinctrl") is not None:
+            run(["pinctrl", "set", "14", "a5"], timeout=4)
+            run(["pinctrl", "set", "15", "a5"], timeout=4)
         if not keep_rails:
             if self.previous_led is not None:
                 try:
@@ -518,12 +522,13 @@ class SubGhzSession:
         self.status = "idle"
         self.error = ""
         self.latest: Capture | None = None
+        self._ready = False
         self._stop = False
         self._thread = None
 
     @property
     def ready(self) -> bool:
-        return bool(self.radio.version)
+        return self._ready
 
     def probe(self) -> dict:
         # The CC1101 and LoRa caps share one slot.  The LoRa antenna switch is
@@ -540,17 +545,24 @@ class SubGhzSession:
             pass
         try:
             self.radio.open()
+            self._ready = True
             self.status = "ready"
             self.error = ""
         except Exception as exc:
+            self._ready = False
             self.status = "unavailable"
             self.error = str(exc)
+            try:
+                self.radio.close(keep_power=True)
+            except Exception:
+                pass
         return {"ready": self.ready, "error": self.error,
-                "version": self.radio.version,
+                "version": self.radio.version if self.ready else 0,
                 "freq_mhz": self.freq_mhz}
 
     def close(self) -> None:
         self.stop()
+        self._ready = False
         try:
             self.radio.close()
         except Exception:
