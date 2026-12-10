@@ -17,6 +17,19 @@ strength, peak hold and a hotter/colder trend, plus optional Geiger clicks.
 5. **Calibrate range** at a known distance to improve the metre estimate.
 6. Press `g` (or **Geiger clicks**) to toggle the audio.
 
+## Recording privacy
+
+After you select a target, the radar hides its **SSID and BSSID**:
+
+- menu subtitle and Target detail show `target locked`
+- live screen shows `TARGET LOCKED`, `LOCKED` and `bssid hidden`
+- the selection toast says `target locked`, not the network name
+
+The **Target** picker still lists nearby networks so you can choose one; it is
+the selection screen, not the hunting screen. Turn **Hide target name** off in
+the radar menu to show names again. The global **Settings → Filming mode** also
+masks known SSIDs, IPs and MACs everywhere.
+
 ## Geiger clicks
 
 The click rate follows signal strength:
@@ -34,7 +47,7 @@ Everything is local and works with no internet connection or server:
 
 - connected AP RSSI from `iw link`
 - other APs from a passive `iw scan dump` (real dBm, no probes)
-- scan refresh through NetworkManager, falling back to `iw … scan trigger`
+- scan refresh through a direct `iw … scan trigger` (nmcli fallback)
 - audio through `aplay`
 
 The only network traffic is the Wi-Fi scan itself, which is how the radio
@@ -52,10 +65,26 @@ measures nearby APs.
 
 ## Accuracy
 
-The **peak** is the useful signal: walk until the gauge reaches its maximum,
-then search around that spot.  Distance from RSSI is an estimate; walls, bodies,
-antenna orientation and transmit power all affect it.  Calibrate at 1 m for
-better relative readings.
+The displayed strength is not a raw single-packet sample:
+
+- a 5-sample **median** removes one-packet spikes
+- a light **EMA** smooths the median without lagging a walk
+- **jitter** is the robust spread (MAD) and is shown as `±x.x dB`
+- the **peak** is a slowly falling envelope, so one spike cannot pin it
+- the **trend** is a least-squares slope over ~3 s
+
+For distance, calibrate twice:
+
+1. Stand at 1 m, choose **Calibrate range**, enter `1`.
+2. Stand at a second known distance (for example 4 m), calibrate again.
+
+Cinder then fits the path-loss exponent `n`, shown on the live screen. The
+uncertainty band comes from the measured jitter and the fitted `n` instead of a
+fixed percentage. Indoor RSSI ranging is still approximate: walls, bodies and
+antenna orientation add error that no single-antenna model can remove.
+
+The **peak** is the most reliable thing to hunt: walk until the gauge reaches
+its maximum, then search around that spot.
 
 A single antenna has no bearing. For actual direction finding you need one of:
 

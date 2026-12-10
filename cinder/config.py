@@ -94,6 +94,8 @@ class Settings:
     arasa_low_battery: int = 20
     # Wi-Fi Radar Geiger clicks; speeds up as the tracked signal strengthens.
     geiger_sound: bool = True
+    # Keep the selected SSID/BSSID off the radar screens for filming.
+    radar_hide_target: bool = True
     show_clock: bool = True
     # Mask IPv4/IPv6, MAC/BSSID, hostnames and known SSIDs for filming.
     privacy_blur: bool = False

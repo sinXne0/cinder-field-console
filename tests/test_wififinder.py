@@ -46,9 +46,42 @@ def test_simulated_signal_finder():
 
 def test_calibration_sets_range_reference():
     finder = wififinder.SignalFinder(sim=True)
-    finder.rssi = -70
+    finder.filtered = -70.0
     finder.calibrate(2.0)
     assert finder.tx_power > -80
+    assert finder.path_loss == 2.0
+    assert finder.snapshot()["cal_points"] == 1
+
+
+def test_two_point_calibration_fits_path_loss():
+    finder = wififinder.SignalFinder(sim=True)
+    finder.filtered = -40.0
+    finder.calibrate(1.0)
+    finder.filtered = -60.0
+    finder.calibrate(4.0)
+    # 20 dB over log10(4) should land near n=3.3.
+    assert 3.0 < finder.path_loss < 3.6
+    assert finder.snapshot()["cal_points"] == 2
+
+
+def test_single_packet_spike_is_filtered():
+    finder = wififinder.SignalFinder(sim=True)
+    start = time.monotonic()
+    for index in range(6):
+        finder._update(-60, start + index * 0.25)
+    finder._update(-20, start + 2.0)
+    assert finder.filtered < -55
+    assert finder.peak is not None and finder.peak < -50
+
+
+def test_trend_uses_filtered_slope():
+    finder = wififinder.SignalFinder(sim=True)
+    start = time.monotonic()
+    for index in range(8):
+        finder._update(-70 + index * 2, start + index * 0.25)
+    snap = finder.snapshot()
+    assert snap["trend"] == "hotter"
+    assert snap["slope"] > 0.5
 
 
 def test_quality_to_dbm():
@@ -99,26 +132,27 @@ def test_scan_dump_parses_real_dbm(monkeypatch):
     assert rows["aa:bb:cc:dd:ee:ff"] == ("", -73)
 
 
-def test_scan_refresh_falls_back_to_iw(monkeypatch):
+def test_scan_refresh_prefers_direct_trigger(monkeypatch):
     calls = []
-    monkeypatch.setattr(wififinder.wifi, "rescan",
-                        lambda _iface=None: (False, "NetworkManager down"))
     monkeypatch.setattr(wififinder, "run",
                         lambda argv, **_k: calls.append(list(argv)) or (0, "", ""))
-    wififinder._refresh_scan("wlan0")
+    nmcli = []
+    monkeypatch.setattr(wififinder.wifi, "rescan",
+                        lambda _iface=None: nmcli.append(True) or (True, "scan requested"))
+    ok, message = wififinder._refresh_scan("wlan0")
+    assert ok is True
+    assert message == "scan triggered"
     assert ["iw", "dev", "wlan0", "scan", "trigger"] in calls
+    assert nmcli == []
 
 
-def test_scan_refresh_uses_nmcli_when_available(monkeypatch):
+def test_scan_refresh_falls_back_to_nmcli(monkeypatch):
+    monkeypatch.setattr(wififinder, "run", lambda *_a, **_k: (1, "", "busy"))
     monkeypatch.setattr(wififinder.wifi, "rescan",
                         lambda _iface=None: (True, "scan requested"))
-    calls = []
-    monkeypatch.setattr(wififinder, "run",
-                        lambda argv, **_k: calls.append(list(argv)) or (0, "", ""))
     ok, message = wififinder._refresh_scan("wlan0")
     assert ok is True
     assert message == "scan requested"
-    assert calls == []
 
 
 def test_finder_screens_construct(tmp_path):
@@ -134,6 +168,7 @@ def test_finder_screens_construct(tmp_path):
         assert "Start hunt" in labels
         assert "Live signal" in labels
         assert "Geiger clicks" in labels
+        assert "Hide target name" in labels
         screen.session.set_target(wififinder.FinderTarget(
             "Lab", "aa:bb:cc:dd:ee:ff", "6", "WPA2"))
         screen.session.start()
@@ -159,6 +194,44 @@ def test_geiger_toggle_persists_setting(tmp_path):
         assert '"geiger_sound": false' in app.paths.settings.read_text()
         screen._toggle_sound()
         assert app.settings.geiger_sound is True
+    finally:
+        if getattr(app, "wifi_finder", None) is not None:
+            app.wifi_finder.stop()
+        app.shutdown()
+
+
+def test_target_name_is_hidden_after_selection(tmp_path, monkeypatch):
+    from cinder.ui.canvas import Canvas
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        screen = WifiFinderScreen(app)
+        app.push(screen)
+        assert app.settings.radar_hide_target is True
+        screen.session.set_target(wififinder.FinderTarget(
+            "SecretNetwork", "aa:bb:cc:dd:ee:ff", "6", "WPA2"))
+        screen.refresh()
+        text = " ".join(f"{item.label} {item.detail}" for item in screen.all_items)
+        assert "SecretNetwork" not in text
+        assert any(item.label == "Target" and "locked" in item.detail
+                   for item in screen.all_items)
+
+        seen = []
+        original = Canvas.text
+        monkeypatch.setattr(Canvas, "text",
+                            lambda self, xy, value, *a, **k: (
+                                seen.append(str(value)),
+                                original(self, xy, value, *a, **k))[1])
+        app.push(WifiFinderLiveScreen(app))
+        app.draw()
+        assert not any("SecretNetwork" in value for value in seen)
+        assert any("LOCKED" in value for value in seen)
+
+        # Turning the toggle off deliberately shows the SSID again.
+        screen._toggle_hidden()
+        assert app.settings.radar_hide_target is False
+        screen.refresh()
+        assert any("SecretNetwork" in item.detail for item in screen.all_items)
     finally:
         if getattr(app, "wifi_finder", None) is not None:
             app.wifi_finder.stop()

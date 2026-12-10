@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.55.0 — 2026-12-10
+
+### Added
+
+- **Recording-safe radar.** After target selection the Wi-Fi Radar hides the
+  target SSID and BSSID on the menu and live screens (`target locked`,
+  `bssid hidden`). The selection toast is sanitized too. **Hide target name**
+  toggles it back on; the target picker still lists networks for selection.
+
+### Changed
+
+- **More stable, better-calibrated signal math.** RSSI now uses a 5-sample
+  median plus a light EMA, reports a robust jitter band (`±x.x dB`), computes
+  the trend from a ~3 s least-squares slope, and uses a slowly falling peak
+  envelope instead of an all-time maximum. Single-packet spikes no longer move
+  the gauge or pin the peak.
+- **Two-point ranging calibration.** Calibrating at a second known distance
+  fits the path-loss exponent `n`; distance uncertainty now comes from the
+  measured jitter and fitted model rather than a fixed percentage.
+- Non-connected targets use a direct `iw scan trigger` with a slower 5 s
+  cadence, and scan dumps are cached for 1 s, so readings are fresher without
+  spawning a process four times per second.
+
 ## 0.54.0 — 2026-12-10
 
 ### Added

@@ -24,6 +24,13 @@ _HELP = [
     "Geiger clicks speed up as the signal",
     "gets stronger, so you can hunt eyes-free.",
     "",
+    "# Recording",
+    "After you pick a target, its name and",
+    "BSSID are hidden on the radar screens.",
+    "Turn **Hide target name** off to show",
+    "them again.  The target picker still",
+    "lists networks so you can choose one.",
+    "",
     "# Offline",
     "Everything is local: iw/scan dump plus",
     "aplay for the clicks.  No internet or",
@@ -31,14 +38,25 @@ _HELP = [
     "",
     "# Tips",
     "Walk slowly.  Hold the device the same",
-    "way.  Use Calibrate at a known distance",
-    "to improve the range estimate.",
+    "way.  Use Calibrate at 1m and at a",
+    "second known distance for a fitted",
+    "path-loss range estimate.",
     "",
     "# Accuracy",
     "RSSI is noisy and changes with bodies,",
     "walls and antenna orientation.  The",
     "peak is more reliable than the distance.",
 ]
+
+
+def _hide_target(app) -> bool:
+    return bool(getattr(getattr(app, "settings", None), "radar_hide_target", True))
+
+
+def _target_label(app, name: str, empty: str = "not selected") -> str:
+    if _hide_target(app):
+        return "target locked"
+    return name or empty
 
 
 class WifiFinderScreen(ListScreen):
@@ -74,12 +92,21 @@ class WifiFinderScreen(ListScreen):
         else:
             _status, detail = wififinder.capability()
         if self.session.running and target:
-            self.subtitle = (f"{target.get('ssid') or '<hidden>'} · "
+            name = _target_label(self.app, target.get("ssid") or "<hidden>")
+            self.subtitle = (f"{name} · "
                              f"{snap.get('rssi') if snap.get('rssi') is not None else '--'} dBm")
         else:
             self.subtitle = detail
+        hide = _hide_target(self.app)
+        if target and hide:
+            target_detail = f"locked · ch{target.get('channel') or '--'}"
+        else:
+            target_detail = target.get("ssid") or "not selected"
+        points = snap.get("cal_points") or 0
+        cal_detail = (f"{points} pts · n={snap.get('path_loss', 2.0):.1f}"
+                      if points else "1m ref + 2nd point")
         items = [
-            MenuItem("Target", target.get("ssid") or "not selected",
+            MenuItem("Target", target_detail,
                      status="available" if target else "unverified",
                      icon="wifi"),
             MenuItem("Start hunt" if not self.session.running else "Stop hunt",
@@ -91,7 +118,7 @@ class WifiFinderScreen(ListScreen):
                      status="available" if self.session.running else "unverified",
                      enabled=self.session.running, reason="start the hunt",
                      icon="net"),
-            MenuItem("Calibrate range", "known distance",
+            MenuItem("Calibrate range", cal_detail,
                      status="available" if snap.get("rssi") is not None else "unverified",
                      enabled=snap.get("rssi") is not None,
                      reason="start the hunt", icon="settings"),
@@ -99,6 +126,9 @@ class WifiFinderScreen(ListScreen):
                      (f"on · ~{snap.get('clicks', 0)}/min" if self.session.sound
                       else "off · silent hunt"),
                      status="available", icon="media"),
+            MenuItem("Hide target name",
+                     "on · safe to record" if hide else "off · shows SSID",
+                     status="available", icon="shield"),
             MenuItem("How it works", "RSSI, peak, offline, limits",
                      status="available", icon="help"),
         ]
@@ -126,9 +156,22 @@ class WifiFinderScreen(ListScreen):
                             self._calibrate, max_len=8)
         elif item.label == "Geiger clicks":
             self._toggle_sound()
+        elif item.label == "Hide target name":
+            self._toggle_hidden()
         elif item.label == "How it works":
             self.app.push(TextScreen(self.app, "Wi-Fi Radar help", _HELP,
                                      "Field / Radar / Help"))
+
+    def _toggle_hidden(self) -> None:
+        self.app.settings.radar_hide_target = not _hide_target(self.app)
+        try:
+            from ..config import save_settings
+            save_settings(self.app.paths, self.app.settings)
+        except Exception:
+            pass
+        self.app.toast("target names " +
+                       ("hidden" if _hide_target(self.app) else "shown"))
+        self.refresh()
 
     def _toggle_sound(self) -> None:
         enabled = not self.session.sound
@@ -154,7 +197,9 @@ class WifiFinderScreen(ListScreen):
         except (ValueError, wififinder.FinderError) as exc:
             self.app.toast(str(exc))
             return
-        self.app.toast(f"calibrated at {distance:.1f}m")
+        snap = self.session.snapshot()
+        self.app.toast(f"cal {snap['cal_points']}pt · "
+                       f"n={snap['path_loss']:.1f} · {distance:.1f}m")
         self.refresh()
 
 
@@ -205,7 +250,10 @@ class WifiFinderTargetsScreen(ListScreen):
             return
         session.set_target(wififinder.FinderTarget(
             row.ssid, row.bssid, row.channel, row.security, row.signal))
-        self.app.toast(f"target {row.ssid or row.bssid}")
+        if _hide_target(self.app):
+            self.app.toast("target locked")
+        else:
+            self.app.toast(f"target {row.ssid or row.bssid}")
         self.app.pop()
 
 
@@ -292,9 +340,10 @@ class WifiFinderLiveScreen(Screen):
         y0, y1 = theme.TOP_H + 2, theme.CONTENT_BOTTOM - 2
         c.rect((x0, y0, x1, y1), fill=theme.BG)
         target = snap.get("target") or {}
+        hide = _hide_target(self.app) and bool(target)
+        header = "TARGET LOCKED" if hide else (target.get("ssid") or "no target")
         c.text((x0, y0), "WI-FI RADAR", 10, theme.ACCENT, bold=True)
-        c.text((x0 + 90, y0), c.fit(target.get("ssid") or "no target",
-                                    x1 - x0 - 130, 8), 8, theme.TEXT_DIM)
+        c.text((x0 + 90, y0), c.fit(header, x1 - x0 - 130, 8), 8, theme.TEXT_DIM)
         c.text((x1, y0), "LIVE", 9, theme.ACID, anchor="ra", bold=True)
         c.rect((x0, y0 + 14, x1, y0 + 14), fill=theme.LINE_SOFT)
         self._gauge(c, snap, x0 + 82, y1 - 26, 52)
@@ -330,13 +379,15 @@ class WifiFinderLiveScreen(Screen):
     def _telemetry(self, c: Canvas, snap: dict, x: int, y: int, right: int,
                    bottom: int) -> None:
         target = snap.get("target") or {}
+        hide = _hide_target(self.app) and bool(target)
+        name = "LOCKED" if hide else (target.get("ssid") or "no target")
+        bssid = "bssid hidden" if hide else (target.get("bssid") or "no BSSID")
         c.text((x, y), "TARGET", 8, theme.TEXT_FAINT, bold=True)
-        c.text((x, y + 10), c.fit(target.get("ssid") or "no target",
-                                  right - x, 10), 10, theme.TEXT, bold=True)
-        c.text((x, y + 24), c.fit(target.get("bssid") or "no BSSID",
-                                  right - x, 7), 7, theme.TEXT_FAINT, mono=True)
+        c.text((x, y + 10), c.fit(name, right - x, 10), 10, theme.TEXT, bold=True)
+        c.text((x, y + 24), c.fit(bssid, right - x, 7), 7, theme.TEXT_FAINT, mono=True)
         c.text((x, y + 34), f"ch {target.get('channel') or '--'} · "
-                            f"{target.get('security') or '--'}", 7,
+                            f"{target.get('security') or '--'} · "
+                            f"n{snap.get('path_loss', 2.0):.1f}", 7,
                theme.TEXT_FAINT)
         trend = snap.get("trend", "steady")
         colour = theme.ACID if trend == "hotter" else theme.RED if trend == "colder" else theme.TEXT_DIM
@@ -344,8 +395,10 @@ class WifiFinderLiveScreen(Screen):
         c.text((x, y + 62), f"PEAK {snap.get('peak') if snap.get('peak') is not None else '--'} dBm",
                7, theme.TEXT_FAINT, mono=True)
         uncertainty = snap.get("uncertainty")
-        c.text((x, y + 72), f"±{uncertainty:.1f}m" if uncertainty is not None else "±--",
-               7, theme.TEXT_FAINT, mono=True)
+        jitter = snap.get("jitter")
+        band = (f"±{uncertainty:.1f}m · ±{jitter:.1f}dB"
+                if uncertainty is not None else "±--")
+        c.text((x, y + 72), band, 7, theme.TEXT_FAINT, mono=True)
         if snap.get("sound"):
             rate = snap.get("clicks", 0)
             colour = theme.ACID if snap.get("geiger_running") else theme.AMBER
