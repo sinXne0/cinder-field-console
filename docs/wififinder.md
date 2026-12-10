@@ -24,8 +24,10 @@ hunt instead of invented coordinates.
 - RSSI history sparkline
 - `HOTTER` / `COLDER` / `STEADY` trend
 
-The current AP is sampled from `iw link` at high rate. Other APs use the normal
-scan cache and a rescan roughly every 1.5 seconds.
+The current AP is sampled from `iw link` at high rate. Other APs are read from
+`iw scan dump`, which reports real dBm without transmitting; it is refreshed
+roughly every 1.5 seconds. NetworkManager's 0-100 quality figure is only a last
+resort and is converted to approximate dBm.
 
 ## Accuracy
 

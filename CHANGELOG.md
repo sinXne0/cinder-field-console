@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.53.2 — 2026-12-10
+
+### Changed
+
+- **Wi-Fi Finder uses `iw scan dump` for other APs.** A passive scan dump
+  reports real dBm without sending probes, so non-connected targets track a
+  true signal level instead of NetworkManager's saturating quality percent.
+  The quality conversion remains as a last-resort fallback.
+
 ## 0.53.1 — 2026-12-10
 
 ### Fixed

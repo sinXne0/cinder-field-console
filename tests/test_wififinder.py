@@ -59,12 +59,33 @@ def test_scan_cache_rows_are_converted_to_dbm(monkeypatch):
         signal = 50  # percent quality, not dBm
 
     monkeypatch.setattr(wififinder, "_link_signal", lambda _iface: (None, ""))
+    monkeypatch.setattr(wififinder, "_scan_dump", lambda _iface: {})
     monkeypatch.setattr(wififinder.wifi, "cached_networks",
                         lambda _iface=None: [Row()])
     monkeypatch.setattr(wififinder.wifi, "rescan", lambda _iface=None: (True, ""))
     finder._sample()
     # 50% quality == -60 dBm, never the raw 50.
     assert finder.rssi == -60
+
+
+def test_scan_dump_parses_real_dbm(monkeypatch):
+    dump = (
+        "BSS 6c:4b:b4:fb:cf:34(on wlan0) -- associated\n"
+        "\tsignal: -49.00 dBm\n"
+        "\tSSID: Home\n"
+        "BSS 6c:4b:b4:fb:cf:35(on wlan0)\n"
+        "\tsignal: -51.00 dBm\n"
+        "\tSSID: Guest\n"
+        "BSS aa:bb:cc:dd:ee:ff(on wlan0)\n"
+        "\tsignal: -73.00 dBm\n"
+        "\tSSID: \n"
+    )
+    monkeypatch.setattr(wififinder, "run",
+                        lambda *_a, **_k: (0, dump, ""))
+    rows = wififinder._scan_dump("wlan0")
+    assert rows["6c:4b:b4:fb:cf:35"] == ("Guest", -51)
+    assert rows["6c:4b:b4:fb:cf:34"] == ("Home", -49)
+    assert rows["aa:bb:cc:dd:ee:ff"] == ("", -73)
 
 
 def test_finder_screens_construct(tmp_path):

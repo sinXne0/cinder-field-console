@@ -22,6 +22,9 @@ from .capability import run
 
 SIGNAL_RE = re.compile(r"signal:\s*(-?\d+)\s*dBm", re.I)
 BSSID_RE = re.compile(r"Connected to\s+([0-9a-f:]{17})", re.I)
+DUMP_BSS_RE = re.compile(r"^BSS\s+([0-9a-fA-F:]{17})")
+DUMP_SIGNAL_RE = re.compile(r"signal:\s*(-?\d+(?:\.\d+)?)\s*dBm")
+DUMP_SSID_RE = re.compile(r"SSID:\s*(.*)$")
 
 
 class FinderError(RuntimeError):
@@ -58,6 +61,43 @@ def _link_signal(iface: str) -> tuple[int | None, str]:
     bssid = BSSID_RE.search(out)
     return (int(signal.group(1)) if signal else None,
             bssid.group(1).lower() if bssid else "")
+
+
+def _scan_dump(iface: str) -> dict[str, tuple[str, int]]:
+    """Parse ``iw dev <iface> scan dump`` into BSSID -> (SSID, dBm).
+
+    A scan dump is passive: it reads the driver's last scan instead of sending
+    probe requests.  It reports real dBm, unlike NetworkManager's 0-100
+    quality percentage.
+    """
+    rc, out, _ = run(["iw", "dev", iface, "scan", "dump"], timeout=6)
+    if rc != 0:
+        return {}
+    found: dict[str, tuple[str, int]] = {}
+    bssid = ""
+    ssid = ""
+    dbm: int | None = None
+    for line in out.splitlines():
+        header = DUMP_BSS_RE.match(line.strip())
+        if header:
+            if bssid and dbm is not None:
+                found[bssid] = (ssid, dbm)
+            bssid = header.group(1).lower()
+            ssid = ""
+            dbm = None
+            continue
+        if not bssid:
+            continue
+        signal = DUMP_SIGNAL_RE.search(line)
+        if signal:
+            dbm = int(round(float(signal.group(1))))
+            continue
+        name = DUMP_SSID_RE.search(line)
+        if name:
+            ssid = name.group(1).strip()
+    if bssid and dbm is not None:
+        found[bssid] = (ssid, dbm)
+    return found
 
 
 def dbm_from_quality(percent: float) -> int:
@@ -191,13 +231,27 @@ class SignalFinder:
                 not target.bssid or target.bssid.lower() == link_bssid):
             self._update(link_rssi, now)
             return
-        # Otherwise use the normal scan cache.  Rescan at most every 1.5s.
+        # Otherwise read the driver's last scan, which reports real dBm and
+        # does not transmit.  Refresh it at most every 1.5s.
         if now - self._last > 1.5:
             self._last = now
             try:
                 wifi.rescan(self.iface)
             except Exception:
                 pass
+        try:
+            dump = _scan_dump(self.iface)
+        except Exception:
+            dump = {}
+        for bssid, (ssid, dbm) in dump.items():
+            if target.bssid:
+                if bssid != target.bssid.lower():
+                    continue
+            elif ssid != target.ssid:
+                continue
+            self._update(dbm, now)
+            return
+        # Last resort: NetworkManager's cache, which only has quality percent.
         try:
             rows = wifi.cached_networks(self.iface)
         except Exception as exc:
