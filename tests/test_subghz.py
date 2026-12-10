@@ -495,22 +495,24 @@ def test_start_listen_positive_duration_is_bounded(tmp_path):
         session.stop()
 
 
-def test_stable_burst_filters_noise_and_accepts_repeats():
+def test_stable_burst_rejects_noise_and_requires_repeats():
     short = subghz.Capture(freq_mhz=433, bits=7, code="1",
                            protocol="PWM7",
                            durations_us=[(1, 300.0), (0, 600.0)] * 8)
-    assert not subghz._stable_burst(short, [])
+    assert not subghz._stable_burst(short, [subghz._burst_signature(short)] * 5)
 
     decoded = subghz.Capture(freq_mhz=433, bits=24, code="123456",
                              protocol="EV1527",
                              durations_us=_ev1527(0x123456))
-    assert subghz._stable_burst(decoded, [])
+    assert not subghz._stable_burst(decoded, [])
+    assert subghz._stable_burst(decoded, [subghz._burst_signature(decoded)])
 
     raw = subghz.Capture(freq_mhz=433, durations_us=_ev1527(0x0F0F0F))
-    assert not subghz._stable_burst(raw, [])
-    assert subghz._stable_burst(raw, [subghz._burst_signature(raw)])
-    # The signature tolerates sub-millisecond timing jitter.
+    raw_sig = subghz._burst_signature(raw)
+    assert not subghz._stable_burst(raw, [raw_sig])
+    assert subghz._stable_burst(raw, [raw_sig, raw_sig])
+
+    # Sub-millisecond timing jitter still matches the same remote frame.
     jittered = subghz.Capture(freq_mhz=433, durations_us=[
-        (level, duration + 40.0) for level, duration in raw.durations_us])
-    assert subghz._stable_burst(
-        jittered, [subghz._burst_signature(raw)])
+        (level, duration + 10.0) for level, duration in raw.durations_us])
+    assert subghz._stable_burst(jittered, [raw_sig, raw_sig])

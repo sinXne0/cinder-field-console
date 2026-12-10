@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.59.16 — 2026-12-10
+
+### Noise rejection
+
+- A frame is now shown only after it repeats: a decoded code twice, a raw
+  pulse train three times. Sub-8-bit decodes are rejected outright.
+- This stops ambient noise from cycling the FORMAT chip through random PWM
+  protocols while listening.
+- The screen now asks the operator to hold the remote, matching how real OOK
+  remotes repeat their frame.
+- The live trace keeps the coarse 25/50/100/200/500 ms timebase from 0.59.15.
+
 ## 0.59.15 — 2026-12-10
 
 ### Stable Sub-GHz capture

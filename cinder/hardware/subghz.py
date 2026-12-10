@@ -58,8 +58,6 @@ MAX_DURATIONS = 4000
 # length) or when the same fingerprint repeats. Ambient noise otherwise made
 # the format chip cycle through PWM3/PWM5/PWM7 several times per second.
 DISPLAY_MIN_BITS = 10
-DISPLAY_MIN_EDGES = 20
-DISPLAY_MIN_LENGTH_US = 8000
 DISPLAY_DWELL_S = 0.7
 RECENT_BURSTS = 12
 MAX_TX_SECONDS = 5.0
@@ -1021,30 +1019,36 @@ class _ListenThread:
                 pass
 
 
-def _burst_signature(capture: Capture) -> tuple[int, float, int]:
+def _burst_signature(capture: Capture) -> tuple:
     """Identity for repeat detection before timing jitter is applied."""
-    return (capture.edges, capture.length_us, capture.bits)
+    return (capture.edges, capture.length_us, capture.bits,
+            capture.protocol, capture.code)
 
 
 def _same_frame(first: tuple, second: tuple) -> bool:
-    if first[0] != second[0] or first[2] != second[2]:
+    if (first[0] != second[0] or first[2] != second[2]
+            or first[3] != second[3] or first[4] != second[4]):
         return False
-    tolerance = max(2000.0, first[1] * 0.05, second[1] * 0.05)
+    tolerance = max(500.0, first[1] * 0.02, second[1] * 0.02)
     return abs(first[1] - second[1]) <= tolerance
 
 
 def _stable_burst(capture: Capture, recent: list[tuple]) -> bool:
-    """Return True when a burst is worth showing on the live screen."""
-    if (capture.bits >= DISPLAY_MIN_BITS
-            and capture.edges >= DISPLAY_MIN_EDGES
-            and capture.length_us >= DISPLAY_MIN_LENGTH_US):
-        return True
-    # Raw signals without a decoder still count when the same frame repeats;
-    # random noise almost never produces the same edge/length signature twice.
+    """Return True when a burst repeats like a real remote frame.
+
+    Random noise does not transmit the same code and pulse train three times
+    in a row, so requiring repeats keeps bogus formats off the screen.  A
+    decoded frame with a code needs two sightings; a raw frame needs three.
+    """
     if capture.edges < 12:
         return False
+    if capture.bits and capture.bits < 8:
+        return False
     signature = _burst_signature(capture)
-    return any(_same_frame(signature, other) for other in recent)
+    matches = sum(1 for other in recent if _same_frame(signature, other))
+    if capture.bits >= DISPLAY_MIN_BITS and capture.code:
+        return matches >= 1
+    return matches >= 2
 
 
 def _make_capture(session: SubGhzSession,

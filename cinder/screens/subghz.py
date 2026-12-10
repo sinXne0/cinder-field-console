@@ -149,7 +149,7 @@ class SubGhzScreen(ListScreen):
 class SubGhzListenScreen(Screen):
     title = "Sub-GHz capture"
     breadcrumb = "Field / Sub-GHz / Listen"
-    subtitle = "Press the remote once while listening."
+    subtitle = "Press and hold the remote while listening."
     arrow_aliases = False
 
     def __init__(self, app):
@@ -317,7 +317,7 @@ class SubGhzListenScreen(Screen):
             c.text((dx, mid + 1), c.fit(detail, x1 - dx - 92, 8),
                    8, theme.RED if snap["error"] else theme.TEXT_DIM,
                    anchor="lm")
-        hint = ("remote once" if snap["status"] == "listening" else
+        hint = ("hold remote" if snap["status"] == "listening" else
                 "s save · r again" if edges else "r again")
         c.text((x1, mid + 1), hint, 7, theme.TEXT_FAINT, anchor="rm")
         bar_y = theme.CONTENT_BOTTOM - 3
