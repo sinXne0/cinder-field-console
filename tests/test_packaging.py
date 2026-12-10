@@ -117,3 +117,11 @@ def test_first_boot_setup_is_packaged():
     assert "Cinder-Setup" in body
     assert "192.168.4.1" in body
 
+
+
+def test_cyd_mirror_tools_are_packaged():
+    """The base image enables cinder-cyd units; their scripts must ship."""
+    for name in ("cyd_mirror_server.py", "cyd_usb_server.py"):
+        path = ROOT / "tools" / name
+        assert path.is_file(), f"missing mirror tool: {name}"
+        assert path.stat().st_mode & 0o111, f"mirror tool not executable: {name}"

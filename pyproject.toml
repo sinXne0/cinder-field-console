@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cinder-field-console"
-version = "0.56.2"
+version = "0.56.3"
 description = "Independent keyboard-first field console for the M5Stack CardputerZero"
 readme = "README.md"
 requires-python = ">=3.9"

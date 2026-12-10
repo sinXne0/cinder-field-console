@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.56.3 — 2026-12-10
+
+### Fixed
+
+- **Restored the CYD mirror tools.** `cinder-cyd.service` and
+  `cinder-cyd-usb.service` are enabled in the base image, but the source
+  release had dropped `tools/cyd_mirror_server.py` and
+  `tools/cyd_usb_server.py`, so both units failed and restarted every 3 s.
+  The tools are packaged again. No user data is touched.
+
 ## 0.56.2 — 2026-12-10
 
 ### Changed
