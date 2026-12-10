@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..config import Paths
-from . import bluetooth, wifi
+from . import bluetooth, csi, rooms, wifi
 from .capability import run, tool
 
 DEFAULT_TX = -59.0
@@ -138,6 +138,11 @@ class PeopleRadar:
         self._started = 0.0
         self.dashboard: RadarDashboard | None = None
         self.dashboard_error = ""
+        self.csi = csi.CsiListener()
+        self.rooms = rooms.RoomBook(paths)
+        self.room: dict = {}
+        self.motion_source = "RSSI"
+        self._room_thread: threading.Thread | None = None
         self._load_calibration()
 
     @property
@@ -226,6 +231,7 @@ class PeopleRadar:
         except OSError as exc:
             self.dashboard_error = str(exc)
             self.dashboard = None
+        self.csi.start()
         self._thread = threading.Thread(target=self._loop, name="cinder-radar",
                                         daemon=True)
         self._thread.start()
@@ -234,6 +240,13 @@ class PeopleRadar:
                                                 name="cinder-radar-ble",
                                                 daemon=True)
             self._ble_thread.start()
+            self._room_thread = threading.Thread(target=self._room_loop,
+                                                 name="cinder-radar-room",
+                                                 daemon=True)
+            self._room_thread.start()
+        else:
+            self.room = {"name": "Simulated Lab", "confidence": 92.0,
+                         "common_aps": 4, "aps": [], "profiles": ["Simulated Lab"]}
 
     def stop(self) -> None:
         self._stop.set()
@@ -246,6 +259,10 @@ class PeopleRadar:
         if self.dashboard is not None:
             self.dashboard.stop()
             self.dashboard = None
+        self.csi.stop()
+        if self._room_thread is not None:
+            self._room_thread.join(timeout=3)
+            self._room_thread = None
         self.status = "idle"
         self.presence = False
         self.motion = 0.0
@@ -308,7 +325,10 @@ class PeopleRadar:
             "ap_distance": round(self.ap_distance, 2) if self.ap_distance else None,
             "motion": round(self.motion, 1),
             "motion_label": self.motion_label,
+            "motion_source": self.motion_source,
             "presence": self.presence,
+            "csi": self.csi.snapshot(),
+            "room": self.room,
             "quality": self.quality,
             "baseline": round(self.baseline, 2),
             "diff_baseline": round(self.diff_baseline, 2),
@@ -344,6 +364,14 @@ class PeopleRadar:
             self._scan()
             self._stop.wait(0.2)
 
+    def _room_loop(self) -> None:
+        while not self._stop.is_set():
+            rows = self.rooms.aps()
+            snapshot = self.rooms.snapshot(rows)
+            with self._lock:
+                self.room = snapshot
+            self._stop.wait(8.0)
+
     def _sample(self) -> None:
         rssi = _read_rssi(self.iface)
         now = time.monotonic()
@@ -378,9 +406,19 @@ class PeopleRadar:
                     self.baseline = self.baseline * 0.98 + spread * 0.02
                     self.diff_baseline = (self.diff_baseline * 0.98 +
                                           movement * 0.02)
+            csi_snapshot = self.csi.snapshot()
+            csi_presence = False
+            if csi_snapshot.get("fresh"):
+                csi_motion = float(csi_snapshot.get("motion") or 0)
+                self.motion = max(self.motion, csi_motion)
+                vitals = csi_snapshot.get("vitals") or {}
+                csi_presence = bool(vitals.get("presence"))
+                self.motion_source = "CSI+RSSI"
+            else:
+                self.motion_source = "RSSI"
             self.motion_label = ("STILL" if self.motion < 8 else
                                  "MOTION" if self.motion < 45 else "ACTIVE")
-            self.presence = self.motion >= 24.0
+            self.presence = csi_presence or self.motion >= 24.0
             self.quality = max(0, min(100, int((rssi + 90) * 2.2)))
             self.motion_history.append((now, self.motion, rssi))
 
@@ -436,6 +474,9 @@ class PeopleRadar:
                 self.ap_distance = estimate_distance(rssi, DEFAULT_TX)
                 self.motion = motion
                 self.presence = motion >= 24
+                self.motion_label = ("STILL" if motion < 8 else
+                                     "MOTION" if motion < 45 else "ACTIVE")
+                self.motion_source = "CSI+RSSI"
                 self.motion_history.append((now, motion, rssi))
                 if "SIM:PHONE" not in self.targets:
                     self.targets["SIM:PHONE"] = Target(
@@ -572,9 +613,11 @@ margin-top:18px}.sub{color:var(--dim)}
 <aside><div class="label">MOTION</div><div class="metric" id="motion">0%</div>
 <div class="bar"><i id="motionbar" style="width:0%"></i></div>
 <div class="sub" id="presence">STILL</div>
+<div class="label">ROOM</div><div class="sub" id="room">unlabeled</div>
 <div class="label">RANGE TARGET</div>
 <div class="metric" id="distance">--</div>
 <div class="sub" id="target">no BLE target · press t on device</div>
+<div class="label">C6 VITALS</div><div class="sub" id="vitals">no packets</div>
 <div class="label">DETAIL</div><div class="sub" id="detail">waiting</div>
 <div class="label">MOTION HISTORY</div><canvas id="spark" width="250" height="70"></canvas>
 <div class="label">NOTE</div><div class="sub">Range-only target: one antenna
@@ -595,7 +638,13 @@ async function tick(){
   document.getElementById('iface').textContent=state.iface||'';
   document.getElementById('motion').textContent=state.motion.toFixed(1)+'%';
   document.getElementById('motionbar').style.width=Math.min(100,state.motion)+'%';
-  document.getElementById('presence').textContent=(state.motion_label||'STILL')+' · quality '+state.quality+'%';
+  document.getElementById('presence').textContent=(state.motion_label||'STILL')+' · quality '+state.quality+'% · '+(state.motion_source||'RSSI');
+  const room=state.room||{};
+  document.getElementById('room').textContent=room.name?(room.name+' · '+room.confidence+'%'):'unlabeled';
+  const v=(state.csi&&state.csi.vitals)||{};
+  document.getElementById('vitals').textContent=(state.csi&&state.csi.fresh)?
+    ('BR '+(v.breathing_bpm??'--')+' · HR '+(v.heart_bpm??'--')+' · '+(v.presence?'present':'clear')):
+    'no packets · UDP '+(state.csi?state.csi.port:'5005');
   const t=state.selected;
   document.getElementById('distance').textContent=t&&t.distance!=null?t.distance.toFixed(1)+'m':'--';
   document.getElementById('target').textContent=t?t.name+' · '+(t.rssi??'--')+' dBm · ±'+((t.uncertainty??0).toFixed(1))+'m · '+(t.zone||'')+' · '+(t.trend_text||''):'no BLE target · press t on device';

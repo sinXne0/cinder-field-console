@@ -54,6 +54,28 @@ _START_TEXT = (
 )
 
 
+def _vitals_summary(snap: dict) -> str:
+    csi_state = snap.get("csi") or {}
+    vitals = csi_state.get("vitals") or {}
+    if not csi_state.get("fresh"):
+        return "no C6 packets"
+    bits = []
+    if vitals.get("breathing_bpm"):
+        bits.append(f"BR {vitals['breathing_bpm']:.0f}")
+    if vitals.get("heart_bpm"):
+        bits.append(f"HR {vitals['heart_bpm']:.0f}")
+    if vitals.get("presence"):
+        bits.append("present")
+    return " · ".join(bits) or "C6 fresh"
+
+
+def _room_summary(snap: dict) -> str:
+    room = snap.get("room") or {}
+    if room.get("name"):
+        return f"{room['name']} · {room.get('confidence', 0):.0f}%"
+    return f"{len(room.get('aps') or [])} APs · unlabeled"
+
+
 class PeopleRadarScreen(ListScreen):
     title = "People Radar"
     breadcrumb = "Field / Radar"
@@ -117,6 +139,14 @@ class PeopleRadarScreen(ListScreen):
                      status="available" if target else "unverified",
                      enabled=bool(target), reason="select a BLE target first",
                      icon="settings"),
+            MenuItem("C6 vitals", _vitals_summary(snap),
+                     status="available" if snap.get("csi", {}).get("fresh") else "unverified",
+                     enabled=self.session.running,
+                     reason="start the radar", icon="bt"),
+            MenuItem("Room / APs", _room_summary(snap),
+                     status="available" if snap.get("room", {}).get("name") else "unverified",
+                     enabled=self.session.running,
+                     reason="start the radar", icon="wifi"),
             MenuItem("Web radar", snap["dashboard"] or "starts with the radar",
                      status="available" if snap["dashboard"] else "unverified",
                      enabled=bool(snap["dashboard"]),
@@ -141,6 +171,10 @@ class PeopleRadarScreen(ListScreen):
             self.app.push(RadarTargetsScreen(self.app))
         elif item.label == "Calibrate range":
             self._calibrate()
+        elif item.label == "C6 vitals":
+            self.app.push(RadarVitalsScreen(self.app))
+        elif item.label == "Room / APs":
+            self.app.push(RadarRoomScreen(self.app))
         elif item.label == "Web radar":
             snap = self.session.snapshot()
             self.app.push(TextScreen(self.app, "Radar web view", [
@@ -259,6 +293,18 @@ class PeopleRadarLiveScreen(Screen):
             return False
         self._last = now
         self._frame += 1
+        snap = self.session.snapshot()
+        room = (snap.get("room") or {}).get("name") or "room unknown"
+        csi_state = snap.get("csi") or {}
+        vitals = csi_state.get("vitals") or {}
+        bits = [room, snap.get("motion_source", "RSSI")]
+        if csi_state.get("fresh"):
+            bits.append("C6")
+            if vitals.get("breathing_bpm"):
+                bits.append(f"BR {vitals['breathing_bpm']:.0f}")
+            if vitals.get("heart_bpm"):
+                bits.append(f"HR {vitals['heart_bpm']:.0f}")
+        self.subtitle = " · ".join(bits)
         return True
 
     def hints(self):
@@ -425,3 +471,105 @@ class PeopleRadarLiveScreen(Screen):
             height = int(min(16, max(1, value / 100 * 16)))
             xx = int(x + index * step)
             c.line((xx, base - height, xx, base), fill=theme.ACCENT_DIM)
+
+
+class RadarVitalsScreen(TextScreen):
+    def __init__(self, app):
+        session = getattr(app, "people_radar", None)
+        snap = session.snapshot() if session is not None else {}
+        csi_state = snap.get("csi") or {}
+        vitals = csi_state.get("vitals") or {}
+        lines = [
+            "# ESP32-C6 CSI / vitals",
+            f"port        UDP {csi_state.get('port', 5005)}",
+            f"running     {csi_state.get('running')}",
+            f"fresh       {csi_state.get('fresh')}",
+            f"vitals pkt  {csi_state.get('vitals_packets', 0)}",
+            f"CSI pkt     {csi_state.get('csi_packets', 0)}",
+            f"node        {vitals.get('node', '-')}",
+            f"presence    {vitals.get('presence', '-')}",
+            f"motion      {vitals.get('motion', '-')}",
+            f"persons     {vitals.get('persons', '-')}",
+            f"breathing   {vitals.get('breathing_bpm') or '-'} BPM",
+            f"heart       {vitals.get('heart_bpm') or '-'} BPM",
+            f"RSSI        {vitals.get('rssi', '-')} dBm",
+            "",
+            "Heart-rate and breathing values are experimental,",
+            "not a medical measurement. Keep the subject still",
+            "and validate against a reference device.",
+        ]
+        super().__init__(app, "C6 vitals", lines, "Field / Radar / Vitals")
+
+
+class RadarRoomScreen(ListScreen):
+    title = "Room / APs"
+    breadcrumb = "Field / Radar / Room"
+    subtitle = "Wi-Fi AP fingerprint labels the sensor's room."
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        session = getattr(self.app, "people_radar", None)
+        room = session.snapshot().get("room") if session is not None else {}
+        room = room or {}
+        items = [
+            MenuItem("Current room", room.get("name") or "unlabeled",
+                     status="available" if room.get("name") else "unverified",
+                     icon="net"),
+            MenuItem("Learn this room", "save the current AP fingerprint",
+                     status="available" if room.get("aps") else "unverified",
+                     enabled=bool(room.get("aps")), reason="run a Wi-Fi scan first",
+                     icon="wifi"),
+            MenuItem("AP list", f"{len(room.get('aps') or [])} visible",
+                     status="available", icon="wifi"),
+            MenuItem("Profiles", f"{len(room.get('profiles') or [])} saved",
+                     status="available", icon="logs"),
+        ]
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        session = getattr(self.app, "people_radar", None)
+        if session is None:
+            return
+        if item.label == "Learn this room":
+            self.app.prompt("Learn room", "Room name", "", self._learn, max_len=40)
+        elif item.label == "AP list":
+            room = session.snapshot().get("room") or {}
+            rows = room.get("aps") or []
+            lines = ["# visible APs"] + [
+                f"{row['signal']:>3}%  ch{row['channel']:<3} {row['security']:<6} "
+                f"{row['ssid']}  {row['bssid']}" for row in rows
+            ] if rows else ["No APs in the cache. Run a Wi-Fi scan first."]
+            self.app.push(TextScreen(self.app, "Room APs", lines,
+                                     "Field / Radar / Room"))
+        elif item.label == "Profiles":
+            room = session.snapshot().get("room") or {}
+            names = room.get("profiles") or []
+            self.app.push(TextScreen(self.app, "Room profiles",
+                                     ["# saved rooms"] + (names or ["none"]),
+                                     "Field / Radar / Room"))
+        elif item.label == "Current room":
+            room = session.snapshot().get("room") or {}
+            self.app.push(TextScreen(self.app, "Current room", [
+                f"room        {room.get('name') or 'unlabeled'}",
+                f"confidence  {room.get('confidence', 0):.0f}%",
+                f"common APs  {room.get('common_aps', 0)}",
+                f"visible APs {len(room.get('aps') or [])}",
+                "",
+                "A room profile labels the sensor location;",
+                "it does not locate a person by itself.",
+            ], "Field / Radar / Room"))
+
+    def _learn(self, name: str) -> None:
+        session = getattr(self.app, "people_radar", None)
+        if session is None:
+            return
+        rows = session.rooms.aps()
+        count = session.rooms.learn(name, rows)
+        if not count:
+            self.app.toast("no APs; run a Wi-Fi scan first")
+            return
+        session.room = session.rooms.snapshot(rows)
+        self.app.toast(f"saved {name} ({count} APs)")
+        self.refresh()

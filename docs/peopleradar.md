@@ -55,6 +55,42 @@ room. The display includes an uncertainty of roughly ±0.4–1m depending on ran
 The radar also shows a **zone** (`near`, `room`, `far`) and a **trend**
 (`closing`, `leaving`, `steady`) from the recent range history.
 
+## ESP32-C6 CSI and vitals
+
+Cinder can listen for an ESP32-C6 running RuView CSI firmware. The C6 sends
+UDP packets to the CardputerZero on port **5005**:
+
+- `0xC5110002` — vitals: presence, breathing, heart rate, motion, persons, RSSI
+- `0xC5110001` — CSI frames: count, RSSI, channel and sequence metadata
+
+Cinder fuses fresh C6 vitals into the radar:
+
+- presence
+- motion score
+- breathing BPM
+- heart-rate BPM
+- C6 packet rate and last-seen time
+
+The C6 needs the same Wi-Fi network as the CardputerZero and the CardputerZero's
+Wi-Fi IP as its target. USB provides power and the C6 console; the sensing data
+travels over UDP.
+
+Heart rate and breathing are **experimental**, not medical measurements. Keep
+the subject still and validate against a reference device.
+
+## Room / AP location
+
+**Room / APs** learns a fingerprint from the Wi-Fi APs visible to Cinder. A
+profile is a BSSID → RSSI vector. Matching returns:
+
+- room name
+- confidence
+- number of matching APs
+- full AP list with SSID, BSSID, channel and security
+
+This labels **where the sensor is**, not where a person is. It gives the People
+Radar a room/zone context; it is not X/Y tracking.
+
 ## What it can and cannot do
 
 Can:
@@ -71,6 +107,7 @@ Cannot:
 - reliably detect a person sitting completely still
 - distinguish a person from a fan, curtain, pet or moving object
 - replace a 24GHz/60GHz mmWave radar for precise tracking
+- locate a person from heartbeat; vitals are presence evidence, not coordinates
 
 ## Motion algorithm
 

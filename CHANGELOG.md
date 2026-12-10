@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.49.0 — 2026-12-10
+
+### Added
+
+- **ESP32-C6 CSI/vitals backend.** Cinder listens on UDP `:5005` for RuView
+  packets. Vitals provide presence, motion, breathing BPM and experimental heart
+  rate; CSI packets provide rate, RSSI and channel metadata. Fresh C6 data is
+  fused with the Wi-Fi motion field.
+- **Room / AP fingerprinting.** Learn a room from the visible BSSID/RSSI vector,
+  then show the best-matching room, confidence and AP list. This labels the
+  sensor's location; it is not person X/Y.
+- **C6 vitals screen** and a room/AP screen, plus C6 room/vitals panels on the
+  web radar.
+
 ## 0.48.0 — 2026-12-10
 
 ### Added
