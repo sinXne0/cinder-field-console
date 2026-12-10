@@ -47,7 +47,7 @@ TREND_DB_PER_SEC = 0.55
 #: packet cannot pin the "best spot" forever.
 PEAK_DECAY_DB_PER_SEC = 0.25
 #: Freshness: non-connected targets need an active scan, but not too often.
-SCAN_INTERVAL = 5.0
+SCAN_INTERVAL = 3.0
 DUMP_INTERVAL = 1.0
 
 
@@ -172,11 +172,15 @@ def _median(values) -> float:
     return float(statistics.median(values)) if values else 0.0
 
 
-def _mad(values) -> float:
-    if not values:
+def _spread(values) -> float:
+    """Robust-ish spread for the uncertainty band, with a small floor."""
+    if len(values) < 3:
         return 0.0
-    centre = statistics.median(values)
-    return 1.4826 * statistics.median(abs(value - centre) for value in values)
+    try:
+        deviation = statistics.pstdev(values)
+    except statistics.StatisticsError:
+        return 0.0
+    return max(0.3, min(8.0, deviation))
 
 
 class SignalFinder:
@@ -433,7 +437,7 @@ class SignalFinder:
         self.samples.append((now, self.rssi))
         window = [row[1] for row in list(self.samples)[-MEDIAN_WINDOW:]]
         median = _median(window)
-        self.jitter = _mad(window)
+        self.jitter = _spread([row[1] for row in list(self.samples)[-9:]])
         if self.filtered is None:
             self.filtered = float(median)
         else:

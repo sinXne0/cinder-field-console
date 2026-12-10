@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.55.1 — 2026-12-10
+
+### Fixed
+
+- **Jitter band no longer reads 0.0 dB** on stable integer RSSI samples. It now
+  uses the standard deviation of the recent window with a 0.3 dB floor, so the
+  distance uncertainty is honest.
+
+### Changed
+
+- Non-connected targets refresh on a 3 s scan cadence (was 5 s), and the target
+  picker waits briefly for the triggered scan before redrawing.
+- Added **Reset calibration** so a bad two-point fit can be cleared without
+  changing targets.
+
 ## 0.55.0 — 2026-12-10
 
 ### Added

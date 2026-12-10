@@ -62,6 +62,9 @@ def test_two_point_calibration_fits_path_loss():
     # 20 dB over log10(4) should land near n=3.3.
     assert 3.0 < finder.path_loss < 3.6
     assert finder.snapshot()["cal_points"] == 2
+    finder.reset_calibration()
+    assert finder.path_loss == 2.0
+    assert finder.cal_points == []
 
 
 def test_single_packet_spike_is_filtered():

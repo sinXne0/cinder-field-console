@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 
 from .. import theme
 from ..hardware import wifi, wififinder
@@ -122,6 +123,10 @@ class WifiFinderScreen(ListScreen):
                      status="available" if snap.get("rssi") is not None else "unverified",
                      enabled=snap.get("rssi") is not None,
                      reason="start the hunt", icon="settings"),
+            MenuItem("Reset calibration", "back to n=2.0",
+                     status="available" if points else "unverified",
+                     enabled=bool(points), reason="nothing to reset",
+                     icon="settings"),
             MenuItem("Geiger clicks",
                      (f"on · ~{snap.get('clicks', 0)}/min" if self.session.sound
                       else "off · silent hunt"),
@@ -154,6 +159,10 @@ class WifiFinderScreen(ListScreen):
         elif item.label == "Calibrate range":
             self.app.prompt("Finder range", "Known distance (m)", "1.0",
                             self._calibrate, max_len=8)
+        elif item.label == "Reset calibration":
+            self.session.reset_calibration()
+            self.app.toast("range model reset")
+            self.refresh()
         elif item.label == "Geiger clicks":
             self._toggle_sound()
         elif item.label == "Hide target name":
@@ -234,6 +243,8 @@ class WifiFinderTargetsScreen(ListScreen):
                 iface = getattr(session, "iface", "") if session is not None else ""
                 ok, message = wififinder._refresh_scan(iface)
                 job.log(("+ " if ok else "!") + message)
+                if ok and message == "scan triggered":
+                    time.sleep(1.6)
                 job.progress(1.0, "done")
                 return ok
             self.start("Wi-Fi scan", work, on_done=lambda _r: self.refresh(),
