@@ -174,6 +174,7 @@ class App:
             "bluekey": self._bluekey_cap(),
             "strike": self._strike_cap(),
             "wififinder": self._wififinder_cap(),
+            "subghz": self._subghz_cap(),
             "power": self._power_cap(),
             "storage": cap("storage", "Storage", [], hardware=False, verified=True,
                            note="mounted rootfs; auto-expanded to 28.9 GB"),
@@ -292,6 +293,19 @@ class App:
         except Exception as exc:
             return Capability("wififinder", "Wi-Fi Finder", "unavailable",
                               str(exc), ["iw", "nmcli"])
+
+    def _subghz_cap(self) -> Capability:
+        if self.radio_sim:
+            return Capability("subghz", "Sub-GHz", "unverified",
+                              "simulator; CC1101 fixture", ["spidev", "gpiomon"])
+        try:
+            from .hardware import subghz as subghz_hw
+            status, detail = subghz_hw.capability()
+            return Capability("subghz", "Sub-GHz", status, detail,
+                              ["spidev", "gpiomon", "pinctrl"])
+        except Exception as exc:
+            return Capability("subghz", "Sub-GHz", "unavailable",
+                              str(exc), ["spidev", "gpiomon", "pinctrl"])
 
     def _peopleradar_cap(self) -> Capability:
         if self.radio_sim:
@@ -680,6 +694,12 @@ class App:
             finder = getattr(self, "wifi_finder", None)
             if finder is not None and finder.running:
                 finder.stop()
+        except Exception:
+            pass
+        try:
+            sub = getattr(self, "subghz", None)
+            if sub is not None:
+                sub.close()
         except Exception:
             pass
         try:

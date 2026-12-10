@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.57.0 — 2026-12-10
+
+### Added
+
+- **Sub-GHz (Cap CC1101).** Raw ASK/OOK capture, PWM/EV1527 analysis and
+  one-shot replay on the CardputerZero cap slot. The driver follows the
+  official CC1101 mapping: `/dev/spidev0.1`, GDO0 GPIO15, RF_SW0 GPIO14,
+  RF_SW1 through GDO2, and the GPIO26/EXT5V power sequence.
+- A capture library under `var/lib/cinder/subghz` with 0600 files, and a
+  capture/replay UI with a single confirm gate.
+- 315/433/868/915 band selection with the correct RF-switch truth table.
+
+### Notes
+
+- Fixed-code capture/replay only. No jamming, noise generation, brute force
+  or rolling-code attacks.
+- Hardware RF timing needs a seated Cap CC1101; the module reports
+  "CC1101 did not answer" with the LoRa cap installed.
+- The cap must be swapped with the device powered off.
+
 ## 0.56.3 — 2026-12-10
 
 ### Fixed

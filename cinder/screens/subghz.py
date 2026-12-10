@@ -1,0 +1,338 @@
+"""Sub-GHz screens: CC1101 capture, capture library, replay and band picker."""
+
+from __future__ import annotations
+
+from .. import theme
+from ..hardware import subghz
+from ..ui.canvas import Canvas
+from ..ui.widgets import MenuItem, draw_bottom_bar, draw_top_bar
+from .base import ListScreen, Screen, TextScreen
+
+_HELP = [
+    "# Sub-GHz (Cap CC1101)",
+    "Raw ASK/OOK capture and replay.",
+    "",
+    "The cap shares the top expansion",
+    "slot with the LoRa cap. Power the",
+    "device OFF before swapping caps.",
+    "",
+    "# Capture",
+    "Select a band matching the antenna",
+    "screwed onto the cap, start Listen,",
+    "then press the remote once.  Cinder",
+    "keeps the strongest burst.",
+    "",
+    "# Replay",
+    "Open a capture and choose Transmit.",
+    "One confirm click sends it once.",
+    "Replay only signals you own or are",
+    "authorized to test.",
+    "",
+    "# Limits",
+    "This is fixed-code capture/replay.",
+    "It does not jam, generate noise, or",
+    "defeat rolling codes.  Check local",
+    "radio regulations before transmitting.",
+    "",
+    "# Bands",
+    "315/433/868/915 MHz.  Use the",
+    "matching RP-SMA antenna; the wrong",
+    "antenna gives very short range.",
+]
+
+
+class SubGhzScreen(ListScreen):
+    title = "Sub-GHz"
+    breadcrumb = "Field / Sub-GHz"
+    subtitle = "Cap CC1101 raw OOK capture and replay."
+    key_hints = (("up/down", "Move"), ("enter", "Select"), ("esc", "Back"))
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.session = getattr(app, "subghz", None)
+        if self.session is None:
+            self.session = subghz.SubGhzSession(app.paths)
+            app.subghz = self.session
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        snap = self.session.snapshot()
+        status = ("ready" if snap["ready"] else
+                  "degraded" if "seat the Cap" in (snap["error"] or "") else
+                  "unverified")
+        detail = (f"v0x{snap['version']:02X} · {snap['freq_mhz']} MHz"
+                  if snap["ready"] else
+                  (snap["error"] or "probe the cap")[:40])
+        items = [
+            MenuItem("Listen / capture", detail,
+                     status=status, enabled=snap["ready"],
+                     reason="seat the Cap CC1101 and retry", icon="wifi"),
+            MenuItem("Captures", f"{len(subghz.CaptureStore(self.app.paths).list())} saved",
+                     status="available", icon="logs"),
+            MenuItem("Frequency", f"{snap['freq_mhz']} MHz · match antenna",
+                     status="available", icon="settings"),
+            MenuItem("Probe cap", "power + read CC1101 ID",
+                     status="available", icon="power"),
+            MenuItem("How it works", "OOK, replay, legal limits",
+                     status="available", icon="help"),
+        ]
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        if item.label == "Listen / capture":
+            self.app.push(SubGhzListenScreen(self.app))
+        elif item.label == "Captures":
+            self.app.push(SubGhzCapturesScreen(self.app))
+        elif item.label == "Frequency":
+            self.app.push(SubGhzFrequencyScreen(self.app))
+        elif item.label == "Probe cap":
+            self.app.confirm(
+                "Probe Cap CC1101",
+                "Seat the Cap CC1101 with the device powered OFF. "
+                "The Cap shares the slot with the LoRa cap. Probe now?",
+                "Probe", self._probe)
+        elif item.label == "How it works":
+            self.app.push(TextScreen(self.app, "Sub-GHz help", _HELP,
+                                     "Field / Sub-GHz / Help"))
+
+    def _probe(self) -> None:
+        result = self.session.probe()
+        if result["ready"]:
+            self.app.toast(f"CC1101 v0x{result['version']:02X} ready")
+        else:
+            self.app.toast((result["error"] or "CC1101 not found")[:60])
+        self.refresh()
+
+
+class SubGhzListenScreen(Screen):
+    title = "Sub-GHz capture"
+    breadcrumb = "Field / Sub-GHz / Listen"
+    subtitle = "Press the remote once while listening."
+    arrow_aliases = False
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.session = getattr(app, "subghz", None)
+        self._last = 0.0
+
+    def on_enter(self) -> None:
+        if self.session is not None:
+            self.session.start_listen(8.0)
+
+    def on_exit(self) -> None:
+        if self.session is not None:
+            self.session.stop()
+
+    def on_tick(self, now: float) -> bool:
+        if self.session is None:
+            return False
+        if now - self._last < 0.2:
+            return False
+        self._last = now
+        return True
+
+    def hints(self):
+        return [("s", "Save"), ("f", "Band"), ("x", "Stop"), ("esc", "Back")]
+
+    def on_key(self, event) -> bool:
+        if event.key == "esc":
+            self.app.back()
+            return True
+        if event.key == "s":
+            self._save()
+            return True
+        if event.key == "f":
+            self.app.push(SubGhzFrequencyScreen(self.app))
+            return True
+        if event.key == "x":
+            if self.session is not None:
+                self.session.stop()
+            self.app.toast("listening stopped")
+            return True
+        return False
+
+    def _save(self) -> None:
+        try:
+            path = self.session.save_latest()
+        except subghz.SubGhzError as exc:
+            self.app.toast(str(exc))
+            return
+        self.app.toast(f"saved {path.name}")
+        self.app.push(SubGhzCapturesScreen(self.app))
+
+    def draw(self, c: Canvas) -> None:
+        draw_top_bar(c, self.app, self)
+        if self.session is None:
+            draw_bottom_bar(c, self)
+            return
+        snap = self.session.snapshot()
+        x0, x1 = theme.PAD, theme.WIDTH - theme.PAD
+        y0, y1 = theme.TOP_H + 2, theme.CONTENT_BOTTOM - 2
+        c.rect((x0, y0, x1, y1), fill=theme.BG)
+        c.text((x0, y0), "SUB-GHZ", 10, theme.ACCENT, bold=True)
+        c.text((x0 + 80, y0), f"{snap['freq_mhz']} MHz", 8, theme.TEXT_DIM)
+        state = snap["status"].upper()
+        colour = theme.ACID if state in ("LISTENING", "CAPTURED") else theme.AMBER
+        c.text((x1, y0), state, 9, colour, anchor="ra", bold=True)
+        c.rect((x0, y0 + 14, x1, y0 + 14), fill=theme.LINE_SOFT)
+        c.text((x0, y0 + 24), f"RSSI {snap['rssi'] if snap['rssi'] is not None else '--'} dBm",
+               10, theme.TEXT, mono=True)
+        c.text((x0, y0 + 38), f"EDGES {snap['edges']}", 9, theme.TEXT_DIM, mono=True)
+        if snap["latest"]:
+            c.text((x0, y0 + 54), "BURST", 9, theme.ACID, bold=True)
+            c.text((x0, y0 + 66), c.fit(snap["latest"], x1 - x0, 8),
+                   8, theme.TEXT, mono=True)
+        elif snap["status"] == "listening":
+            c.text((x0, y0 + 54), "waiting for a burst\u2026", 9, theme.TEXT_DIM)
+        if snap["error"]:
+            c.text((x0, y0 + 84), c.fit(snap["error"], x1 - x0, 7),
+                   7, theme.RED)
+        draw_bottom_bar(c, self)
+
+
+class SubGhzCapturesScreen(ListScreen):
+    title = "Sub-GHz captures"
+    breadcrumb = "Field / Sub-GHz / Captures"
+    empty_text = "No captures yet. Listen and press a remote."
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        store = subghz.CaptureStore(self.app.paths)
+        items = []
+        for path in store.list()[:40]:
+            try:
+                capture = store.load(path)
+            except Exception:
+                continue
+            label = capture.label or "capture"
+            items.append(MenuItem(
+                f"{capture.freq_mhz} MHz · {label}",
+                capture.summary(),
+                status="available", icon="wifi", data=(path, capture),
+            ))
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        if item.data is None:
+            return
+        path, capture = item.data
+        self.app.push(SubGhzCaptureScreen(self.app, path, capture))
+
+
+class SubGhzCaptureScreen(Screen):
+    title = "Capture"
+    breadcrumb = "Field / Sub-GHz / Capture"
+    subtitle = "Raw OOK timings."
+    arrow_aliases = False
+
+    def __init__(self, app, path, capture):
+        super().__init__(app)
+        self.path = path
+        self.capture = capture
+        self.session = getattr(app, "subghz", None)
+
+    def hints(self):
+        return [("t", "Transmit"), ("d", "Delete"), ("esc", "Back")]
+
+    def on_key(self, event) -> bool:
+        if event.key == "esc":
+            self.app.back()
+            return True
+        if event.key == "t":
+            self._confirm_replay()
+            return True
+        if event.key == "d":
+            self.app.confirm("Delete capture", f"Delete {self.path.name}?",
+                             "Delete", self._delete, danger=True)
+            return True
+        return False
+
+    def _confirm_replay(self) -> None:
+        capture = self.capture
+        bits = f"{capture.bits}-bit " if capture.bits else ""
+        self.app.require_active(
+            "", f"Replay {bits}OOK capture at {capture.freq_mhz} MHz",
+            self._replay, confirm_label="Transmit")
+
+    def _replay(self) -> None:
+        if self.session is None:
+            return
+        capture = self.capture
+
+        def work(job):
+            self.session.replay(capture)
+            job.progress(1.0, "sent")
+            return True
+
+        self.app.start_job("Sub-GHz replay", work, timeout=10)
+        self.app.log.event("subghz", "tx", freq=capture.freq_mhz,
+                           bits=capture.bits, code=capture.code)
+        self.app.toast("capture transmitted")
+
+    def _delete(self) -> None:
+        try:
+            subghz.CaptureStore(self.app.paths).delete(self.path)
+        except subghz.SubGhzError as exc:
+            self.app.toast(str(exc))
+            return
+        self.app.toast("capture deleted")
+        self.app.back()
+
+    def draw(self, c: Canvas) -> None:
+        draw_top_bar(c, self.app, self)
+        x0, x1 = theme.PAD, theme.WIDTH - theme.PAD
+        y0, y1 = theme.TOP_H + 2, theme.CONTENT_BOTTOM - 2
+        c.rect((x0, y0, x1, y1), fill=theme.BG)
+        capture = self.capture
+        c.text((x0, y0), "OOK CAPTURE", 10, theme.ACCENT, bold=True)
+        c.text((x1, y0), f"{capture.freq_mhz} MHz", 9, theme.ACID,
+               anchor="ra", bold=True)
+        lines = [
+            ("protocol", capture.protocol or "raw OOK"),
+            ("bits", str(capture.bits or "-")),
+            ("code", capture.code or "-"),
+            ("edges", str(capture.edges)),
+            ("length", f"{capture.length_us / 1000:.2f} ms"),
+            ("rssi", f"{capture.rssi} dBm" if capture.rssi is not None else "-"),
+            ("label", capture.label or "-"),
+        ]
+        yy = y0 + 20
+        for name, value in lines:
+            c.text((x0, yy), name.upper(), 7, theme.TEXT_FAINT, bold=True)
+            c.text((x0 + 68, yy), c.fit(value, x1 - x0 - 68, 9),
+                   9, theme.TEXT, mono=True)
+            yy += 13
+        draw_bottom_bar(c, self)
+
+
+class SubGhzFrequencyScreen(ListScreen):
+    title = "Sub-GHz band"
+    breadcrumb = "Field / Sub-GHz / Band"
+    key_hints = (("up/down", "Move"), ("enter", "Select"), ("esc", "Back"))
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.session = getattr(app, "subghz", None)
+        items = []
+        for band in subghz.BANDS:
+            detail = ("315 MHz antenna" if band == 315 else
+                      "433 MHz antenna" if band == 433 else
+                      "868/915 MHz antenna")
+            items.append(MenuItem(f"{band} MHz", detail, status="available",
+                                  icon="wifi"))
+        self.set_items(items)
+
+    def on_activate(self, item: MenuItem) -> None:
+        if self.session is None:
+            return
+        try:
+            band = int(item.label.split()[0])
+        except (ValueError, IndexError):
+            return
+        self.session.set_frequency(band)
+        self.app.toast(f"band {band} MHz")
+        self.app.back()

@@ -1,0 +1,202 @@
+"""Sub-GHz CC1101 register logic, OOK decode, storage and screens."""
+
+from __future__ import annotations
+
+import time
+
+from cinder.app import App
+from cinder.hardware import subghz
+from cinder.screens.home import MODULES, _make_screen
+from cinder.screens.subghz import (SubGhzCaptureScreen, SubGhzCapturesScreen,
+                                   SubGhzFrequencyScreen, SubGhzListenScreen,
+                                   SubGhzScreen)
+
+
+class FakeSpi:
+    def __init__(self, partnum: int = 0x00, version: int = 0x14):
+        self.regs = {subghz.PARTNUM: partnum, subghz.VERSION: version,
+                     subghz.MARCSTATE: 0x01}
+
+    def xfer2(self, data):
+        command = data[0]
+        if 0x30 <= command < 0x40:
+            return [0]
+        if command & 0x80:
+            return [0, self.regs.get(command & 0x3F, 0)]
+        if len(data) > 1:
+            self.regs[data[0] & 0x3F] = data[1]
+        return [0]
+
+    def close(self):
+        pass
+
+
+class FakePower:
+    def enable(self):
+        pass
+
+    def disable(self, keep_rails=True):
+        pass
+
+
+def _radio(version=0x14):
+    return subghz.CC1101(spi=FakeSpi(0x00, version), power=FakePower())
+
+
+def test_frequency_word_and_antenna_selection():
+    assert subghz.frequency_word(433.0) == int((433.0 * 65536) / 26)
+    assert subghz.antenna_selection(315) == (False, 0x6F)
+    assert subghz.antenna_selection(433) == (True, 0x2F)
+    assert subghz.antenna_selection(868) == (True, 0x6F)
+    assert subghz.antenna_selection(915) == (True, 0x6F)
+
+
+def test_cc1101_probe_and_ook_configuration():
+    radio = _radio(0x14)
+    radio.open()
+    assert radio.partnum == 0
+    assert radio.version == 0x14
+    radio.configure(433, 10)
+    spi = radio.spi
+    word = subghz.frequency_word(433)
+    assert spi.regs[subghz.FREQ2] == (word >> 16) & 0xFF
+    assert spi.regs[subghz.FREQ1] == (word >> 8) & 0xFF
+    assert spi.regs[subghz.FREQ0] == word & 0xFF
+    assert spi.regs[subghz.MDMCFG2] == 0x30
+    assert spi.regs[subghz.PKTCTRL0] == 0x32
+    assert spi.regs[subghz.IOCFG0] == 0x0D
+
+
+def test_probe_rejects_missing_chip():
+    radio = _radio(0xFF)
+    try:
+        radio.open()
+    except subghz.SubGhzError as exc:
+        assert "did not answer" in str(exc)
+    else:
+        raise AssertionError("missing chip was accepted")
+
+
+def _ev1527(code: int, bits: int = 24) -> list[tuple[int, float]]:
+    unit = 300.0
+    out = [(1, unit), (0, 9000.0)]  # sync
+    for bit in f"{code:0{bits}b}":
+        out.append((1, unit))
+        out.append((0, 900.0 if bit == "1" else 300.0))
+    return out
+
+
+def test_decode_ev1527():
+    code = 0xABCDEF
+    protocol, bits, decoded = subghz.decode_pwm(_ev1527(code))
+    assert protocol == "EV1527"
+    assert bits == 24
+    assert decoded == f"{code:06X}"
+
+
+def test_decode_rejects_noise():
+    protocol, bits, _code = subghz.decode_pwm(
+        [(1, 100.0), (0, 100.0), (1, 100.0), (0, 100.0)])
+    assert bits == 0
+
+
+def test_capture_store_round_trip(tmp_path):
+    capture = subghz.Capture(
+        freq_mhz=433, durations_us=_ev1527(0x123456), rssi=-61,
+        protocol="EV1527", bits=24, code="123456", label="garage")
+    store = subghz.CaptureStore(type("P", (), {"data": tmp_path})())
+    path = store.save(capture)
+    assert path.is_file()
+    assert (path.stat().st_mode & 0o777) == 0o600
+    assert store.list() == [path]
+    loaded = store.load(path)
+    assert loaded.freq_mhz == 433
+    assert loaded.code == "123456"
+    assert loaded.label == "garage"
+    assert len(loaded.durations_us) == len(capture.durations_us)
+    store.delete(path)
+    assert store.list() == []
+
+
+class FakeSession:
+    def __init__(self):
+        self.ready = True
+        self.error = ""
+        self.freq_mhz = 433
+        self.latest = None
+        self.replayed = []
+        self.listening = False
+
+    def probe(self):
+        return {"ready": True, "error": "", "version": 0x14,
+                "freq_mhz": self.freq_mhz}
+
+    def snapshot(self):
+        return {"ready": True, "status": "captured" if self.latest else "idle",
+                "error": "", "freq_mhz": self.freq_mhz, "power_dbm": 10,
+                "version": 0x14,
+                "latest": "433MHz · 24bit · ABCDEF" if self.latest else "",
+                "rssi": -60, "edges": 50}
+
+    def start_listen(self, duration=8.0):
+        self.listening = True
+
+    def stop(self):
+        self.listening = False
+
+    def set_frequency(self, freq):
+        self.freq_mhz = freq
+
+    def save_latest(self, label=""):
+        raise subghz.SubGhzError("no signal captured yet")
+
+    def replay(self, capture):
+        self.replayed.append(capture)
+
+
+def test_subghz_screens_construct(tmp_path):
+    assert any(row[0] == "subghz" for row in MODULES)
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.subghz = FakeSession()
+        screen = SubGhzScreen(app)
+        assert isinstance(_make_screen(app, "subghz"), SubGhzScreen)
+        app.push(screen)
+        app.draw()
+        labels = [item.label for item in screen.all_items]
+        assert "Listen / capture" in labels
+        assert "Captures" in labels
+        assert "Frequency" in labels
+        app.push(SubGhzListenScreen(app))
+        app.draw()
+        app.push(SubGhzFrequencyScreen(app))
+        app.draw()
+        app.push(SubGhzCapturesScreen(app))
+        app.draw()
+    finally:
+        app.shutdown()
+
+
+def test_replay_requires_confirm_click(tmp_path):
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        session = FakeSession()
+        app.subghz = session
+        capture = subghz.Capture(freq_mhz=433, durations_us=_ev1527(0x123456),
+                                 bits=24, code="123456")
+        store = subghz.CaptureStore(app.paths)
+        path = store.save(capture)
+        screen = SubGhzCaptureScreen(app, path, capture)
+        app.push(screen)
+        screen._confirm_replay()
+        dialog = app.screen
+        assert dialog.__class__.__name__ == "DialogScreen"
+        dialog.choice = 1
+        from cinder.input.keys import KeyEvent
+        dialog.on_key(KeyEvent("enter"))
+        deadline = time.monotonic() + 2.0
+        while not session.replayed and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(session.replayed) == 1
+    finally:
+        app.shutdown()

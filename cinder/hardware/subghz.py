@@ -1,0 +1,758 @@
+"""Cap CC1101 sub-GHz capture, analysis and replay for CardputerZero.
+
+Hardware map (from the official CardputerZero CC1101 app):
+
+- SPI: ``/dev/spidev0.1``, mode 0, 500 kHz, kernel CS
+- GDO0: GPIO15 (RX data out / TX data in)
+- RF_SW0: GPIO14 (host GPIO)
+- RF_SW1: CC1101 GDO2 (IOCFG2)
+- Cap power: ``pinctrl`` G14/G15 alt, GPIO26 high, EXT5V LED
+
+The radio is configured for raw ASK/OOK.  Receive timestamps come from
+``gpiomon`` edge events (kernel timestamps); replay drives GDO0 with a
+busy-wait loop.  This is fixed-code capture/replay plus a PWM decoder.  It
+does not implement jamming, noise generation or rolling-code attacks.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import select
+import statistics
+import subprocess
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+try:
+    import spidev
+except ImportError:  # host tests
+    spidev = None
+
+from .capability import run, tool
+from .lora import GpioLine
+
+CAP_SPI = "/dev/spidev0.1"
+GPIO_CHIP = "/dev/gpiochip0"
+GDO0 = 15
+RF_SW0 = 14
+POWER_EN = 26
+EXT5V = "/sys/class/leds/ext_5v_out/brightness"
+
+BANDS = (315, 433, 868, 915)
+DEFAULT_FREQ = 433
+DEFAULT_POWER = 10
+
+#: Long low gap that ends one OOK burst.
+BURST_GAP_US = 5000
+MIN_BURST_EDGES = 8
+MAX_EVENTS = 8000
+MAX_DURATIONS = 4000
+MAX_TX_SECONDS = 5.0
+
+KNOWN_VERSIONS = (0x04, 0x14, 0x20, 0x3F, 0x94, 0xBF, 0xFC)
+
+# CC1101 registers
+IOCFG2 = 0x00
+IOCFG1 = 0x01
+IOCFG0 = 0x02
+FIFOTHR = 0x03
+SYNC1 = 0x04
+SYNC0 = 0x05
+PKTLEN = 0x06
+PKTCTRL1 = 0x07
+PKTCTRL0 = 0x08
+ADDR = 0x09
+CHANNR = 0x0A
+FSCTRL1 = 0x0B
+FSCTRL0 = 0x0C
+FREQ2 = 0x0D
+FREQ1 = 0x0E
+FREQ0 = 0x0F
+MDMCFG4 = 0x10
+MDMCFG3 = 0x11
+MDMCFG2 = 0x12
+MDMCFG1 = 0x13
+MDMCFG0 = 0x14
+DEVIATN = 0x15
+MCSM2 = 0x16
+MCSM1 = 0x17
+MCSM0 = 0x18
+FOCCFG = 0x19
+BSCFG = 0x1A
+AGCCTRL2 = 0x1B
+AGCCTRL1 = 0x1C
+AGCCTRL0 = 0x1D
+WOREVT1 = 0x1E
+WOREVT0 = 0x1F
+WORCTRL = 0x20
+FREND1 = 0x21
+FREND0 = 0x22
+FSCAL3 = 0x23
+FSCAL2 = 0x24
+FSCAL1 = 0x25
+FSCAL0 = 0x26
+RCCTRL1 = 0x27
+RCCTRL0 = 0x28
+FSTEST = 0x29
+PTEST = 0x2A
+AGCTEST = 0x2B
+TEST2 = 0x2C
+TEST1 = 0x2D
+TEST0 = 0x2E
+PARTNUM = 0x30
+VERSION = 0x31
+RSSI = 0x34
+MARCSTATE = 0x35
+PATABLE = 0x3E
+
+CMD_SRES = 0x30
+CMD_SRX = 0x34
+CMD_STX = 0x35
+CMD_SIDLE = 0x36
+
+#: PA table from the official app: rows are power, columns are bands
+#: (315, 433, 868, 915).
+_PA_TABLE = {
+    -30: (0x12, 0x12, 0x03, 0x03),
+    -20: (0x0D, 0x0E, 0x0F, 0x0E),
+    -15: (0x1C, 0x1D, 0x1E, 0x1E),
+    -10: (0x34, 0x34, 0x27, 0x27),
+    0: (0x51, 0x60, 0x50, 0x8E),
+    5: (0x85, 0x84, 0x81, 0xCD),
+    7: (0xCB, 0xC8, 0xCB, 0xC7),
+    10: (0xC2, 0xC0, 0xC2, 0xC0),
+}
+
+
+class SubGhzError(RuntimeError):
+    pass
+
+
+@dataclass
+class Capture:
+    freq_mhz: int
+    durations_us: list[tuple[int, float]] = field(default_factory=list)
+    rssi: int | None = None
+    protocol: str = ""
+    bits: int = 0
+    code: str = ""
+    created: float = field(default_factory=time.time)
+    label: str = ""
+
+    @property
+    def edges(self) -> int:
+        return len(self.durations_us)
+
+    @property
+    def length_us(self) -> float:
+        return sum(duration for _level, duration in self.durations_us)
+
+    def summary(self) -> str:
+        bits = f" · {self.bits}bit" if self.bits else ""
+        code = f" · {self.code}" if self.code else ""
+        return (f"{self.freq_mhz}MHz{bits}{code} · "
+                f"{self.edges} edges · {self.length_us / 1000:.1f}ms")
+
+    def as_dict(self) -> dict:
+        return {
+            "freq_mhz": self.freq_mhz,
+            "durations_us": [[level, round(duration, 2)]
+                             for level, duration in self.durations_us],
+            "rssi": self.rssi,
+            "protocol": self.protocol,
+            "bits": self.bits,
+            "code": self.code,
+            "created": self.created,
+            "label": self.label,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "Capture":
+        durations = [(int(row[0]), float(row[1]))
+                     for row in data.get("durations_us", [])
+                     if isinstance(row, (list, tuple)) and len(row) == 2]
+        return cls(
+            freq_mhz=int(data.get("freq_mhz", DEFAULT_FREQ)),
+            durations_us=durations[:MAX_DURATIONS],
+            rssi=data.get("rssi"),
+            protocol=str(data.get("protocol", "")),
+            bits=int(data.get("bits", 0)),
+            code=str(data.get("code", "")),
+            created=float(data.get("created", time.time())),
+            label=str(data.get("label", "")),
+        )
+
+
+def frequency_word(freq_mhz: float) -> int:
+    return int((freq_mhz * 65536.0) / 26.0) & 0xFFFFFF
+
+
+def antenna_selection(freq_mhz: float) -> tuple[bool, int]:
+    """Return (RF_SW0 high?, IOCFG2 value) from the official app."""
+    if freq_mhz < 374.0:
+        return False, 0x6F
+    if freq_mhz < 650.5:
+        return True, 0x2F
+    return True, 0x6F
+
+
+def rssi_dbm(raw: int) -> float:
+    value = raw & 0xFF
+    if value >= 128:
+        return (value - 256) / 2.0 - 74.0
+    return value / 2.0 - 74.0
+
+
+def _clamp_freq(freq_mhz: int) -> int:
+    nearest = min(BANDS, key=lambda band: abs(band - int(freq_mhz)))
+    return nearest
+
+
+class _Power:
+    """Enable the Cap CC1101 rails, matching the official app."""
+
+    def __init__(self):
+        self.previous_led: str | None = None
+        self.gpio26: GpioLine | None = None
+        self.enabled = False
+
+    def _pinctrl(self, *args: str) -> bool:
+        if tool("pinctrl") is None:
+            return False
+        rc, _out, _err = run(["pinctrl", "set", *args], timeout=4)
+        return rc == 0
+
+    def enable(self) -> None:
+        if self.enabled:
+            return
+        self._pinctrl("14", "a5")
+        self._pinctrl("15", "a5")
+        self._pinctrl("26", "op", "dh")
+        try:
+            self.gpio26 = GpioLine(GPIO_CHIP, POWER_EN, output=True, initial=1)
+        except Exception:
+            self.gpio26 = None
+        path = Path(EXT5V)
+        try:
+            self.previous_led = path.read_text(encoding="ascii").strip()
+            path.write_text("1", encoding="ascii")
+        except OSError:
+            self.previous_led = None
+        time.sleep(1.5)
+        self.enabled = True
+
+    def disable(self, keep_rails: bool = True) -> None:
+        if self.gpio26 is not None:
+            try:
+                self.gpio26.close()
+            except Exception:
+                pass
+            self.gpio26 = None
+        if not keep_rails:
+            if self.previous_led is not None:
+                try:
+                    Path(EXT5V).write_text(self.previous_led, encoding="ascii")
+                except OSError:
+                    pass
+            if tool("pinctrl") is not None:
+                run(["pinctrl", "set", "26", "ip"], timeout=4)
+        self.enabled = False
+
+
+class CC1101:
+    """Minimal raw-OOK CC1101 driver."""
+
+    def __init__(self, spi=None, power=None):
+        self.spi = spi
+        self.power = power or _Power()
+        self._owns_spi = spi is None
+        self.version = 0
+        self.partnum = 0
+        self.freq_mhz = DEFAULT_FREQ
+        self.power_dbm = DEFAULT_POWER
+        self._rf_sw0: GpioLine | None = None
+        self._rx = False
+
+    # ------------------------------------------------------------------
+    def open(self) -> None:
+        if self.spi is not None and self.version:
+            return
+        self.power.enable()
+        if self.spi is None:
+            if spidev is None:
+                raise SubGhzError("python3-spidev is not installed")
+            if not Path(CAP_SPI).exists():
+                raise SubGhzError(f"{CAP_SPI} not present")
+            spi = spidev.SpiDev()
+            try:
+                spi.open(0, 1)
+                spi.mode = 0
+                spi.max_speed_hz = 500000
+                spi.bits_per_word = 8
+            except OSError as exc:
+                raise SubGhzError(f"cannot open {CAP_SPI}: {exc}") from exc
+            self.spi = spi
+            self._owns_spi = True
+        self._request_rf_sw0()
+        self.reset()
+        self.partnum = self.read(PARTNUM)
+        self.version = self.read(VERSION)
+        if self.partnum != 0x00 or self.version not in KNOWN_VERSIONS:
+            raise SubGhzError(
+                f"CC1101 did not answer (PARTNUM=0x{self.partnum:02X}, "
+                f"VERSION=0x{self.version:02X}); seat the Cap CC1101 with "
+                "the device powered off")
+
+    def close(self, keep_power: bool = True) -> None:
+        try:
+            if self.spi is not None and self.version:
+                self.strobe(CMD_SIDLE)
+                self.write(FREND0, 0x10)
+        except Exception:
+            pass
+        if self._rf_sw0 is not None:
+            try:
+                self._rf_sw0.close()
+            except Exception:
+                pass
+            self._rf_sw0 = None
+        if self._owns_spi and self.spi is not None:
+            try:
+                self.spi.close()
+            except Exception:
+                pass
+            self.spi = None
+        self.version = 0
+        self.partnum = 0
+        self.power.disable(keep_rails=keep_power)
+
+    # ------------------------------------------------------------------
+    def _request_rf_sw0(self) -> None:
+        try:
+            self._rf_sw0 = GpioLine(GPIO_CHIP, RF_SW0, output=True, initial=0)
+        except Exception:
+            self._rf_sw0 = None
+
+    def strobe(self, command: int) -> None:
+        if self.spi is None:
+            raise SubGhzError("SPI is not open")
+        self.spi.xfer2([command])
+
+    def read(self, address: int) -> int:
+        if self.spi is None:
+            raise SubGhzError("SPI is not open")
+        result = self.spi.xfer2([0x80 | address, 0x00])
+        return int(result[1]) if len(result) > 1 else 0
+
+    def write(self, address: int, value: int) -> None:
+        if self.spi is None:
+            raise SubGhzError("SPI is not open")
+        self.spi.xfer2([address & 0x3F, value & 0xFF])
+
+    def reset(self) -> None:
+        self.strobe(CMD_SRES)
+        time.sleep(0.15)
+        deadline = time.monotonic() + 0.3
+        while time.monotonic() < deadline:
+            if (self.read(MARCSTATE) & 0x1F) == 0x01:
+                break
+            time.sleep(0.01)
+
+    # ------------------------------------------------------------------
+    def configure(self, freq_mhz: int, power_dbm: int = DEFAULT_POWER,
+                  tx: bool = False) -> None:
+        freq_mhz = _clamp_freq(freq_mhz)
+        self.freq_mhz = freq_mhz
+        self.power_dbm = power_dbm
+        self.strobe(CMD_SIDLE)
+        self.write(IOCFG2, antenna_selection(freq_mhz)[1])
+        self.write(IOCFG1, 0x2E)
+        self.write(IOCFG0, 0x0E if tx else 0x0D)
+        self.write(FIFOTHR, 0x07)
+        self.write(SYNC1, 0x12)
+        self.write(SYNC0, 0xAD)
+        self.write(PKTLEN, 0xFF)
+        self.write(PKTCTRL1, 0x64)
+        self.write(PKTCTRL0, 0x32)  # async serial, infinite length
+        self.write(ADDR, 0x00)
+        self.write(CHANNR, 0x00)
+        self.write(FSCTRL1, 0x0F)
+        self.write(FSCTRL0, 0x00)
+        word = frequency_word(freq_mhz)
+        self.write(FREQ2, (word >> 16) & 0xFF)
+        self.write(FREQ1, (word >> 8) & 0xFF)
+        self.write(FREQ0, word & 0xFF)
+        self.write(MDMCFG4, 0xF6)  # 58 kHz RX filter, 4.8 kBaud
+        self.write(MDMCFG3, 0x83)
+        self.write(MDMCFG2, 0x30)  # ASK/OOK, no preamble/sync
+        self.write(MDMCFG1, 0x02)
+        self.write(MDMCFG0, 0xF8)
+        self.write(DEVIATN, 0x40)
+        self.write(MCSM2, 0x07)
+        self.write(MCSM1, 0x30)  # stay in RX, idle after TX
+        self.write(MCSM0, 0x14)
+        self.write(FOCCFG, 0x76)
+        self.write(BSCFG, 0x6C)
+        self.write(AGCCTRL2, 0x03)
+        self.write(AGCCTRL1, 0x40)
+        self.write(AGCCTRL0, 0x91)
+        self.write(WOREVT1, 0x87)
+        self.write(WOREVT0, 0x6B)
+        self.write(WORCTRL, 0xF8)
+        self.write(FREND1, 0x56)
+        self.write(FREND0, 0x10)
+        self.write(FSCAL3, 0xA9)
+        self.write(FSCAL2, 0x0A)
+        self.write(FSCAL1, 0x20)
+        self.write(FSCAL0, 0x0D)
+        self.write(RCCTRL1, 0x41)
+        self.write(RCCTRL0, 0x00)
+        self.write(FSTEST, 0x59)
+        self.write(PTEST, 0x7F)
+        self.write(AGCTEST, 0x3F)
+        self.write(TEST2, 0x88)
+        self.write(TEST1, 0x31)
+        self.write(TEST0, 0x0B)
+        self.write(PATABLE, _pa_table(power_dbm, freq_mhz))
+        sw0, _iocfg2 = antenna_selection(freq_mhz)
+        if self._rf_sw0 is not None:
+            self._rf_sw0.set(1 if sw0 else 0)
+
+    def start_rx(self) -> None:
+        self.strobe(CMD_SRX)
+        self._rx = True
+
+    def stop(self) -> None:
+        self.strobe(CMD_SIDLE)
+        self._rx = False
+
+    def read_rssi(self) -> int:
+        return int(round(rssi_dbm(self.read(RSSI))))
+
+    # ------------------------------------------------------------------
+    def transmit(self, durations_us: list[tuple[int, float]]) -> None:
+        if not durations_us:
+            raise SubGhzError("empty capture")
+        total = sum(duration for _level, duration in durations_us) / 1_000_000
+        if total > MAX_TX_SECONDS:
+            raise SubGhzError("capture is too long to replay")
+        self.configure(self.freq_mhz, self.power_dbm, tx=True)
+        self.strobe(CMD_STX)
+        line = GpioLine(GPIO_CHIP, GDO0, output=True, initial=0)
+        try:
+            start = time.perf_counter_ns()
+            elapsed_ns = 0
+            for level, duration_us in durations_us:
+                line.set(1 if level else 0)
+                elapsed_ns += max(1.0, float(duration_us)) * 1000.0
+                target = start + int(elapsed_ns)
+                while time.perf_counter_ns() < target:
+                    pass
+            line.set(0)
+        finally:
+            line.close()
+            self.strobe(CMD_SIDLE)
+
+
+def _pa_table(power_dbm: int, freq_mhz: int) -> int:
+    suitable = [value for value in _PA_TABLE if value <= power_dbm]
+    key = max(suitable) if suitable else min(_PA_TABLE)
+    row = _PA_TABLE[key]
+    index = 0 if freq_mhz < 374 else 1 if freq_mhz < 650.5 else 2 if freq_mhz < 891.5 else 3
+    return row[index]
+
+
+def decode_pwm(durations_us: list[tuple[int, float]]) -> tuple[str, int, str]:
+    """Decode a simple fixed-code PWM burst (EV1527/Princeton style)."""
+    if len(durations_us) < 8:
+        return "", 0, ""
+    marks = [dur for level, dur in durations_us if level == 1 and 50 <= dur <= 2000]
+    lows = [dur for level, dur in durations_us if level == 0 and 50 <= dur <= 20000]
+    if not marks or not lows:
+        return "OOK", 0, ""
+    unit = statistics.median(marks)
+    if unit <= 0:
+        return "OOK", 0, ""
+    # Find a long sync gap, then read (mark, space) pairs.
+    start = None
+    for index, (level, duration) in enumerate(durations_us):
+        if level == 0 and duration > max(3000.0, unit * 8):
+            start = index + 1
+            break
+    pairs = durations_us[start:] if start is not None else durations_us
+    bits = []
+    index = 0
+    while index + 1 < len(pairs):
+        mark_level, mark = pairs[index]
+        space_level, space = pairs[index + 1]
+        if mark_level != 1 or space_level != 0:
+            index += 1
+            continue
+        if not (0.4 * unit <= mark <= 2.2 * unit):
+            index += 2
+            continue
+        bits.append(1 if space > 1.5 * unit else 0)
+        index += 2
+        if len(bits) >= 64:
+            break
+    if not bits:
+        return "OOK", 0, ""
+    code = f"{int(''.join(str(bit) for bit in bits), 2):0{(len(bits) + 3) // 4}X}"
+    protocol = "EV1527" if len(bits) in (24, 28, 32) else "PWM"
+    return protocol, len(bits), code
+
+
+# ---------------------------------------------------------------------------
+# capture session
+
+
+class SubGhzSession:
+    def __init__(self, paths, radio: CC1101 | None = None, sim: bool = False):
+        self.paths = paths
+        self.sim = sim
+        self.radio = radio or CC1101()
+        self.freq_mhz = DEFAULT_FREQ
+        self.power_dbm = DEFAULT_POWER
+        self.status = "idle"
+        self.error = ""
+        self.latest: Capture | None = None
+        self._stop = False
+        self._thread = None
+
+    @property
+    def ready(self) -> bool:
+        return bool(self.radio.version)
+
+    def probe(self) -> dict:
+        try:
+            self.radio.open()
+            self.status = "ready"
+            self.error = ""
+        except Exception as exc:
+            self.status = "unavailable"
+            self.error = str(exc)
+        return {"ready": self.ready, "error": self.error,
+                "version": self.radio.version,
+                "freq_mhz": self.freq_mhz}
+
+    def close(self) -> None:
+        self.stop()
+        try:
+            self.radio.close()
+        except Exception:
+            pass
+
+    def set_frequency(self, freq_mhz: int) -> None:
+        self.freq_mhz = _clamp_freq(freq_mhz)
+
+    def start_listen(self, duration: float = 8.0) -> None:
+        self.stop()
+        if not self.ready:
+            self.error = "probe the Cap CC1101 first"
+            return
+        self._stop = False
+        self.status = "listening"
+        self.error = ""
+        self.latest = None
+        self._thread = _ListenThread(self, duration)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop = True
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=2.5)
+            self._thread = None
+        self.status = "idle"
+
+    def snapshot(self) -> dict:
+        return {
+            "ready": self.ready,
+            "status": self.status,
+            "error": self.error,
+            "freq_mhz": self.freq_mhz,
+            "power_dbm": self.power_dbm,
+            "version": self.radio.version,
+            "latest": self.latest.summary() if self.latest else "",
+            "rssi": getattr(self, "rssi", None),
+            "edges": getattr(self, "edges", 0),
+        }
+
+    # ------------------------------------------------------------------
+    def save_latest(self, label: str = "") -> Path:
+        if self.latest is None:
+            raise SubGhzError("no signal captured yet")
+        self.latest.label = label
+        return CaptureStore(self.paths).save(self.latest)
+
+    def replay(self, capture: Capture) -> None:
+        if not self.ready:
+            raise SubGhzError(self.error or "CC1101 is not ready; probe the cap")
+        self.radio.freq_mhz = capture.freq_mhz
+        self.radio.power_dbm = self.power_dbm
+        self.radio.transmit(capture.durations_us)
+
+
+class _ListenThread:
+    """Collect gpiomon edge events and turn them into one OOK burst."""
+
+    def __init__(self, session: SubGhzSession, duration: float):
+        import threading
+        self.session = session
+        self.duration = max(0.5, min(30.0, duration))
+        self.thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self.thread.start()
+
+    def join(self, timeout: float | None = None) -> None:
+        self.thread.join(timeout)
+
+    def _run(self) -> None:
+        session = self.session
+        radio = session.radio
+        try:
+            radio.configure(session.freq_mhz, session.power_dbm)
+            radio.start_rx()
+            session.rssi = radio.read_rssi()
+            gpiomon = tool("gpiomon")
+            if gpiomon is None:
+                raise SubGhzError("gpiomon is not installed")
+            argv = [gpiomon, "-c", "gpiochip0", "-e", "both",
+                    "-E", "monotonic", "-F", "%S %e", "-n", str(MAX_EVENTS),
+                    str(GDO0)]
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    bufsize=1)
+            deadline = time.monotonic() + self.duration
+            burst: list[tuple[int, float]] = []
+            previous: float | None = None
+            previous_level = 0
+            session.edges = 0
+            try:
+                while not session._stop and time.monotonic() < deadline:
+                    ready, _, _ = select.select([proc.stdout], [], [], 0.25)
+                    if not ready:
+                        continue
+                    line = proc.stdout.readline()
+                    if not line:
+                        break
+                    parts = line.split()
+                    if len(parts) < 2:
+                        continue
+                    try:
+                        stamp = float(parts[0])
+                        level = 1 if parts[1] == "1" else 0
+                    except ValueError:
+                        continue
+                    if previous is not None:
+                        duration = (stamp - previous) * 1_000_000
+                        if duration <= 0:
+                            previous = stamp
+                            previous_level = level
+                            continue
+                        session.edges += 1
+                        burst.append((previous_level, round(duration, 1)))
+                        if duration > BURST_GAP_US and len(burst) >= MIN_BURST_EDGES:
+                            session.latest = _make_capture(session, burst)
+                            burst = []
+                        if len(burst) > MAX_DURATIONS:
+                            burst = burst[-MAX_DURATIONS:]
+                    previous = stamp
+                    previous_level = level
+            finally:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    try:
+                        proc.kill()
+                    except Exception:
+                        pass
+            if burst and len(burst) >= MIN_BURST_EDGES and session.latest is None:
+                session.latest = _make_capture(session, burst)
+            if session.latest is None:
+                session.status = "no signal"
+            else:
+                session.status = "captured"
+        except Exception as exc:
+            session.error = str(exc)
+            session.status = "error"
+        finally:
+            try:
+                radio.stop()
+            except Exception:
+                pass
+
+
+def _make_capture(session: SubGhzSession,
+                  durations: list[tuple[int, float]]) -> Capture:
+    protocol, bits, code = decode_pwm(durations)
+    return Capture(
+        freq_mhz=session.freq_mhz,
+        durations_us=list(durations),
+        rssi=getattr(session, "rssi", None),
+        protocol=protocol,
+        bits=bits,
+        code=code,
+    )
+
+
+class CaptureStore:
+    def __init__(self, paths):
+        self.directory = Path(paths.data) / "subghz"
+
+    def _ensure(self) -> None:
+        self.directory.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(self.directory, 0o700)
+        except OSError:
+            pass
+
+    def save(self, capture: Capture) -> Path:
+        self._ensure()
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(capture.created))
+        path = self.directory / f"subghz-{stamp}-{capture.freq_mhz}.json"
+        suffix = 1
+        while path.exists():
+            path = self.directory / f"subghz-{stamp}-{capture.freq_mhz}-{suffix}.json"
+            suffix += 1
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(capture.as_dict(), indent=2) + "\n",
+                       encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+        return path
+
+    def list(self) -> list[Path]:
+        if not self.directory.is_dir():
+            return []
+        return sorted(self.directory.glob("subghz-*.json"), reverse=True)
+
+    def load(self, path: Path) -> Capture:
+        return Capture.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+    def delete(self, path: Path) -> None:
+        try:
+            Path(path).unlink()
+        except OSError as exc:
+            raise SubGhzError(str(exc)) from exc
+
+
+def capability() -> tuple[str, str]:
+    if spidev is None:
+        return "degraded", "python3-spidev is not installed"
+    if not Path(CAP_SPI).exists():
+        return "degraded", f"{CAP_SPI} is not present"
+    if tool("gpiomon") is None:
+        return "degraded", "gpiomon is not installed"
+    return "ready", "Cap CC1101 raw OOK capture and replay"
+
+
+def short_status() -> str:
+    return "CC1101"
