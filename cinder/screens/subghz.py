@@ -73,7 +73,7 @@ class SubGhzScreen(ListScreen):
                 self.app.toast(f"imported {path.name}" if status == "imported"
                                else status[:60])
             else:
-                self.app.toast("path not found")
+                self.app.toast(f"not on device: {path}")
         except Exception as exc:
             self.app.toast(str(exc)[:60])
         self.refresh()
@@ -241,7 +241,7 @@ class SubGhzCapturesScreen(ListScreen):
                 self.app.toast(f"imported {path.name}" if status == "imported"
                                else status[:60])
             else:
-                self.app.toast("path not found")
+                self.app.toast(f"not on device: {path}")
         except Exception as exc:
             self.app.toast(str(exc)[:60])
         self.refresh()
@@ -436,7 +436,7 @@ class SubGhzImportScreen(ListScreen):
                 self.app.toast(f"imported {path.name}" if status == "imported"
                                else status[:60])
             else:
-                self.app.toast("path not found")
+                self.app.toast(f"not on device: {path}")
         except Exception as exc:
             self.app.toast(str(exc)[:60])
         self.refresh()
@@ -451,9 +451,11 @@ class SubGhzImportScreen(ListScreen):
             and path.suffix.lower() in subghz._SUB_SUFFIXES + subghz._IQ_SUFFIXES)
         rate = self.RATES[self.rate_index]
         items = [
+            MenuItem("Import folder", str(store.import_dir),
+                     status="available", icon="logs"),
             MenuItem("Import all", f"recursive · {rate / 1e6:g} Ms/s for IQ",
                      status="available", icon="net"),
-            MenuItem("Import from path", "folder or single file",
+            MenuItem("Import from path", "path ON the Cardputer",
                      status="available", icon="usb"),
             MenuItem("HackRF sample rate", f"{rate / 1e6:g} Ms/s",
                      status="available", icon="settings"),
@@ -471,10 +473,15 @@ class SubGhzImportScreen(ListScreen):
             self.rate_index = (self.rate_index + 1) % len(self.RATES)
             self.refresh()
             return
+        if item.label == "Import folder":
+            self.store._ensure()
+            self.app.toast(str(self.store.import_dir))
+            return
         rate = self.RATES[self.rate_index]
         if item.label == "Import from path":
-            self.app.prompt("Import path", "Folder or file", "/home/kali",
-                            self._import_path, max_len=200)
+            self.app.prompt("Import path", "Folder/file ON the Cardputer",
+                            str(self.store.import_dir), self._import_path,
+                            max_len=200)
             return
         if item.label == "Import all":
             result = self.store.import_directory(sample_rate=rate)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.58.2 — 2026-12-10
+
+### Fixed
+
+- **Sub-GHz import path clarity.** The import screen now shows the exact
+  on-device folder, defaults the path prompt to it, and reports
+  `not on device: <path>` instead of a generic failure. Paths are resolved on
+  the Cardputer, not on the computer running the browser.
+
 ## 0.58.1 — 2026-12-10
 
 ### Added
