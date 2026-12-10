@@ -200,11 +200,11 @@ class PeopleRadarScreen(ListScreen):
             self.app.toast("enter a distance in metres")
             return
         try:
-            self.session.calibrate(distance)
+            points = self.session.calibrate(distance)
         except peopleradar.RadarError as exc:
             self.app.toast(str(exc))
             return
-        self.app.toast(f"calibrated at {distance:.1f}m")
+        self.app.toast(f"calibration point {points} at {distance:.1f}m")
         self.refresh()
 
 
@@ -302,11 +302,11 @@ class PeopleRadarLiveScreen(Screen):
     def _calibrate(self, text: str) -> None:
         try:
             distance = float(text)
-            self.session.calibrate(distance)
+            points = self.session.calibrate(distance)
         except (ValueError, peopleradar.RadarError) as exc:
             self.app.toast(str(exc))
             return
-        self.app.toast(f"calibrated at {distance:.1f}m")
+        self.app.toast(f"calibration point {points} at {distance:.1f}m")
 
     def _stop(self) -> None:
         if self.session is not None:
@@ -356,6 +356,11 @@ class PeopleRadarLiveScreen(Screen):
             distance = min(float(target["distance"]), float(peopleradar.MAX_RANGE))
             rr = radius * distance / float(peopleradar.MAX_RANGE)
             ty = cy - rr
+            for old in (target.get("history") or [])[-10:-1]:
+                old_r = radius * min(float(old), float(peopleradar.MAX_RANGE)) / float(
+                    peopleradar.MAX_RANGE)
+                c.draw.ellipse((cx - 2, cy - old_r - 2, cx + 2, cy - old_r + 2),
+                               fill=theme.ACCENT_DIM)
             c.line((cx, cy, cx, ty), fill=theme.RED, width=1)
             c.draw.ellipse((cx - 4, ty - 4, cx + 4, ty + 4), fill=theme.RED)
             c.draw.ellipse((cx - 9, ty - 9, cx + 9, ty + 9), outline=theme.RED)
@@ -371,22 +376,22 @@ class PeopleRadarLiveScreen(Screen):
         c.rect((x, y + 27, right, y + 31), fill=theme.PANEL_HI)
         c.rect((x, y + 27, x + int((right - x) * min(100, motion) / 100), y + 31),
                fill=theme.AMBER)
-        c.text((x, y + 34), "PRESENCE" if snap.get("presence") else "STILL",
+        c.text((x, y + 34), snap.get("motion_label", "STILL"),
                theme.SMALL_FONT, theme.AMBER if snap.get("presence") else
                theme.TEXT_FAINT, bold=True)
         target = snap.get("selected")
         if target and target.get("distance") is not None:
             distance = float(target["distance"])
-            c.text((x, y + 43), "RANGE ONLY", theme.SMALL_FONT,
-                   theme.TEXT_FAINT, bold=True)
+            c.text((x, y + 43), "RANGE ONLY · " + str(target.get("zone", "")).upper(),
+                   theme.SMALL_FONT, theme.TEXT_FAINT, bold=True)
             c.text((x, y + 52), f"{distance:.1f}m", theme.TITLE_FONT,
                    theme.RED, bold=True)
             c.text((x, y + 68), f"±{target.get('uncertainty') or 0:.1f}m  "
                                 f"{target.get('rssi', '?')}dBm",
                    theme.SMALL_FONT, theme.TEXT_DIM, mono=True)
-            c.text((x, y + 78), c.fit(target.get("name", "target"), right - x,
-                                      theme.SMALL_FONT), theme.SMALL_FONT,
-                   theme.TEXT_DIM)
+            c.text((x, y + 78), c.fit(
+                f"{target.get('name', 'target')} · {target.get('trend_text', 'steady')}",
+                right - x, theme.SMALL_FONT), theme.SMALL_FONT, theme.TEXT_DIM)
         else:
             c.text((x, y + 44), "NO BLE TARGET", theme.SMALL_FONT,
                    theme.TEXT_FAINT, bold=True)

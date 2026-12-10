@@ -48,6 +48,8 @@ class Target:
     uncertainty: float | None = None
     last_seen: float = 0.0
     history: deque[float] = field(default_factory=lambda: deque(maxlen=60))
+    trend: float = 0.0
+    zone: str = ""
 
     @property
     def display(self) -> str:
@@ -76,6 +78,24 @@ def uncertainty(distance: float) -> float:
     return max(0.35, distance * 0.22 + 0.25)
 
 
+def zone_for(distance: float | None) -> str:
+    if distance is None:
+        return "unknown"
+    if distance < 1.5:
+        return "near"
+    if distance < 3.5:
+        return "room"
+    return "far"
+
+
+def trend_text(trend: float) -> str:
+    if trend < -0.15:
+        return "closing"
+    if trend > 0.15:
+        return "leaving"
+    return "steady"
+
+
 def _read_rssi(iface: str) -> int | None:
     rc, out = run(["iw", "dev", iface, "link"], timeout=3)[0:2]
     if rc != 0:
@@ -96,13 +116,19 @@ class PeopleRadar:
         self.rssi: int | None = None
         self.ap_distance: float | None = None
         self.motion = 0.0
+        self.motion_label = "STILL"
+        self.quality = 0.0
         self.presence = False
         self.baseline = 0.0
-        self.samples: deque[int] = deque(maxlen=48)
+        self.diff_baseline = 0.0
+        self.raw: deque[int] = deque(maxlen=5)
+        self.samples: deque[float] = deque(maxlen=48)
         self.motion_history: deque[tuple[float, float, int | None]] = deque(maxlen=120)
         self.targets: dict[str, Target] = {}
         self.selected: str = ""
         self.tx_power = DEFAULT_TX
+        self.path_loss = PATH_LOSS
+        self.cal_points: list[tuple[float, int]] = []
         self.last_ble = 0.0
         self.ble_error = ""
         self._stop = threading.Event()
@@ -132,6 +158,12 @@ class PeopleRadar:
             value = float(data.get("tx_power", DEFAULT_TX))
             if -100 <= value <= -20:
                 self.tx_power = value
+            loss = float(data.get("path_loss", PATH_LOSS))
+            if 1.5 <= loss <= 4.0:
+                self.path_loss = loss
+            points = data.get("points") or []
+            self.cal_points = [(float(d), int(r)) for d, r in points
+                               if 0.2 <= float(d) <= 20]
         except (OSError, ValueError, TypeError):
             pass
 
@@ -141,23 +173,45 @@ class PeopleRadar:
             return
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"tx_power": round(self.tx_power, 2)},
-                                       indent=2) + "\n", encoding="utf-8")
+            path.write_text(json.dumps({
+                "tx_power": round(self.tx_power, 2),
+                "path_loss": round(self.path_loss, 2),
+                "points": [[round(d, 2), r] for d, r in self.cal_points[-6:]],
+            }, indent=2) + "\n", encoding="utf-8")
         except OSError:
             pass
 
-    def calibrate(self, distance_m: float) -> None:
+    def calibrate(self, distance_m: float) -> int:
         target = self.target()
         if target is None or target.rssi is None:
             raise RadarError("select a BLE target with a live RSSI first")
         distance = max(0.2, min(20.0, float(distance_m)))
-        value = target.rssi + 10.0 * PATH_LOSS * math.log10(distance)
-        self.tx_power = max(-100.0, min(-20.0, value))
+        self.cal_points.append((distance, target.rssi))
+        self.cal_points = self.cal_points[-6:]
+        points = self.cal_points
+        if len(points) >= 2:
+            import math as _math
+            xs = [_math.log10(d) for d, _r in points]
+            ys = [float(r) for _d, r in points]
+            mx = sum(xs) / len(xs)
+            my = sum(ys) / len(ys)
+            denom = sum((x - mx) ** 2 for x in xs)
+            if denom > 0.0001:
+                slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / denom
+                if -60 <= slope <= -5:
+                    self.path_loss = max(1.5, min(4.0, -slope / 10.0))
+                    self.tx_power = max(-100.0, min(-20.0, my - slope * mx))
+        if len(points) == 1:
+            self.tx_power = max(-100.0, min(
+                -20.0, target.rssi + 10.0 * self.path_loss * math.log10(distance)))
         self.save_calibration()
         for row in self.targets.values():
             if row.rssi is not None:
-                row.distance = estimate_distance(row.rssi, self.tx_power)
+                row.distance = estimate_distance(row.rssi, self.tx_power,
+                                                 self.path_loss)
                 row.uncertainty = uncertainty(row.distance)
+                row.zone = zone_for(row.distance)
+        return len(points)
 
     def start(self) -> None:
         if self.running:
@@ -206,8 +260,10 @@ class PeopleRadar:
         self.selected = address if address in self.targets else ""
         target = self.target()
         if target is not None and target.rssi is not None:
-            target.distance = estimate_distance(target.rssi, self.tx_power)
+            target.distance = estimate_distance(target.rssi, self.tx_power,
+                                                self.path_loss)
             target.uncertainty = uncertainty(target.distance)
+            target.zone = zone_for(target.distance)
 
     def snapshot(self) -> dict:
         with self._lock:
@@ -223,6 +279,9 @@ class PeopleRadar:
                 "uncertainty": round(row.uncertainty, 2) if row.uncertainty is not None else None,
                 "stale": row.stale,
                 "selected": row.address == self.selected,
+                "trend": round(row.trend, 2),
+                "trend_text": trend_text(row.trend),
+                "zone": row.zone or zone_for(row.distance),
             } for row in targets]
             history = [{"t": stamp, "motion": motion, "rssi": rssi}
                        for stamp, motion, rssi in list(self.motion_history)[-60:]]
@@ -236,6 +295,9 @@ class PeopleRadar:
                     "uncertainty": round(target.uncertainty, 2) if target.uncertainty else None,
                     "stale": target.stale,
                     "history": [round(value, 2) for value in target.history],
+                    "trend": round(target.trend, 2),
+                    "trend_text": trend_text(target.trend),
+                    "zone": target.zone or zone_for(target.distance),
                 }
         return {
             "running": self.running,
@@ -245,11 +307,16 @@ class PeopleRadar:
             "rssi": self.rssi,
             "ap_distance": round(self.ap_distance, 2) if self.ap_distance else None,
             "motion": round(self.motion, 1),
+            "motion_label": self.motion_label,
             "presence": self.presence,
+            "quality": self.quality,
             "baseline": round(self.baseline, 2),
+            "diff_baseline": round(self.diff_baseline, 2),
             "targets": rows,
             "selected": selected,
             "tx_power": round(self.tx_power, 1),
+            "path_loss": round(self.path_loss, 2),
+            "cal_points": len(self.cal_points),
             "history": history,
             "ble_error": self.ble_error,
             "dashboard": self.dashboard.url if self.dashboard else "",
@@ -289,21 +356,32 @@ class PeopleRadar:
                 self.motion_history.append((now, self.motion, None))
                 return
             self.rssi = rssi
-            self.ap_distance = estimate_distance(rssi, DEFAULT_TX)
-            self.samples.append(rssi)
+            self.raw.append(rssi)
+            filtered = float(statistics.median(self.raw))
+            self.ap_distance = estimate_distance(filtered, DEFAULT_TX)
+            self.samples.append(filtered)
             window = list(self.samples)
+            diffs = [abs(window[i] - window[i - 1]) for i in range(1, len(window))]
             if len(window) < 12:
                 self.baseline = statistics.pstdev(window) if len(window) > 1 else 0.0
+                self.diff_baseline = statistics.fmean(diffs) if diffs else 0.0
                 self.motion = 0.0
             else:
                 recent = window[-16:]
                 spread = statistics.pstdev(recent)
-                floor = max(0.65, self.baseline * 0.9)
-                score = (spread - floor) * 20.0
+                movement = statistics.fmean(diffs[-8:]) if diffs else 0.0
+                floor = max(0.55, self.baseline * 0.85)
+                diff_floor = max(0.20, self.diff_baseline * 0.85)
+                score = (spread - floor) * 18.0 + (movement - diff_floor) * 26.0
                 self.motion = max(0.0, min(100.0, score))
-                if len(window) < 36:
-                    self.baseline = max(self.baseline, spread * 0.75)
+                if self.motion < 6.0:
+                    self.baseline = self.baseline * 0.98 + spread * 0.02
+                    self.diff_baseline = (self.diff_baseline * 0.98 +
+                                          movement * 0.02)
+            self.motion_label = ("STILL" if self.motion < 8 else
+                                 "MOTION" if self.motion < 45 else "ACTIVE")
             self.presence = self.motion >= 24.0
+            self.quality = max(0, min(100, int((rssi + 90) * 2.2)))
             self.motion_history.append((now, self.motion, rssi))
 
     def _scan(self) -> None:
@@ -323,15 +401,22 @@ class PeopleRadar:
                 if target is None:
                     target = Target(row.address, row.name, last_seen=now)
                     self.targets[row.address] = target
+                previous = target.distance
+                previous_seen = target.last_seen or now
                 target.rssi = row.rssi
                 target.name = target.name or row.name
                 target.last_seen = now
-                estimate = estimate_distance(row.rssi, self.tx_power)
+                estimate = estimate_distance(row.rssi, self.tx_power,
+                                             self.path_loss)
                 if target.distance is None:
                     target.distance = estimate
                 else:
                     target.distance = target.distance * 0.6 + estimate * 0.4
                 target.uncertainty = uncertainty(target.distance)
+                target.zone = zone_for(target.distance)
+                if previous is not None:
+                    target.trend = (target.distance - previous) / max(
+                        0.1, now - previous_seen)
                 target.history.append(target.distance)
                 seen.add(row.address)
             if target := self.target():
@@ -358,8 +443,12 @@ class PeopleRadar:
                         uncertainty(2.4), time.time())
                 target = self.targets["SIM:PHONE"]
                 target.rssi = rssi
+                previous = target.distance
                 target.distance = 2.2 + 1.4 * math.sin(phase / 4)
                 target.uncertainty = uncertainty(target.distance)
+                target.zone = zone_for(target.distance)
+                if previous is not None:
+                    target.trend = target.distance - previous
                 target.last_seen = time.time()
                 target.history.append(target.distance)
                 if not self.selected:
@@ -506,10 +595,10 @@ async function tick(){
   document.getElementById('iface').textContent=state.iface||'';
   document.getElementById('motion').textContent=state.motion.toFixed(1)+'%';
   document.getElementById('motionbar').style.width=Math.min(100,state.motion)+'%';
-  document.getElementById('presence').textContent=state.presence?'PRESENCE':'STILL';
+  document.getElementById('presence').textContent=(state.motion_label||'STILL')+' · quality '+state.quality+'%';
   const t=state.selected;
   document.getElementById('distance').textContent=t&&t.distance!=null?t.distance.toFixed(1)+'m':'--';
-  document.getElementById('target').textContent=t?t.name+' · '+(t.rssi??'--')+' dBm · ±'+((t.uncertainty??0).toFixed(1))+'m':'no BLE target · press t on device';
+  document.getElementById('target').textContent=t?t.name+' · '+(t.rssi??'--')+' dBm · ±'+((t.uncertainty??0).toFixed(1))+'m · '+(t.zone||'')+' · '+(t.trend_text||''):'no BLE target · press t on device';
   document.getElementById('detail').textContent='AP range '+(state.ap_distance??'--')+'m · tx '+state.tx_power+' dBm';
  }catch(e){}
 }
@@ -529,6 +618,8 @@ function draw(){
   ctx.globalAlpha=.18;ctx.beginPath();ctx.arc(cx,cy,rr*.72,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;}
  const t=state.selected;
  if(t&&t.distance!=null){const d=Math.min(t.distance,6);const rr=R*d/6;const ty=cy-rr;
+  (t.history||[]).slice(-10,-1).forEach(old=>{const orr=R*Math.min(old,6)/6;
+    ctx.fillStyle='#1f6e64';ctx.beginPath();ctx.arc(cx,cy-orr,3,0,Math.PI*2);ctx.fill();});
   ctx.strokeStyle='#ff4d5f';ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx,ty);ctx.stroke();
   ctx.fillStyle='#ff4d5f';ctx.beginPath();ctx.arc(cx,ty,6,0,Math.PI*2);ctx.fill();
   ctx.strokeStyle='#ff4d5f';ctx.beginPath();ctx.arc(cx,ty,13,0,Math.PI*2);ctx.stroke();

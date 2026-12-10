@@ -48,8 +48,12 @@ distance = 10 ^ ((tx_power - rssi) / (10 * n))
 ```
 
 Default `tx_power` is -59dBm at 1m and `n` is 2.0. Use **Calibrate range** with
-the target at a known distance to set the reference for that device. The
-display includes an uncertainty of roughly ±0.4–1m depending on range.
+the target at a known distance. The first point sets the 1m reference; a second
+point at a different distance fits the path-loss exponent for that device and
+room. The display includes an uncertainty of roughly ±0.4–1m depending on range.
+
+The radar also shows a **zone** (`near`, `room`, `far`) and a **trend**
+(`closing`, `leaving`, `steady`) from the recent range history.
 
 ## What it can and cannot do
 
@@ -67,6 +71,18 @@ Cannot:
 - reliably detect a person sitting completely still
 - distinguish a person from a fan, curtain, pet or moving object
 - replace a 24GHz/60GHz mmWave radar for precise tracking
+
+## Motion algorithm
+
+The sampler uses a short median filter to reject spikes, then compares the
+short-term RSSI spread and movement against a robust baseline. The score is
+shown as STILL / MOTION / ACTIVE with a signal-quality percentage. The baseline
+only adapts while the room is still, so a person walking does not immediately
+become the new normal.
+
+RSSI sensing is sensitive to the AP link and the environment. Practical RSSI
+presence work reports good accuracy in stable setups but requires calibration
+and can drift over time. This is a motion field, not a position map.
 
 ## Limits and setup
 

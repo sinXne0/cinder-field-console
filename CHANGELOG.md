@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.48.0 — 2026-12-10
+
+### Added
+
+- **People Radar research pass.**
+  - Robust motion scoring with a short median filter, spike rejection, RSSI
+    spread plus movement, STILL/MOTION/ACTIVE labels and signal quality.
+  - Two-point BLE range calibration that fits the path-loss exponent, plus
+    zone (`near`/`room`/`far`) and trend (`closing`/`leaving`/`steady`) output.
+  - Target trail on the device radar and the web radar.
+  - Token-gated web radar on `:8096` with a canvas sweep, range rings, target
+    range, motion history and a larger laptop/phone view.
+  - Motion baseline only adapts while the room is still, so movement does not
+    become the new normal immediately.
+
 ## 0.47.0 — 2026-12-10
 
 ### Added
@@ -13,13 +28,10 @@
     blip
   - Live telemetry: motion, target range, RSSI, AP RSSI and sparkline
   - Target selection, calibration and help screens
-  - Token-gated web radar on `:8096` with a canvas sweep, range rings, target
-    range and motion history for a laptop or phone
 - The radar is honest about limits: Wi-Fi RSSI gives motion, not X/Y or
   bare-person distance; BLE gives range to a device, not bearing.
 
 ## 0.46.0 — 2026-12-09
- — 2026-12-09
 
 ### Added
 
@@ -37,7 +49,6 @@
   to info instead of being reported as a real exposed file.
 
 ## 0.45.2 — 2026-12-09
- — 2026-12-09
 
 ### Fixed
 
@@ -47,7 +58,6 @@
   stops the workflow.
 
 ## 0.45.1 — 2026-12-09
- — 2026-12-09
 
 ### Fixed
 
@@ -60,7 +70,6 @@
   the exposure/report phases instead of aborting with a web error.
 
 ## 0.45.0 — 2026-12-09
- — 2026-12-09
 
 ### Added
 
@@ -78,7 +87,6 @@
   change target state.
 
 ## 0.44.0 — 2026-12-08
- — 2026-12-08
 
 ### Added
 
@@ -95,7 +103,6 @@
   receives DHCP/DNS on the new interface.
 
 ## 0.43.1 — 2026-12-08
- — 2026-12-08
 
 ### Fixed
 

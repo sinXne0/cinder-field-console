@@ -92,3 +92,37 @@ def test_radar_dashboard_serves_page_and_state():
     finally:
         dashboard.stop()
         radar.stop()
+
+
+def test_two_point_calibration_learns_path_loss():
+    radar = peopleradar.PeopleRadar(sim=True)
+    target = peopleradar.Target("AA:BB:CC:DD:EE:FF", "Phone", rssi=-70)
+    radar.targets[target.address] = target
+    radar.select(target.address)
+    assert radar.calibrate(1.0) == 1
+    target.rssi = -82
+    assert radar.calibrate(3.0) == 2
+    assert 2.0 < radar.path_loss < 3.5
+    assert -90 < radar.tx_power < -40
+
+
+def test_trend_and_zone_helpers():
+    assert peopleradar.zone_for(0.8) == "near"
+    assert peopleradar.zone_for(2.0) == "room"
+    assert peopleradar.zone_for(5.0) == "far"
+    assert peopleradar.trend_text(-1.0) == "closing"
+    assert peopleradar.trend_text(1.0) == "leaving"
+    assert peopleradar.trend_text(0.0) == "steady"
+
+
+def test_motion_sampler_reacts_to_rssi_change(monkeypatch):
+    radar = peopleradar.PeopleRadar(sim=False)
+    radar.iface = "wlan0"
+    values = iter([-50] * 14 + [-58, -45, -60, -43, -57, -44] * 5)
+    monkeypatch.setattr(peopleradar, "_read_rssi", lambda _iface: next(values, -50))
+    for _ in range(40):
+        radar._sample()
+    snap = radar.snapshot()
+    assert snap["motion"] > 0
+    assert snap["motion_label"] in ("STILL", "MOTION", "ACTIVE")
+    assert snap["quality"] > 0
