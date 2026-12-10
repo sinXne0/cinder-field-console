@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.53.1 — 2026-12-10
+
+### Fixed
+
+- **Wi-Fi Finder dBm conversion.** Scan-cache APs exposed NetworkManager's
+  0-100 quality figure, which the finder previously treated as dBm (e.g. a
+  guest AP read "89 dBm"). It now converts quality to approximate dBm, so
+  non-connected targets read a real signal level. Connected APs still use
+  `iw link` dBm directly.
+
 ## 0.53.0 — 2026-12-10
 
 ### Added

@@ -60,6 +60,12 @@ def _link_signal(iface: str) -> tuple[int | None, str]:
             bssid.group(1).lower() if bssid else "")
 
 
+def dbm_from_quality(percent: float) -> int:
+    """Invert ``wifi.signal_from_dbm`` (0-100 quality -> approximate dBm)."""
+    value = max(0.0, min(100.0, float(percent)))
+    return int(round(value * 0.6 - 90.0))
+
+
 def distance_for(rssi: float, tx_power: float = -59.0,
                  path_loss: float = 2.0) -> float:
     return 10.0 ** ((tx_power - float(rssi)) / (10.0 * path_loss))
@@ -202,7 +208,8 @@ class SignalFinder:
                 continue
             if not target.bssid and row.ssid != target.ssid:
                 continue
-            self._update(int(row.signal), now)
+            # ``WifiNetwork.signal`` is a 0-100 quality figure, not dBm.
+            self._update(dbm_from_quality(row.signal), now)
             return
         self.error = "target not in scan cache"
 

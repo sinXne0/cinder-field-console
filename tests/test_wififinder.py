@@ -40,6 +40,33 @@ def test_calibration_sets_range_reference():
     assert finder.tx_power > -80
 
 
+def test_quality_to_dbm():
+    # wifi.signal_from_dbm maps -90..-30 dBm to 0..100 percent.
+    assert wififinder.dbm_from_quality(0) == -90
+    assert wififinder.dbm_from_quality(100) == -30
+    assert wififinder.dbm_from_quality(50) == -60
+
+
+def test_scan_cache_rows_are_converted_to_dbm(monkeypatch):
+    finder = wififinder.SignalFinder(sim=True)
+    finder.iface = "wlan0"
+    finder.set_target(wififinder.FinderTarget(
+        "Far AP", "aa:bb:cc:dd:ee:ff", "6", "WPA2"))
+
+    class Row:
+        ssid = "Far AP"
+        bssid = "aa:bb:cc:dd:ee:ff"
+        signal = 50  # percent quality, not dBm
+
+    monkeypatch.setattr(wififinder, "_link_signal", lambda _iface: (None, ""))
+    monkeypatch.setattr(wififinder.wifi, "cached_networks",
+                        lambda _iface=None: [Row()])
+    monkeypatch.setattr(wififinder.wifi, "rescan", lambda _iface=None: (True, ""))
+    finder._sample()
+    # 50% quality == -60 dBm, never the raw 50.
+    assert finder.rssi == -60
+
+
 def test_finder_screens_construct(tmp_path):
     assert any(row[0] == "wififinder" for row in MODULES)
     app = App(sim=True, data_dir=tmp_path / "data")
