@@ -138,6 +138,7 @@ class FakeSession:
         self.latest = None
         self.replayed = []
         self.listening = False
+        self.starts = 0
 
     def probe(self):
         return {"ready": True, "error": "", "version": 0x14,
@@ -162,6 +163,7 @@ class FakeSession:
 
     def start_listen(self, duration=8.0):
         self.listening = True
+        self.starts += 1
 
     def stop(self):
         self.listening = False
@@ -427,5 +429,23 @@ def test_listen_screen_draws_all_states(tmp_path):
             "rssi": -90, "edges": 0,
         }
         app.draw()
+    finally:
+        app.shutdown()
+
+
+def test_listen_screen_save_and_restart_keys(tmp_path):
+    from cinder.input.keys import KeyEvent
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        session = FakeSession()
+        app.subghz = session
+        screen = SubGhzListenScreen(app)
+        app.push(screen)
+        assert session.starts == 1
+        assert screen.on_key(KeyEvent("r")) is True
+        assert session.starts == 2
+        # Save with no burst reports the session error instead of raising.
+        assert screen.on_key(KeyEvent("s")) is True
     finally:
         app.shutdown()

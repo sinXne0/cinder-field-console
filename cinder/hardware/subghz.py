@@ -947,6 +947,9 @@ class _ListenThread:
                             session.latest = _make_capture(session, burst)
                             session.status = "captured"
                             burst = []
+                            # "Press the remote once": hold the first complete
+                            # burst instead of silently replacing it later.
+                            break
                         if len(burst) > MAX_DURATIONS:
                             burst = burst[-MAX_DURATIONS:]
                     previous = stamp

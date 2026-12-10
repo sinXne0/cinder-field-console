@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.59.12 — 2026-12-10
+
+### Sub-GHz listen refinements
+
+- The first complete OOK burst is now held; later noise cannot silently
+  replace what the screen shows and what `s` saves.
+- `r` starts another listen without leaving the screen.
+- The signal card shows live measured RSSI while waiting for a burst.
+- The format card only shows a short code when it is meaningful.
+- Footer keeps Save, Again, Stop and Back visible on the 320 px panel.
+
 ## 0.59.11 — 2026-12-10
 
 ### Update hotfix

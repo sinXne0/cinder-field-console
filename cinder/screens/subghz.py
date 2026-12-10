@@ -176,7 +176,8 @@ class SubGhzListenScreen(Screen):
         return True
 
     def hints(self):
-        return [("s", "Save"), ("f", "Band"), ("x", "Stop"), ("esc", "Back")]
+        return [("s", "Save"), ("r", "Again"), ("x", "Stop"),
+                ("esc", "Back")]
 
     def on_key(self, event) -> bool:
         if event.key == "esc":
@@ -184,6 +185,14 @@ class SubGhzListenScreen(Screen):
             return True
         if event.key == "s":
             self._save()
+            return True
+        if event.key == "r":
+            if self.session is None:
+                self.app.toast("no CC1101 session")
+                return True
+            self.session.start_listen(8.0)
+            self.app.toast("listening again")
+            self.app.invalidate()
             return True
         if event.key == "f":
             self.app.push(SubGhzFrequencyScreen(self.app))
@@ -275,7 +284,7 @@ class SubGhzListenScreen(Screen):
             fmt = f"{protocol or 'OOK'} {bits}b"
         self._metric(c, (x0 + card * 2 + gap * 2, top, x1, bottom),
                      "FORMAT", fmt, theme.ACCENT if protocol else theme.TEXT_DIM,
-                     code[:14] if code else "")
+                     code[:14] if len(code) >= 4 else "")
 
         # state / progress ----------------------------------------------
         progress = snap.get("progress", 0.0)
