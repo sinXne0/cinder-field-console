@@ -157,9 +157,14 @@ class SubGhzListenScreen(Screen):
         self.session = getattr(app, "subghz", None)
         self._last = 0.0
         self._last_status = None
+        self._started = False
 
     def on_enter(self) -> None:
-        self._last_status = None
+        # Only arm on first entry: returning from a child screen must not
+        # erase a capture the operator is about to save.
+        if self._started:
+            return
+        self._started = True
         if self.session is not None:
             self.session.start_listen(0.0)
 

@@ -464,6 +464,9 @@ def test_listen_screen_save_and_restart_keys(tmp_path):
         screen = SubGhzListenScreen(app)
         app.push(screen)
         assert session.starts == 1
+        # Returning from a child screen must not clear the capture.
+        screen.on_enter()
+        assert session.starts == 1
         assert screen.on_key(KeyEvent("r")) is True
         assert session.starts == 2
         # Save with no burst reports the session error instead of raising.
@@ -507,11 +510,14 @@ def test_stable_burst_rejects_noise_and_requires_repeats():
                              durations_us=_ev1527(0x123456))
     assert not subghz._stable_burst(decoded, [])
     assert subghz._stable_burst(decoded, [subghz._burst_signature(decoded)])
+    # A single strong press is accepted immediately.
+    assert subghz._stable_burst(decoded, [], strong=True)
 
     raw = subghz.Capture(freq_mhz=433, durations_us=_ev1527(0x0F0F0F))
     raw_sig = subghz._burst_signature(raw)
     assert not subghz._stable_burst(raw, [raw_sig])
     assert subghz._stable_burst(raw, [raw_sig, raw_sig])
+    assert subghz._stable_burst(raw, [], strong=True)
 
     # Sub-millisecond timing jitter still matches the same remote frame.
     jittered = subghz.Capture(freq_mhz=433, durations_us=[

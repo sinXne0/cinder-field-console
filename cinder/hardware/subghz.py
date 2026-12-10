@@ -889,7 +889,7 @@ class SubGhzSession:
     # ------------------------------------------------------------------
     def save_latest(self, label: str = "") -> Path:
         if self.latest is None:
-            raise SubGhzError("no signal captured yet")
+            raise SubGhzError("no signal locked yet; hold the remote")
         self.latest.label = label
         return CaptureStore(self.paths).save(self.latest)
 
@@ -947,13 +947,28 @@ class _ListenThread:
             previous_level = 0
             session.edges = 0
             last_rssi = 0.0
+            noise_floor: float | None = session.rssi
+            peak_rssi = (session.rssi if session.rssi is not None else -120.0)
+            peak_at = time.monotonic()
             try:
                 while (not session._stop
                        and (deadline is None or time.monotonic() < deadline)):
-                    if time.monotonic() - last_rssi >= 0.4:
-                        last_rssi = time.monotonic()
+                    now = time.monotonic()
+                    interval = 0.02 if burst else 0.1
+                    if now - last_rssi >= interval:
+                        last_rssi = now
                         try:
-                            session.rssi = radio.read_rssi()
+                            value = radio.read_rssi()
+                            session.rssi = value
+                            if not burst:
+                                noise_floor = (value if noise_floor is None
+                                               else 0.85 * noise_floor
+                                               + 0.15 * value)
+                            if now - peak_at > 1.0:
+                                peak_rssi = value
+                                peak_at = now
+                            elif value > peak_rssi:
+                                peak_rssi = value
                         except Exception:
                             pass
                     ready, _, _ = select.select([proc.stdout], [], [], 0.25)
@@ -976,6 +991,9 @@ class _ListenThread:
                             previous = stamp
                             previous_level = level
                             continue
+                        if not burst:
+                            peak_rssi = (session.rssi
+                                         if session.rssi is not None else -120.0)
                         session.edges += 1
                         burst.append((previous_level, round(duration, 1)))
                         if duration > BURST_GAP_US and len(burst) >= MIN_BURST_EDGES:
@@ -984,7 +1002,12 @@ class _ListenThread:
                             # for another read.  The radio keeps listening.
                             if session.armed:
                                 capture = _make_capture(session, burst)
-                                if _stable_burst(capture, recent):
+                                if peak_rssi > -120:
+                                    capture.rssi = int(round(peak_rssi))
+                                strong = (peak_rssi >= -78 or
+                                          (noise_floor is not None
+                                           and peak_rssi >= noise_floor + 10))
+                                if _stable_burst(capture, recent, strong):
                                     session.latest = capture
                                     session.status = "detected"
                                     session.armed = False
@@ -1031,24 +1054,30 @@ def _burst_signature(capture: Capture) -> tuple:
 
 
 def _same_frame(first: tuple, second: tuple) -> bool:
-    if (first[0] != second[0] or first[2] != second[2]
+    # Remote repeats can lose or gain an edge and drift a little in timing.
+    if (abs(first[0] - second[0]) > 2 or first[2] != second[2]
             or first[3] != second[3] or first[4] != second[4]):
         return False
-    tolerance = max(500.0, first[1] * 0.02, second[1] * 0.02)
+    tolerance = max(1000.0, first[1] * 0.08, second[1] * 0.08)
     return abs(first[1] - second[1]) <= tolerance
 
 
-def _stable_burst(capture: Capture, recent: list[tuple]) -> bool:
-    """Return True when a burst repeats like a real remote frame.
+def _stable_burst(capture: Capture, recent: list[tuple],
+                  strong: bool = False) -> bool:
+    """Return True when a burst is a real remote frame.
 
-    Random noise does not transmit the same code and pulse train three times
-    in a row, so requiring repeats keeps bogus formats off the screen.  A
-    decoded frame with a code needs two sightings; a raw frame needs three.
+    A single strong press is accepted immediately.  Otherwise the frame must
+    repeat: two sightings for a decoded code, three for an undecoded train.
     """
     if capture.edges < 12:
         return False
     if capture.bits and capture.bits < 8:
         return False
+    if strong and capture.edges >= 20 and capture.length_us >= 8000:
+        if capture.bits >= DISPLAY_MIN_BITS and capture.code:
+            return True
+        if capture.edges >= 28 and capture.length_us >= 15000:
+            return True
     signature = _burst_signature(capture)
     matches = sum(1 for other in recent if _same_frame(signature, other))
     if capture.bits >= DISPLAY_MIN_BITS and capture.code:

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.59.18 — 2026-12-10
+
+### Fob capture reliability
+
+- A single strong remote press now locks immediately; repeated frames are no
+  longer required for a clear, decodable fob signal.
+- Repeat matching tolerates an edge of jitter and 8% timing drift, so weaker
+  remotes that repeat still lock.
+- The receiver samples RSSI during the burst and stores the peak with the
+  capture, instead of using a slow idle sample.
+- `s` now always saves the locked result; the failure toast says
+  `no signal locked yet` when the reader is still waiting.
+- Returning from a child screen no longer re-arms the reader and erases the
+  capture that was about to be saved.
+
 ## 0.59.17 — 2026-12-10
 
 ### Sub-GHz is now a reader, not a noise display
