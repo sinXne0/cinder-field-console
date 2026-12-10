@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.57.1 — 2026-12-10
+
+### Fixed
+
+- **Sub-GHz cap safety.** Before powering the CC1101 path, Cinder checks for
+  the Cap LoRa-1262 antenna switch at I2C `0x43`. If the LoRa cap is still
+  seated (it shares the slot), the probe now refuses and tells the operator to
+  power off and swap caps instead of driving GPIO26/EXT5V.
+
 ## 0.57.0 — 2026-12-10
 
 ### Added

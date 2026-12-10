@@ -526,6 +526,18 @@ class SubGhzSession:
         return bool(self.radio.version)
 
     def probe(self) -> dict:
+        # The CC1101 and LoRa caps share one slot.  The LoRa antenna switch is
+        # visible at I2C 0x43; refuse before powering the CC1101 path.
+        try:
+            from .lora import Pi4ioAntenna
+            if Pi4ioAntenna().present():
+                self.status = "unavailable"
+                self.error = ("Cap LoRa-1262 detected; power off and swap to "
+                              "the Cap CC1101")
+                return {"ready": False, "error": self.error,
+                        "version": 0, "freq_mhz": self.freq_mhz}
+        except Exception:
+            pass
         try:
             self.radio.open()
             self.status = "ready"
