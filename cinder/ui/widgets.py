@@ -146,6 +146,25 @@ def _privacy_chip(c: Canvas, mid: int) -> int:
     return width + 3
 
 
+def _privacy_bar(c: Canvas, screen, mid: int) -> None:
+    """Draw the privacy chip and re-lay the breadcrumb around it.
+
+    Themed status bars place the breadcrumb for the ``CINDER`` wordmark, which
+    is narrower than the privacy chip.  Without this the chip covered the
+    start of the breadcrumb.
+    """
+    # Keep clear of the themed clock, which is right-aligned at x=195.
+    right = 162
+    c.rect((0, 0, right, theme.TOP_H - 2), fill=theme.BLACK)
+    brand_w = _privacy_chip(c, mid)
+    crumb = getattr(screen, "breadcrumb", "") or ""
+    if crumb:
+        cx = theme.PAD + brand_w + 9
+        c.text((cx, mid),
+               c.fit(crumb.upper(), max(24, right - cx), theme.SMALL_FONT),
+               theme.SMALL_FONT, theme.TEXT_DIM, anchor="lm")
+
+
 def draw_top_bar(c: Canvas, app, screen) -> None:
     mid = theme.TOP_H // 2
     themed = getattr(app, "theme", None)
@@ -153,7 +172,7 @@ def draw_top_bar(c: Canvas, app, screen) -> None:
         try:
             if themed.draw_status_bar(c, app, screen):
                 if privacy.enabled():
-                    _privacy_chip(c, mid)
+                    _privacy_bar(c, screen, mid)
                 return
         except Exception:
             pass

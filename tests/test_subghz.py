@@ -389,7 +389,7 @@ def test_session_snapshot_exposes_live_burst_fields(tmp_path):
     assert snap["latest_rssi"] == -61
     assert snap["latest_edges"] == len(_ev1527(0x123456))
     assert snap["latest_length"] > 0
-    assert 0 < len(snap["latest_pulses"]) <= 160
+    assert 0 < len(snap["latest_pulses"]) <= 400
     assert snap["latest_pulses"][0][0] in (0, 1)
     assert snap["duration"] == 8.0
     assert snap["indefinite"] is False
@@ -493,3 +493,24 @@ def test_start_listen_positive_duration_is_bounded(tmp_path):
         assert session.snapshot()["indefinite"] is False
     finally:
         session.stop()
+
+
+def test_stable_burst_filters_noise_and_accepts_repeats():
+    short = subghz.Capture(freq_mhz=433, bits=7, code="1",
+                           protocol="PWM7",
+                           durations_us=[(1, 300.0), (0, 600.0)] * 8)
+    assert not subghz._stable_burst(short, [])
+
+    decoded = subghz.Capture(freq_mhz=433, bits=24, code="123456",
+                             protocol="EV1527",
+                             durations_us=_ev1527(0x123456))
+    assert subghz._stable_burst(decoded, [])
+
+    raw = subghz.Capture(freq_mhz=433, durations_us=_ev1527(0x0F0F0F))
+    assert not subghz._stable_burst(raw, [])
+    assert subghz._stable_burst(raw, [subghz._burst_signature(raw)])
+    # The signature tolerates sub-millisecond timing jitter.
+    jittered = subghz.Capture(freq_mhz=433, durations_us=[
+        (level, duration + 40.0) for level, duration in raw.durations_us])
+    assert subghz._stable_burst(
+        jittered, [subghz._burst_signature(raw)])

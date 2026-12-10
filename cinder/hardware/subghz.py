@@ -54,6 +54,14 @@ DEFAULT_POWER = 10
 BURST_GAP_US = 5000
 MIN_BURST_EDGES = 8
 MAX_DURATIONS = 4000
+# A burst is shown only when it looks like a real frame (enough bits/edges and
+# length) or when the same fingerprint repeats. Ambient noise otherwise made
+# the format chip cycle through PWM3/PWM5/PWM7 several times per second.
+DISPLAY_MIN_BITS = 10
+DISPLAY_MIN_EDGES = 20
+DISPLAY_MIN_LENGTH_US = 8000
+DISPLAY_DWELL_S = 0.7
+RECENT_BURSTS = 12
 MAX_TX_SECONDS = 5.0
 
 KNOWN_VERSIONS = (0x04, 0x14, 0x20, 0x3F, 0x94, 0xBF, 0xFC)
@@ -865,7 +873,7 @@ class SubGhzSession:
             "latest_code": latest.code if latest else "",
             "latest_rssi": latest.rssi if latest else None,
             "latest_pulses": [[level, round(duration, 1)]
-                              for level, duration in (latest.durations_us[-160:]
+                              for level, duration in (latest.durations_us[-400:]
                                                       if latest else [])],
             "elapsed": round(elapsed, 1),
             "duration": round(self._duration, 1),
@@ -931,6 +939,8 @@ class _ListenThread:
             deadline = (time.monotonic() + self.duration
                         if self.duration else None)
             burst: list[tuple[int, float]] = []
+            recent: list[tuple] = []
+            last_promote = 0.0
             previous: float | None = None
             previous_level = 0
             session.edges = 0
@@ -967,10 +977,18 @@ class _ListenThread:
                         session.edges += 1
                         burst.append((previous_level, round(duration, 1)))
                         if duration > BURST_GAP_US and len(burst) >= MIN_BURST_EDGES:
-                            # Keep the newest complete burst and stay live;
+                            # Keep the newest stable frame and stay live;
                             # listening ends only on stop (or a bounded run).
-                            session.latest = _make_capture(session, burst)
-                            session.bursts += 1
+                            capture = _make_capture(session, burst)
+                            now = time.monotonic()
+                            if (_stable_burst(capture, recent)
+                                    and now - last_promote >= DISPLAY_DWELL_S):
+                                session.latest = capture
+                                session.bursts += 1
+                                last_promote = now
+                            recent.append(_burst_signature(capture))
+                            if len(recent) > RECENT_BURSTS:
+                                recent.pop(0)
                             burst = []
                         if len(burst) > MAX_DURATIONS:
                             burst = burst[-MAX_DURATIONS:]
@@ -1001,6 +1019,32 @@ class _ListenThread:
                 radio.stop()
             except Exception:
                 pass
+
+
+def _burst_signature(capture: Capture) -> tuple[int, float, int]:
+    """Identity for repeat detection before timing jitter is applied."""
+    return (capture.edges, capture.length_us, capture.bits)
+
+
+def _same_frame(first: tuple, second: tuple) -> bool:
+    if first[0] != second[0] or first[2] != second[2]:
+        return False
+    tolerance = max(2000.0, first[1] * 0.05, second[1] * 0.05)
+    return abs(first[1] - second[1]) <= tolerance
+
+
+def _stable_burst(capture: Capture, recent: list[tuple]) -> bool:
+    """Return True when a burst is worth showing on the live screen."""
+    if (capture.bits >= DISPLAY_MIN_BITS
+            and capture.edges >= DISPLAY_MIN_EDGES
+            and capture.length_us >= DISPLAY_MIN_LENGTH_US):
+        return True
+    # Raw signals without a decoder still count when the same frame repeats;
+    # random noise almost never produces the same edge/length signature twice.
+    if capture.edges < 12:
+        return False
+    signature = _burst_signature(capture)
+    return any(_same_frame(signature, other) for other in recent)
 
 
 def _make_capture(session: SubGhzSession,

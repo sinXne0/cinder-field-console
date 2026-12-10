@@ -294,7 +294,7 @@ class SubGhzListenScreen(Screen):
             if indefinite:
                 detail = f"{elapsed:.1f} s"
                 if bursts:
-                    detail += f" · {bursts} burst" + ("s" if bursts != 1 else "")
+                    detail += f" · {bursts} frame" + ("s" if bursts != 1 else "")
                 detail += " · x stops"
             else:
                 detail = f"{min(elapsed, duration):.1f} / {duration:.1f} s"
@@ -399,9 +399,22 @@ class SubGhzListenScreen(Screen):
                                  outline=theme.LINE_SOFT)
         base = y1 - 8
         peak = y0 + 10
-        for gx in range(x0 + 40, x1, 40):
+        length = snap.get("latest_length", 0.0) or 0.0
+        # Coarse, stable timebase: small frames fill the panel, but the scale
+        # only changes in steps so the trace does not jump on every burst.
+        window = 25_000.0
+        for candidate in (25_000.0, 50_000.0, 100_000.0, 200_000.0, 500_000.0):
+            window = candidate
+            if length <= candidate:
+                break
+        pad = 8
+        span = (x1 - x0) - pad * 2
+        for fraction in (0.25, 0.5, 0.75):
+            gx = x0 + pad + int(span * fraction)
             c.line((gx, y0 + 4, gx, y1 - 4), fill=theme.LINE_SOFT)
         c.line((x0 + 6, base, x1 - 6, base), fill=theme.ACCENT_DIM)
+        c.text((x1 - 7, y0 + 2), f"{window / 1000:g} ms", 7,
+               theme.TEXT_FAINT, anchor="ra", mono=True)
         pulses = snap.get("latest_pulses") or []
         if not pulses:
             if snap["status"] == "listening":
@@ -413,10 +426,7 @@ class SubGhzListenScreen(Screen):
                        "no signal captured", 9, theme.TEXT_FAINT,
                        anchor="mm")
         else:
-            pad = 8
-            span = (x1 - x0) - pad * 2
-            total = sum(duration for _level, duration in pulses) or 1.0
-            scale = span / total
+            scale = span / window
             fill = tuple(int(value * 0.34) for value in theme.ACCENT)
             cursor = 0.0
             prev_y = None

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.59.15 — 2026-12-10
+
+### Stable Sub-GHz capture
+
+- Ambient noise no longer cycles through bogus `PWM3 3b` / `PWM5 5b` /
+  `PWM7 7b` formats. A frame is shown only when it decodes with enough bits
+  and edges, or when the same frame repeats within a short window.
+- The live trace uses a coarse, stable timebase (25/50/100/200/500 ms) with a
+  `100 ms`-style scale label, so it no longer rescales wildly on every burst.
+- Repeated updates are limited to one every 0.7 s, keeping the display calm.
+- The privacy chip no longer covers the start of the breadcrumb; the clock
+  stays visible and the breadcrumb is re-laid out beside the chip.
+- The frame counter now counts stable, displayable frames instead of raw
+  noise bursts.
+
 ## 0.59.14 — 2026-12-10
 
 ### Continuous listen + instrument redesign
