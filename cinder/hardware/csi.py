@@ -13,6 +13,7 @@ The listener is read-only local UDP.  It never sends to the C6.
 
 from __future__ import annotations
 
+import math
 import socket
 import struct
 import threading
@@ -112,11 +113,12 @@ class CsiListener:
 
     def snapshot(self) -> dict:
         vitals = dict(self.vitals or {})
-        # RuView's presence score is normally 0..1; make a 0..100 motion field.
+        # RuView's scores are not guaranteed to be 0..1; map them smoothly.
         score = vitals.get("presence_score")
         motion = 0.0
-        if isinstance(score, (int, float)):
-            motion = max(0.0, min(100.0, float(score) * 100.0))
+        if vitals.get("presence") or vitals.get("motion"):
+            value = float(score) if isinstance(score, (int, float)) else 0.0
+            motion = min(100.0, 25.0 + 18.0 * math.log1p(max(0.0, value)))
         if vitals.get("motion"):
             motion = max(motion, 35.0)
         return {

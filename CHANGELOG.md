@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.50.1 — 2026-12-10
+
+### Fixed
+
+- **C6 vitals motion mapping.** RuView presence scores are not always 0–1, so
+  the fused CSI motion field could saturate at 100%. It now maps the score
+  smoothly and still respects the motion flag, giving a usable radar level.
+
 ## 0.50.0 — 2026-12-10
 
 ### Changed
