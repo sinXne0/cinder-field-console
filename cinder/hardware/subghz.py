@@ -215,6 +215,14 @@ class Capture:
         )
 
 
+@dataclass
+class CaptureRef:
+    """Where a capture lives: one JSON file or one line in a pack bundle."""
+    kind: str
+    path: Path
+    index: int = -1
+
+
 def frequency_word(freq_mhz: float) -> int:
     return int((freq_mhz * 65536.0) / 26.0) & 0xFFFFFF
 
@@ -911,9 +919,13 @@ class CaptureStore:
     def export_dir(self) -> Path:
         return self.directory / "exports"
 
+    @property
+    def packs_dir(self) -> Path:
+        return self.directory / "packs"
+
     def _ensure(self) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
-        for path in (self.import_dir, self.export_dir):
+        for path in (self.import_dir, self.export_dir, self.packs_dir):
             path.mkdir(parents=True, exist_ok=True)
         try:
             os.chmod(self.directory, 0o700)
@@ -955,12 +967,111 @@ class CaptureStore:
 
     def fingerprints(self) -> set[str]:
         found: set[str] = set()
+        for _ref, capture in self.entries():
+            found.add(capture.fingerprint)
+        return found
+
+    def entries(self):
+        """Yield (CaptureRef, Capture) for individual files and pack bundles."""
         for path in self.list():
             try:
-                found.add(self.load(path).fingerprint)
+                yield CaptureRef("file", path), self.load(path)
             except Exception:
                 continue
-        return found
+        if not self.packs_dir.is_dir():
+            return
+        for path in sorted(self.packs_dir.glob("*.jsonl")):
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    header = handle.readline()
+                    if not header:
+                        continue
+                    for index, line in enumerate(handle):
+                        try:
+                            yield (CaptureRef("pack", path, index),
+                                   Capture.from_dict(json.loads(line)))
+                        except Exception:
+                            continue
+            except OSError:
+                continue
+
+    def count(self) -> int:
+        return sum(1 for _ in self.entries())
+
+    def save_bundle(self, captures, name: str,
+                    known: set[str] | None = None) -> tuple[Path | None, int, int]:
+        """Write many captures as one JSONL pack; returns (path, new, dup)."""
+        self._ensure()
+        seen = set(known) if known is not None else self.fingerprints()
+        unique: list[Capture] = []
+        duplicate = 0
+        for capture in captures:
+            fingerprint = capture.fingerprint
+            if fingerprint in seen:
+                duplicate += 1
+                continue
+            seen.add(fingerprint)
+            unique.append(capture)
+        if not unique:
+            return None, 0, duplicate
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        slug = "".join(ch if ch.isalnum() or ch in "-_" else "-"
+                       for ch in name.lower())[:40].strip("-") or "pack"
+        path = self.packs_dir / f"pack-{stamp}-{slug}.jsonl"
+        suffix = 1
+        while path.exists():
+            path = self.packs_dir / f"pack-{stamp}-{slug}-{suffix}.jsonl"
+            suffix += 1
+        tmp = path.with_suffix(".tmp")
+        with open(tmp, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({
+                "type": "cinder-subghz-pack",
+                "name": name,
+                "count": len(unique),
+                "created": time.time(),
+            }, separators=(",", ":")) + "\n")
+            for capture in unique:
+                handle.write(json.dumps(capture.as_dict(),
+                                        separators=(",", ":")) + "\n")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+        return path, len(unique), duplicate
+
+    def load_ref(self, ref: CaptureRef) -> Capture:
+        if ref.kind == "file":
+            return self.load(ref.path)
+        with open(ref.path, "r", encoding="utf-8") as handle:
+            handle.readline()
+            for index, line in enumerate(handle):
+                if index == ref.index:
+                    return Capture.from_dict(json.loads(line))
+        raise SubGhzError("capture no longer exists")
+
+    def delete_ref(self, ref: CaptureRef) -> None:
+        if ref.kind == "file":
+            self.delete(ref.path)
+            return
+        path = ref.path
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        if not lines:
+            path.unlink(missing_ok=True)
+            return
+        header = lines[0]
+        keep = [line for index, line in enumerate(lines[1:])
+                if index != ref.index]
+        if keep:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(header + "".join(keep), encoding="utf-8")
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            tmp.replace(path)
+        else:
+            path.unlink(missing_ok=True)
 
     def import_file(self, path: Path, sample_rate: float = 2_000_000.0,
                     freq_mhz: float = DEFAULT_FREQ,

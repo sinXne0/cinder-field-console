@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.59.3 — 2026-12-10
+
+### Fixed
+
+- **Large sub-GHz packs install as one bundle.** The 11k-file Flipper pack used
+  to create 11k separate JSON files, which saturated the SD card and could hang
+  the device. Packs are now stored as a single JSONL bundle: the real 11,252
+  file pack imports in ~39 s, deduplicates by timing fingerprint and is read
+  lazily by the Captures list.
+- **Pack install preserves the pack name** and reports imported/duplicate/
+  failed counts.
+
 ## 0.59.2 — 2026-12-10
 
 ### Added

@@ -88,6 +88,11 @@ def _validate(pack: dict) -> dict:
         size = 0
     if size < 0 or size > MAX_PACK_BYTES:
         raise PackError(f"pack {name}: size is invalid")
+    try:
+        rate = float(pack.get("rate", 2_000_000) or 2_000_000)
+        freq = float(pack.get("freq", 433.92) or 433.92)
+    except (TypeError, ValueError):
+        raise PackError(f"pack {name}: rate/freq is invalid")
     return {
         "id": str(pack.get("id") or name).strip(),
         "name": name,
@@ -97,6 +102,8 @@ def _validate(pack: dict) -> dict:
         "size": size,
         "count": int(pack.get("count", 0) or 0),
         "note": str(pack.get("note", "")).strip(),
+        "rate": rate,
+        "freq": freq,
     }
 
 
@@ -138,6 +145,14 @@ def pack_detail(pack: dict) -> str:
     return " · ".join(bits)
 
 
+def _temp_zip(data: bytes) -> Path:
+    handle = tempfile.NamedTemporaryFile(prefix="cinder-pack-", suffix=".zip",
+                                         delete=False)
+    with handle:
+        handle.write(data)
+    return Path(handle.name)
+
+
 def _extract(zip_path: Path, destination: Path) -> int:
     total = 0
     count = 0
@@ -170,23 +185,55 @@ def install_pack(pack: dict, paths, job=None) -> dict:
     if pack.get("size") and len(data) != int(pack["size"]):
         raise PackError(
             f"size mismatch: got {len(data)} bytes, expected {pack['size']}")
-    _progress(job, 0.35, "verify")
+    _progress(job, 0.3, "verify")
     digest = hashlib.sha256(data).hexdigest()
     if digest != pack["sha256"]:
         raise PackError("SHA-256 mismatch; pack rejected")
-    _progress(job, 0.5, "extract")
-    with tempfile.TemporaryDirectory(prefix="cinder-pack-") as tmp:
-        archive = Path(tmp) / "pack.zip"
-        archive.write_bytes(data)
-        extract = Path(tmp) / "extract"
-        extract.mkdir()
+    _progress(job, 0.45, "parse")
+    rate = float(pack.get("rate", 2_000_000) or 2_000_000)
+    freq = float(pack.get("freq", 433.92) or 433.92)
+    captures = []
+    failed = 0
+    total = 0
+    try:
+        with zipfile.ZipFile(archive := _temp_zip(data)) as zf:
+            members = [m for m in zf.infolist() if not m.is_dir()]
+            for member in members:
+                if member.file_size > MAX_PACK_BYTES:
+                    continue
+                total += member.file_size
+                if total > MAX_PACK_BYTES * 2:
+                    raise PackError("uncompressed pack exceeds the size limit")
+                relative = Path(member.filename)
+                if relative.is_absolute() or ".." in relative.parts:
+                    continue
+                suffix = relative.suffix.lower()
+                if suffix not in subghz._SUB_SUFFIXES + subghz._IQ_SUFFIXES:
+                    continue
+                try:
+                    raw = zf.read(member)
+                    if suffix in subghz._SUB_SUFFIXES:
+                        capture = subghz.parse_flipper_sub(
+                            raw.decode("utf-8", errors="replace"),
+                            fallback_freq=freq)
+                    else:
+                        capture = subghz.parse_hackrf_iq(
+                            raw, rate, freq_mhz=freq)
+                    capture.label = capture.label or relative.stem[:48]
+                    captures.append(capture)
+                except Exception:
+                    failed += 1
+    except zipfile.BadZipFile as exc:
+        raise PackError(f"not a ZIP pack: {exc}") from exc
+    finally:
         try:
-            count = _extract(archive, extract)
-        except zipfile.BadZipFile as exc:
-            raise PackError(f"not a ZIP pack: {exc}") from exc
-        if count == 0:
-            raise PackError("pack contains no .sub/.raw/.iq files")
-        _progress(job, 0.65, f"import {count}")
-        result = subghz.CaptureStore(paths).import_directory(extract)
+            archive.unlink(missing_ok=True)
+        except Exception:
+            pass
+    if not captures:
+        raise PackError("pack contains no usable .sub/.raw/.iq files")
+    _progress(job, 0.7, f"import {len(captures)}")
+    _saved, imported, duplicate = subghz.CaptureStore(paths).save_bundle(
+        captures, pack.get("name", "pack"))
     _progress(job, 1.0, "done")
-    return result
+    return {"imported": imported, "duplicate": duplicate, "failed": failed}

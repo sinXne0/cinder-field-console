@@ -75,10 +75,10 @@ def test_catalog_install_and_dedupe(tmp_path):
         assert entry["url"] == base + "pack.zip"
         result = subghz_packs.install_pack(entry, app.paths)
         assert result["imported"] == 2
-        assert len(subghz.CaptureStore(app.paths).list()) == 2
+        assert subghz.CaptureStore(app.paths).count() == 2
         again = subghz_packs.install_pack(entry, app.paths)
         assert again["duplicate"] == 2
-        assert len(subghz.CaptureStore(app.paths).list()) == 2
+        assert subghz.CaptureStore(app.paths).count() == 2
     finally:
         if server is not None:
             server.shutdown()
@@ -99,7 +99,7 @@ def test_bad_hash_is_rejected(tmp_path):
         entry = subghz_packs.load_catalog(app.settings)["packs"][0]
         with pytest.raises(subghz_packs.PackError):
             subghz_packs.install_pack(entry, app.paths)
-        assert subghz.CaptureStore(app.paths).list() == []
+        assert subghz.CaptureStore(app.paths).count() == 0
     finally:
         if server is not None:
             server.shutdown()

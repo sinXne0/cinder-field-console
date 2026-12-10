@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 from .. import theme
 from ..hardware import subghz, subghz_packs
 from ..ui.canvas import Canvas
@@ -259,24 +260,20 @@ class SubGhzCapturesScreen(ListScreen):
     def refresh(self) -> None:
         store = subghz.CaptureStore(self.app.paths)
         items = []
-        for path in store.list()[:40]:
-            try:
-                capture = store.load(path)
-            except Exception:
-                continue
+        for ref, capture in itertools.islice(store.entries(), 40):
             label = capture.label or "capture"
             items.append(MenuItem(
-                f"{capture.freq_mhz} MHz · {label}",
+                f"{capture.freq_mhz:g} MHz · {label}",
                 capture.summary(),
-                status="available", icon="wifi", data=(path, capture),
+                status="available", icon="wifi", data=(ref, capture),
             ))
         self.set_items(items, keep=True)
 
     def on_activate(self, item: MenuItem) -> None:
         if item.data is None:
             return
-        path, capture = item.data
-        self.app.push(SubGhzCaptureScreen(self.app, path, capture))
+        ref, capture = item.data
+        self.app.push(SubGhzCaptureScreen(self.app, ref, capture))
 
 
 class SubGhzCaptureScreen(Screen):
@@ -285,9 +282,10 @@ class SubGhzCaptureScreen(Screen):
     subtitle = "Raw OOK timings."
     arrow_aliases = False
 
-    def __init__(self, app, path, capture):
+    def __init__(self, app, ref, capture):
         super().__init__(app)
-        self.path = path
+        self.ref = ref
+        self.path = ref.path
         self.capture = capture
         self.session = getattr(app, "subghz", None)
 
@@ -305,7 +303,8 @@ class SubGhzCaptureScreen(Screen):
             self._export()
             return True
         if event.key == "d":
-            self.app.confirm("Delete capture", f"Delete {self.path.name}?",
+            name = self.capture.label or self.path.name
+            self.app.confirm("Delete capture", f"Delete {name}?",
                              "Delete", self._delete, danger=True)
             return True
         return False
@@ -345,7 +344,7 @@ class SubGhzCaptureScreen(Screen):
 
     def _delete(self) -> None:
         try:
-            subghz.CaptureStore(self.app.paths).delete(self.path)
+            subghz.CaptureStore(self.app.paths).delete_ref(self.ref)
         except subghz.SubGhzError as exc:
             self.app.toast(str(exc))
             return

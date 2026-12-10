@@ -198,7 +198,7 @@ def test_replay_requires_confirm_click(tmp_path):
                                  bits=24, code="123456")
         store = subghz.CaptureStore(app.paths)
         path = store.save(capture)
-        screen = SubGhzCaptureScreen(app, path, capture)
+        screen = SubGhzCaptureScreen(app, subghz.CaptureRef("file", path), capture)
         app.push(screen)
         screen._confirm_replay()
         dialog = app.screen
