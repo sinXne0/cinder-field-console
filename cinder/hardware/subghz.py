@@ -758,6 +758,8 @@ class SubGhzSession:
         self.error = ""
         self.latest: Capture | None = None
         self._ready = False
+        self._started_at = 0.0
+        self._duration = 0.0
         self._stop = False
         self._thread = None
 
@@ -815,6 +817,8 @@ class SubGhzSession:
         self.status = "listening"
         self.error = ""
         self.latest = None
+        self._started_at = time.monotonic()
+        self._duration = max(0.5, min(30.0, float(duration)))
         self._thread = _ListenThread(self, duration)
         self._thread.start()
 
@@ -827,6 +831,12 @@ class SubGhzSession:
         self.status = "idle"
 
     def snapshot(self) -> dict:
+        latest = self.latest
+        elapsed = 0.0
+        if self.status in ("listening", "captured") and self._started_at:
+            elapsed = max(0.0, time.monotonic() - self._started_at)
+        progress = (min(1.0, elapsed / self._duration)
+                    if self._duration else 0.0)
         return {
             "ready": self.ready,
             "status": self.status,
@@ -834,7 +844,19 @@ class SubGhzSession:
             "freq_mhz": self.freq_mhz,
             "power_dbm": self.power_dbm,
             "version": self.radio.version,
-            "latest": self.latest.summary() if self.latest else "",
+            "latest": latest.summary() if latest else "",
+            "latest_edges": latest.edges if latest else 0,
+            "latest_length": latest.length_us if latest else 0.0,
+            "latest_protocol": latest.protocol if latest else "",
+            "latest_bits": latest.bits if latest else 0,
+            "latest_code": latest.code if latest else "",
+            "latest_rssi": latest.rssi if latest else None,
+            "latest_pulses": [[level, round(duration, 1)]
+                              for level, duration in (latest.durations_us[-160:]
+                                                      if latest else [])],
+            "elapsed": round(elapsed, 1),
+            "duration": round(self._duration, 1),
+            "progress": round(progress, 3),
             "rssi": getattr(self, "rssi", None),
             "edges": getattr(self, "edges", 0),
         }
@@ -890,8 +912,15 @@ class _ListenThread:
             previous: float | None = None
             previous_level = 0
             session.edges = 0
+            last_rssi = 0.0
             try:
                 while not session._stop and time.monotonic() < deadline:
+                    if time.monotonic() - last_rssi >= 0.4:
+                        last_rssi = time.monotonic()
+                        try:
+                            session.rssi = radio.read_rssi()
+                        except Exception:
+                            pass
                     ready, _, _ = select.select([proc.stdout], [], [], 0.25)
                     if not ready:
                         continue
@@ -916,6 +945,7 @@ class _ListenThread:
                         burst.append((previous_level, round(duration, 1)))
                         if duration > BURST_GAP_US and len(burst) >= MIN_BURST_EDGES:
                             session.latest = _make_capture(session, burst)
+                            session.status = "captured"
                             burst = []
                         if len(burst) > MAX_DURATIONS:
                             burst = burst[-MAX_DURATIONS:]
@@ -932,6 +962,7 @@ class _ListenThread:
                         pass
             if burst and len(burst) >= MIN_BURST_EDGES and session.latest is None:
                 session.latest = _make_capture(session, burst)
+                session.status = "captured"
             if session.latest is None:
                 session.status = "no signal"
             else:

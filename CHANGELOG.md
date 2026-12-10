@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.59.10 — 2026-12-10
+
+### Sub-GHz listen screen
+
+- Rebuilt the Listen / capture screen as a live instrument panel: a real OOK
+  waveform drawn from the captured pulse train, a three-cell signal/burst/format
+  strip, and a listening progress bar with elapsed time.
+- Shows live measured RSSI while listening, not just after a burst.
+- Capture state is explicit (`LIVE`, `CAPTURED`, `STANDBY`) and the live burst
+  counters come from the actual capture (edges, length, protocol, bits, code).
+- The session snapshot now exposes the live pulse train, protocol, bits, code,
+  RSSI, progress and timing for screens and the web UI.
+- The screen only redraws while listening, so a held capture does not keep the
+  panel busy.
+- Saving without a CC1101 session reports it instead of raising.
+
 ## 0.59.9 — 2026-12-10
 
 ### Full audit pass
