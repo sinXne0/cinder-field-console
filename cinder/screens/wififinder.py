@@ -438,7 +438,14 @@ class WifiFinderLiveScreen(Screen):
                theme.TEXT_FAINT)
         trend = snap.get("trend", "steady")
         colour = theme.ACID if trend == "hotter" else theme.RED if trend == "colder" else theme.TEXT_DIM
-        c.text((x, y + 48), trend.upper(), 11, colour, bold=True)
+        label = trend.upper()
+        c.text((x, y + 48), label, 11, colour, bold=True)
+        if trend != "steady":
+            change = snap.get("delta")
+            if change is not None:
+                offset = c.text_width(label, 11, True) + 6
+                c.text((x + offset, y + 51), f"{change:+.1f} dB", 8,
+                       theme.TEXT_FAINT, mono=True)
         c.text((x, y + 62), f"PEAK {snap.get('peak') if snap.get('peak') is not None else '--'} dBm",
                7, theme.TEXT_FAINT, mono=True)
         uncertainty = snap.get("uncertainty")

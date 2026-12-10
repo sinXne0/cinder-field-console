@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.56.2 — 2026-12-10
+
+### Changed
+
+- The live trend now shows the sustained change next to the label, for example
+  `HOTTER +3.3 dB`, so it is clear what moved. `STEADY` stays bare.
+
 ## 0.56.1 — 2026-12-10
 
 ### Fixed
