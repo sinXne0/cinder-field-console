@@ -156,8 +156,10 @@ class SubGhzListenScreen(Screen):
         super().__init__(app)
         self.session = getattr(app, "subghz", None)
         self._last = 0.0
+        self._last_status = None
 
     def on_enter(self) -> None:
+        self._last_status = None
         if self.session is not None:
             self.session.start_listen(0.0)
 
@@ -168,9 +170,14 @@ class SubGhzListenScreen(Screen):
     def on_tick(self, now: float) -> bool:
         if self.session is None:
             return False
-        if self.session.snapshot().get("status") != "listening":
+        status = self.session.snapshot().get("status")
+        if status != self._last_status:
+            self._last_status = status
+            self._last = now
+            return True
+        if status != "listening":
             return False
-        if now - self._last < 0.2:
+        if now - self._last < 0.35:
             return False
         self._last = now
         return True
@@ -219,8 +226,9 @@ class SubGhzListenScreen(Screen):
     # -- drawing ---------------------------------------------------------
     _STATES = {
         "listening": ("LIVE", theme.ACID),
-        "captured": ("CAPTURED", theme.ACID),
+        "detected": ("LOCK", theme.ACID),
         "idle": ("IDLE", theme.TEXT_DIM),
+        "no signal": ("READY", theme.AMBER),
         "error": ("ERROR", theme.RED),
     }
 
@@ -251,89 +259,115 @@ class SubGhzListenScreen(Screen):
                theme.TEXT_FAINT, anchor="ra", mono=True)
         c.rect((x0, top + 25, x1, top + 25), fill=theme.LINE_SOFT)
 
-        # live OOK waveform ---------------------------------------------
-        self._wave(c, snap, (x0, top + 27, x1, top + 79))
-
-        # signal card + telemetry chips ---------------------------------
-        rssi = snap.get("latest_rssi")
-        if rssi is None:
-            rssi = snap.get("rssi")
-        rssi_colour = self._rssi_colour(rssi)
-        edges = snap.get("latest_edges", 0)
-        length_ms = snap.get("latest_length", 0.0) / 1000.0
-        protocol = snap.get("latest_protocol") or ("OOK" if edges else "")
-        bits = snap.get("latest_bits", 0)
-        code = snap.get("latest_code", "")
-        fmt = protocol or "waiting"
-        if bits:
-            fmt = f"{protocol or 'OOK'} {bits}b"
-        card_top = top + 82
-        card_bottom = top + 117
-        signal_w = 112
-        self._signal_card(c, (x0, card_top, x0 + signal_w, card_bottom),
-                          rssi, rssi_colour)
-        chip_x = x0 + signal_w + 6
-        self._chip(c, (chip_x, card_top, x1, card_top + 14),
-                   "BURST", f"{edges} edges" if edges else "no burst",
-                   theme.TEXT, f"{length_ms:.1f} ms" if edges else "")
-        self._chip(c, (chip_x, card_top + 17, x1, card_bottom),
-                   "FORMAT", fmt,
-                   theme.ACCENT if protocol else theme.TEXT_DIM,
-                   code[:12] if len(code) >= 4 else "")
-
-        # state / progress ----------------------------------------------
-        progress = snap.get("progress", 0.0)
-        elapsed = snap.get("elapsed", 0.0)
-        duration = snap.get("duration", 0.0) or 0.0
-        indefinite = bool(snap.get("indefinite"))
-        bursts = snap.get("bursts", 0)
-        if snap["status"] == "captured":
-            progress = 1.0
-            detail = "held · s to save"
-        elif snap["status"] == "listening":
-            if indefinite:
-                detail = f"{elapsed:.1f} s"
-                if bursts:
-                    detail += f" · {bursts} frame" + ("s" if bursts != 1 else "")
-                detail += " · x stops"
-            else:
-                detail = f"{min(elapsed, duration):.1f} / {duration:.1f} s"
-        elif snap["status"] == "idle" and edges:
-            detail = "capture held"
-        elif snap["status"] == "idle":
-            detail = "f to retune"
+        detected = (bool(snap.get("latest"))
+                    and snap["status"] in ("detected", "idle"))
+        if detected:
+            self._draw_result(c, snap, top, x0, x1)
         else:
-            detail = ""
-        if snap["error"]:
-            detail = snap["error"][:44]
-        state_label = {"listening": "LISTENING",
-                       "captured": "CAPTURED",
-                       "idle": "STANDBY"}.get(snap["status"], "READY")
-        mid = top + 123
+            self._draw_listening(c, snap, top, x0, x1)
+
+        # status row -----------------------------------------------------
+        elapsed = snap.get("elapsed", 0.0)
+        if detected:
+            if snap["status"] == "detected":
+                state_label, detail, hint = "SIGNAL HELD", "s save · r again", "x stop"
+            else:
+                state_label, detail, hint = "STOPPED", "s save", "r again"
+        elif snap["status"] == "listening":
+            state_label, detail, hint = f"{elapsed:.1f} s", "", "hold remote"
+        elif snap["status"] == "no signal":
+            state_label, detail, hint = "NO SIGNAL", "r to retry", "r again"
+        elif snap["status"] == "error":
+            state_label = "ERROR"
+            detail = (snap.get("error") or "")[:40]
+            hint = "r retry"
+        else:
+            state_label, detail, hint = "STOPPED", "r to listen", "r again"
+        mid = top + 126
         c.draw.ellipse((x0 + 2, mid - 2, x0 + 6, mid + 2), fill=colour)
         c.text((x0 + 11, mid), state_label, 9, colour, bold=True, anchor="lm")
         if detail:
             dx = x0 + 11 + c.text_width(state_label, 9, bold=True) + 8
-            c.text((dx, mid + 1), c.fit(detail, x1 - dx - 92, 8),
-                   8, theme.RED if snap["error"] else theme.TEXT_DIM,
-                   anchor="lm")
-        hint = ("hold remote" if snap["status"] == "listening" else
-                "s save · r again" if edges else "r again")
+            c.text((dx, mid + 1), c.fit(detail, x1 - dx - 78, 8),
+                   8, theme.TEXT_DIM, anchor="lm")
         c.text((x1, mid + 1), hint, 7, theme.TEXT_FAINT, anchor="rm")
-        bar_y = theme.CONTENT_BOTTOM - 3
-        c.rect((x0, bar_y, x1, bar_y + 2), fill=theme.LINE_SOFT)
-        if indefinite and snap["status"] == "listening":
-            width = x1 - x0
-            segment = 46
-            pos = int((self.app.time_now * 80) % (width + segment)) - segment
-            xa, xb = max(x0, x0 + pos), min(x1, x0 + pos + segment)
-            if xb > xa:
-                c.rect((xa, bar_y, xb, bar_y + 2), fill=colour)
-        else:
-            filled = int((x1 - x0) * max(0.0, min(1.0, progress)))
-            if filled > 0:
-                c.rect((x0, bar_y, x0 + filled, bar_y + 2), fill=colour)
         draw_bottom_bar(c, self)
+
+    def _draw_listening(self, c: Canvas, snap: dict, top: int,
+                        x0: int, x1: int) -> None:
+        box = (x0, top + 27, x1, top + 119)
+        c.draw.rounded_rectangle(box, radius=5, fill=theme.PANEL,
+                                 outline=theme.LINE_SOFT)
+        mid = (x0 + x1) // 2
+        status = snap["status"]
+        rssi = snap.get("rssi")
+        colour = self._rssi_colour(rssi)
+        if status == "listening":
+            title, sub, title_colour = "LISTENING", "Hold the remote near the cap", theme.TEXT
+        elif status == "error":
+            title = "ERROR"
+            sub = (snap.get("error") or "cap not responding")[:44]
+            title_colour = theme.RED
+        elif status == "idle":
+            title, sub, title_colour = "STOPPED", "Press r to listen again", theme.TEXT_DIM
+        else:
+            title, sub, title_colour = "NO SIGNAL", "Press r to try again", theme.AMBER
+
+        if status == "listening":
+            c.draw.ellipse((mid - 3, top + 33, mid + 3, top + 39),
+                           fill=theme.ACID)
+        c.text((mid, top + 51), title, 16, title_colour, bold=True, anchor="mm")
+        c.text((mid, top + 68), c.fit(sub, x1 - x0 - 30, 9), 9,
+               theme.TEXT_DIM, anchor="mm")
+        base = top + 86
+        c.line((x0 + 16, base, x1 - 16, base), fill=theme.ACCENT_DIM)
+        if status == "listening":
+            span = max(1, x1 - x0 - 32)
+            sx = x0 + 16 + int((self.app.time_now * 55) % span)
+            c.line((sx, base - 9, sx, base + 5), fill=theme.ACCENT)
+        c.text((x0 + 16, top + 97), "RSSI", 7, theme.TEXT_FAINT, bold=True)
+        c.text((x0 + 16, top + 104),
+               f"{rssi if rssi is not None else '--'} dBm", 12, colour,
+               bold=True)
+        self._level_meter(c, x1 - 100, top + 104, 84, rssi)
+        c.text((x1 - 16, top + 97), "LEVEL", 7, theme.TEXT_FAINT,
+               bold=True, anchor="ra")
+
+    def _draw_result(self, c: Canvas, snap: dict, top: int,
+                     x0: int, x1: int) -> None:
+        self._wave(c, snap, (x0, top + 27, x1, top + 79))
+        rssi = snap.get("latest_rssi")
+        if rssi is None:
+            rssi = snap.get("rssi")
+        self._signal_card(c, (x0, top + 82, x0 + 112, top + 119),
+                          rssi, self._rssi_colour(rssi))
+        protocol = snap.get("latest_protocol") or "RAW"
+        bits = snap.get("latest_bits", 0)
+        code = snap.get("latest_code", "")
+        self._chip(c, (x0 + 118, top + 82, x1, top + 98),
+                   "PROTOCOL", protocol,
+                   theme.ACCENT if snap.get("latest_protocol") else theme.TEXT,
+                   f"{bits} bit" if bits else "")
+        self._chip(c, (x0 + 118, top + 101, x1, top + 119),
+                   "KEY", code or "raw pulse train",
+                   theme.TEXT if code else theme.TEXT_DIM, "",
+                   mono=bool(code))
+
+    def _level_meter(self, c: Canvas, x: int, y: int, width: int,
+                     rssi) -> None:
+        segments, gap = 8, 2
+        seg = (width - gap * (segments - 1)) // segments
+        if seg < 2:
+            return
+        fraction = (0.0 if rssi is None
+                    else max(0.0, min(1.0, (rssi + 95) / 70.0)))
+        lit = int(round(fraction * segments))
+        for index in range(segments):
+            sx = x + index * (seg + gap)
+            colour = (theme.RED if index < 3 else
+                      theme.AMBER if index < 6 else theme.ACID)
+            c.rect((sx, y, sx + seg, y + 5),
+                   fill=colour if index < lit else theme.PANEL_HI)
 
     @staticmethod
     def _rssi_colour(rssi):
@@ -378,7 +412,7 @@ class SubGhzListenScreen(Screen):
                    fill=seg_colour if index < lit else theme.PANEL_HI)
 
     def _chip(self, c: Canvas, box, label: str, value: str, colour,
-              right: str = "") -> None:
+              right: str = "", mono: bool = False) -> None:
         x0, y0, x1, y1 = box
         c.draw.rounded_rectangle(box, radius=4, fill=theme.PANEL,
                                  outline=theme.LINE_SOFT)
@@ -387,8 +421,9 @@ class SubGhzListenScreen(Screen):
                anchor="lm")
         vx = x0 + 8 + c.text_width(label, 7, bold=True) + 9
         rw = (c.text_width(right, 8, mono=True) + 8) if right else 0
-        c.text((vx, mid), c.fit(value, x1 - vx - 8 - rw, 10, bold=True),
-               10, colour, bold=True, anchor="lm")
+        c.text((vx, mid),
+               c.fit(value, x1 - vx - 8 - rw, 10, bold=True, mono=mono),
+               10, colour, bold=True, anchor="lm", mono=mono)
         if right:
             c.text((x1 - 8, mid), c.fit(right, rw + 20, 8), 8,
                    theme.TEXT_FAINT, anchor="rm", mono=True)

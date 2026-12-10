@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.59.17 — 2026-12-10
+
+### Sub-GHz is now a reader, not a noise display
+
+- The screen stays on a calm `LISTENING` panel with a scan sweep and live
+  RSSI. Raw noise no longer fills the waveform, format chips or counters.
+- When a frame repeats like a real remote, the radio locks onto that one
+  signal and holds it. The display becomes a clean result: waveform,
+  protocol, bit count, key and RSSI.
+- The reader shows only one signal at a time. Nothing changes on screen until
+  `r` arms another read or `x` stops.
+- `r` clears the held result and listens again; `x` stops but keeps the last
+  result available for `s`.
+- Removed the frame/burst counter and the janky per-burst rescaling from the
+  listening state.
+
 ## 0.59.16 — 2026-12-10
 
 ### Noise rejection

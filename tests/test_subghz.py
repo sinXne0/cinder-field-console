@@ -146,7 +146,7 @@ class FakeSession:
 
     def snapshot(self):
         captured = self.latest is not None
-        return {"ready": True, "status": "captured" if captured else "idle",
+        return {"ready": True, "status": "detected" if captured else "idle",
                 "error": "", "freq_mhz": self.freq_mhz, "power_dbm": 10,
                 "version": 0x14,
                 "latest": "433MHz · 24bit · ABCDEF" if captured else "",
@@ -374,7 +374,7 @@ def test_replay_from_capture_list_and_pack(tmp_path):
 def test_session_snapshot_exposes_live_burst_fields(tmp_path):
     session = subghz.SubGhzSession(tmp_path, radio=_radio(), sim=True)
     session._ready = True
-    session.status = "captured"
+    session.status = "detected"
     session._started_at = time.monotonic() - 2.0
     session._duration = 8.0
     session.rssi = -64
@@ -393,6 +393,7 @@ def test_session_snapshot_exposes_live_burst_fields(tmp_path):
     assert snap["latest_pulses"][0][0] in (0, 1)
     assert snap["duration"] == 8.0
     assert snap["indefinite"] is False
+    assert snap["armed"] is False
     session.bursts = 4
     assert session.snapshot()["bursts"] == 4
     assert 0.2 < snap["progress"] < 0.4
@@ -427,7 +428,7 @@ def test_listen_screen_draws_all_states(tmp_path):
 
         session.latest = object()
         session.snapshot = lambda: {
-            "ready": True, "status": "captured", "error": "",
+            "ready": True, "status": "detected", "error": "",
             "freq_mhz": 868.35, "power_dbm": 22, "version": 0x14,
             "latest": "868.35MHz · 24bit", "latest_edges": 120,
             "latest_length": 48000.0, "latest_protocol": "Princeton",

@@ -58,7 +58,6 @@ MAX_DURATIONS = 4000
 # length) or when the same fingerprint repeats. Ambient noise otherwise made
 # the format chip cycle through PWM3/PWM5/PWM7 several times per second.
 DISPLAY_MIN_BITS = 10
-DISPLAY_DWELL_S = 0.7
 RECENT_BURSTS = 12
 MAX_TX_SECONDS = 5.0
 
@@ -763,6 +762,8 @@ class SubGhzSession:
         self.error = ""
         self.latest: Capture | None = None
         self.bursts = 0
+        self.armed = False
+        self.detected_at = 0.0
         self._ready = False
         self._started_at = 0.0
         self._duration = 0.0
@@ -833,6 +834,8 @@ class SubGhzSession:
         self.error = ""
         self.latest = None
         self.bursts = 0
+        self.armed = True
+        self.detected_at = 0.0
         self._started_at = time.monotonic()
         self._duration = (max(0.5, min(30.0, requested))
                           if requested > 0 else 0.0)
@@ -841,6 +844,7 @@ class SubGhzSession:
 
     def stop(self) -> None:
         self._stop = True
+        self.armed = False
         thread = self._thread
         if thread is not None:
             thread.join(timeout=2.5)
@@ -850,7 +854,7 @@ class SubGhzSession:
     def snapshot(self) -> dict:
         latest = self.latest
         elapsed = 0.0
-        if self.status in ("listening", "captured") and self._started_at:
+        if self.status in ("listening", "detected") and self._started_at:
             elapsed = max(0.0, time.monotonic() - self._started_at)
         indefinite = self._duration <= 0
         progress = (0.0 if indefinite else
@@ -864,6 +868,7 @@ class SubGhzSession:
             "version": self.radio.version,
             "latest": latest.summary() if latest else "",
             "bursts": self.bursts,
+            "armed": self.armed,
             "latest_edges": latest.edges if latest else 0,
             "latest_length": latest.length_us if latest else 0.0,
             "latest_protocol": latest.protocol if latest else "",
@@ -938,7 +943,6 @@ class _ListenThread:
                         if self.duration else None)
             burst: list[tuple[int, float]] = []
             recent: list[tuple] = []
-            last_promote = 0.0
             previous: float | None = None
             previous_level = 0
             session.edges = 0
@@ -975,18 +979,20 @@ class _ListenThread:
                         session.edges += 1
                         burst.append((previous_level, round(duration, 1)))
                         if duration > BURST_GAP_US and len(burst) >= MIN_BURST_EDGES:
-                            # Keep the newest stable frame and stay live;
-                            # listening ends only on stop (or a bounded run).
-                            capture = _make_capture(session, burst)
-                            now = time.monotonic()
-                            if (_stable_burst(capture, recent)
-                                    and now - last_promote >= DISPLAY_DWELL_S):
-                                session.latest = capture
-                                session.bursts += 1
-                                last_promote = now
-                            recent.append(_burst_signature(capture))
-                            if len(recent) > RECENT_BURSTS:
-                                recent.pop(0)
+                            # Arm once, keep the first frame that repeats like a
+                            # real remote, and hold it until the operator asks
+                            # for another read.  The radio keeps listening.
+                            if session.armed:
+                                capture = _make_capture(session, burst)
+                                if _stable_burst(capture, recent):
+                                    session.latest = capture
+                                    session.status = "detected"
+                                    session.armed = False
+                                    session.detected_at = time.monotonic()
+                                    session.bursts += 1
+                                recent.append(_burst_signature(capture))
+                                if len(recent) > RECENT_BURSTS:
+                                    recent.pop(0)
                             burst = []
                         if len(burst) > MAX_DURATIONS:
                             burst = burst[-MAX_DURATIONS:]
@@ -1001,17 +1007,16 @@ class _ListenThread:
                         proc.kill()
                     except Exception:
                         pass
-            if burst and len(burst) >= MIN_BURST_EDGES and session.latest is None:
-                session.latest = _make_capture(session, burst)
             if session._stop:
                 session.status = "idle"
             elif session.latest is None:
                 session.status = "no signal"
             else:
-                session.status = "captured"
+                session.status = "detected"
         except Exception as exc:
             session.error = str(exc)
             session.status = "error"
+            session.armed = False
         finally:
             try:
                 radio.stop()
