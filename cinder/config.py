@@ -104,6 +104,9 @@ class Settings:
     start_screen: str = "home"  # "home" | "wifi"
     webui_autostart: bool = False
     webui_port: int = 8081
+    # Open access is the default: no login is needed for the web UI or Store.
+    # Turn protection on to require webui_password_hash (default "admin").
+    webui_passwordless: bool = True
     # Empty means the default password ("admin").  A custom password is stored
     # as a PBKDF2 hash, never in plaintext.
     webui_password_hash: str = ""

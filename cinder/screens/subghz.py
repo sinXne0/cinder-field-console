@@ -62,7 +62,7 @@ class SubGhzScreen(ListScreen):
         status = ("ready" if snap["ready"] else
                   "degraded" if "seat the Cap" in (snap["error"] or "") else
                   "unverified")
-        detail = (f"v0x{snap['version']:02X} · {snap['freq_mhz']} MHz"
+        detail = (f"v0x{snap['version']:02X} · {snap['freq_mhz']:g} MHz"
                   if snap["ready"] else
                   (snap["error"] or "probe the cap")[:40])
         items = [
@@ -71,7 +71,9 @@ class SubGhzScreen(ListScreen):
                      reason="seat the Cap CC1101 and retry", icon="wifi"),
             MenuItem("Captures", f"{len(subghz.CaptureStore(self.app.paths).list())} saved",
                      status="available", icon="logs"),
-            MenuItem("Frequency", f"{snap['freq_mhz']} MHz · match antenna",
+            MenuItem("Import files", "Flipper .sub + HackRF IQ",
+                     status="available", icon="usb"),
+            MenuItem("Frequency", f"{snap['freq_mhz']:g} MHz · match antenna",
                      status="available", icon="settings"),
             MenuItem("Probe cap", "power + read CC1101 ID",
                      status="available", icon="power"),
@@ -85,6 +87,8 @@ class SubGhzScreen(ListScreen):
             self.app.push(SubGhzListenScreen(self.app))
         elif item.label == "Captures":
             self.app.push(SubGhzCapturesScreen(self.app))
+        elif item.label == "Import files":
+            self.app.push(SubGhzImportScreen(self.app))
         elif item.label == "Frequency":
             self.app.push(SubGhzFrequencyScreen(self.app))
         elif item.label == "Probe cap":
@@ -172,7 +176,7 @@ class SubGhzListenScreen(Screen):
         y0, y1 = theme.TOP_H + 2, theme.CONTENT_BOTTOM - 2
         c.rect((x0, y0, x1, y1), fill=theme.BG)
         c.text((x0, y0), "SUB-GHZ", 10, theme.ACCENT, bold=True)
-        c.text((x0 + 80, y0), f"{snap['freq_mhz']} MHz", 8, theme.TEXT_DIM)
+        c.text((x0 + 80, y0), f"{snap['freq_mhz']:g} MHz", 8, theme.TEXT_DIM)
         state = snap["status"].upper()
         colour = theme.ACID if state in ("LISTENING", "CAPTURED") else theme.AMBER
         c.text((x1, y0), state, 9, colour, anchor="ra", bold=True)
@@ -236,7 +240,7 @@ class SubGhzCaptureScreen(Screen):
         self.session = getattr(app, "subghz", None)
 
     def hints(self):
-        return [("t", "Transmit"), ("d", "Delete"), ("esc", "Back")]
+        return [("t", "Transmit"), ("e", "Export"), ("d", "Delete"), ("esc", "Back")]
 
     def on_key(self, event) -> bool:
         if event.key == "esc":
@@ -244,6 +248,9 @@ class SubGhzCaptureScreen(Screen):
             return True
         if event.key == "t":
             self._confirm_replay()
+            return True
+        if event.key == "e":
+            self._export()
             return True
         if event.key == "d":
             self.app.confirm("Delete capture", f"Delete {self.path.name}?",
@@ -253,10 +260,21 @@ class SubGhzCaptureScreen(Screen):
 
     def _confirm_replay(self) -> None:
         capture = self.capture
+        if not capture.replayable:
+            self.app.toast("capture is not replayable (FSK or key-only)")
+            return
         bits = f"{capture.bits}-bit " if capture.bits else ""
         self.app.require_active(
-            "", f"Replay {bits}OOK capture at {capture.freq_mhz} MHz",
+            "", f"Replay {bits}OOK capture at {capture.freq_mhz:g} MHz",
             self._replay, confirm_label="Transmit")
+
+    def _export(self) -> None:
+        try:
+            path = subghz.CaptureStore(self.app.paths).export_sub(self.capture)
+        except subghz.SubGhzError as exc:
+            self.app.toast(str(exc))
+            return
+        self.app.toast(f"exported {path.name}")
 
     def _replay(self) -> None:
         if self.session is None:
@@ -289,15 +307,17 @@ class SubGhzCaptureScreen(Screen):
         c.rect((x0, y0, x1, y1), fill=theme.BG)
         capture = self.capture
         c.text((x0, y0), "OOK CAPTURE", 10, theme.ACCENT, bold=True)
-        c.text((x1, y0), f"{capture.freq_mhz} MHz", 9, theme.ACID,
+        c.text((x1, y0), f"{capture.freq_mhz:g} MHz", 9, theme.ACID,
                anchor="ra", bold=True)
         lines = [
             ("protocol", capture.protocol or "raw OOK"),
+            ("mod", capture.modulation or "OOK"),
             ("bits", str(capture.bits or "-")),
             ("code", capture.code or "-"),
             ("edges", str(capture.edges)),
             ("length", f"{capture.length_us / 1000:.2f} ms"),
             ("rssi", f"{capture.rssi} dBm" if capture.rssi is not None else "-"),
+            ("source", capture.source or "capture"),
             ("label", capture.label or "-"),
         ]
         yy = y0 + 20
@@ -336,3 +356,72 @@ class SubGhzFrequencyScreen(ListScreen):
         self.session.set_frequency(band)
         self.app.toast(f"band {band} MHz")
         self.app.back()
+
+
+class SubGhzImportScreen(ListScreen):
+    title = "Import sub-GHz files"
+    breadcrumb = "Field / Sub-GHz / Import"
+    empty_text = ("Copy Flipper .sub or HackRF .raw/.iq files into "
+                  "var/lib/cinder/subghz/import")
+    key_hints = (("up/down", "Move"), ("enter", "Import"), ("esc", "Back"))
+
+    RATES = (2_000_000.0, 1_000_000.0, 500_000.0)
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.rate_index = 0
+
+    @property
+    def store(self):
+        return subghz.CaptureStore(self.app.paths)
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        store = self.store
+        store._ensure()
+        root = store.import_dir
+        files = sorted(
+            path for path in root.rglob("*")
+            if path.is_file()
+            and path.suffix.lower() in subghz._SUB_SUFFIXES + subghz._IQ_SUFFIXES)
+        rate = self.RATES[self.rate_index]
+        items = [
+            MenuItem("Import all", f"recursive · {rate / 1e6:g} Ms/s for IQ",
+                     status="available", icon="net"),
+            MenuItem("HackRF sample rate", f"{rate / 1e6:g} Ms/s",
+                     status="available", icon="settings"),
+        ]
+        for path in files[:40]:
+            rel = path.relative_to(root)
+            items.append(MenuItem(
+                f"{rel.name}", f"{rel.parent if str(rel.parent) != '.' else ''} "
+                f"{path.stat().st_size // 1024} KiB".strip(),
+                status="available", icon="usb", data=path))
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        if item.label == "HackRF sample rate":
+            self.rate_index = (self.rate_index + 1) % len(self.RATES)
+            self.refresh()
+            return
+        rate = self.RATES[self.rate_index]
+        if item.label == "Import all":
+            result = self.store.import_directory(sample_rate=rate)
+            self.app.toast(
+                f"{result['imported']} new · {result['duplicate']} dup · "
+                f"{result['failed']} failed")
+            self.refresh()
+            return
+        path = item.data
+        if path is None:
+            return
+        _saved, status = self.store.import_file(path, sample_rate=rate)
+        if status == "imported":
+            self.app.toast(f"imported {path.name}")
+        elif status == "duplicate":
+            self.app.toast("duplicate skipped")
+        else:
+            self.app.toast(status[:60])
+        self.refresh()

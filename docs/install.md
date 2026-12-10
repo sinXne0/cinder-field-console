@@ -166,7 +166,8 @@ name and accent colour change with the deck.
 
 **Settings → Virtual web UI** starts a browser mirror of the same screen with a
 full virtual keypad. Open the URL from **Settings → Web UI address** on a
-phone or laptop on the same network and sign in with the web UI password
+phone or laptop on the same network and open the web UI (open access by
+default; password protection is optional)
 (default `admin`). The CLI equivalent is
 `python3 -m cinder --webui --webui-port 8081`. See
 [docs/webui.md](webui.md).

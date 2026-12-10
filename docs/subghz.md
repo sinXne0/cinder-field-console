@@ -35,12 +35,43 @@ The live screen shows RSSI, edge count and the captured summary. Saved
 captures include the raw mark/space timings, frequency, RSSI, a simple PWM
 decode (EV1527/Princeton-style) and an optional label.
 
+## Import and export
+
+Cinder can read the two common community formats:
+
+- **Flipper Zero `.sub`** — RAW captures and Key files. RAW timings replay
+  directly; Key-only files are shown for reference but cannot be transmitted
+  without a raw waveform.
+- **HackRF IQ** — 8-bit signed `.raw`/`.iq` captures. Cinder AM-demodulates the
+  envelope, recovers mark/space timings and decodes the burst. Pick the sample
+  rate in the import screen (2, 1 or 0.5 Ms/s).
+
+Copy files into:
+
+```text
+/var/lib/cinder/subghz/import/
+```
+
+Then open **Field → Sub-GHz → Import files → Import all**. The scan is
+recursive, converts each file, and skips duplicates by a fingerprint of
+frequency, modulation and timings. Use **HackRF sample rate** before importing
+IQ files.
+
+Press `e` on a capture to export it as a Flipper RAW `.sub` under
+`var/lib/cinder/subghz/exports/`.
+
+Cinder does **not** bundle a preloaded library of captured access-control
+signals. Import only files you own or are authorized to use. FSK and key-only
+captures are viewable but not replayable by the OOK transmitter.
+
 ## Safety and limits
 
 - Replay requires a **single confirm click** and is logged as a TX event.
 - One press sends **one** capture; there is no repeat or continuous mode.
 - This is **fixed-code capture/replay**. It does **not** jam, generate noise,
   brute-force codes, or defeat rolling codes.
+- The analyzer recognises EV1527/Princeton-style PWM, CAME/Nice, Linear,
+  Chamberlain and generic PWM lengths; the label is best-effort.
 - Only capture or replay signals you own or have written permission to test.
   Radio regulations vary by band and country.
 - The CC1101 is configured for raw OOK; FSK/LoRa traffic is out of scope (use

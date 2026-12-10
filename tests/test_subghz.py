@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
 from cinder.app import App
 from cinder.hardware import subghz
 from cinder.screens.home import MODULES, _make_screen
@@ -175,6 +177,7 @@ def test_subghz_screens_construct(tmp_path):
         labels = [item.label for item in screen.all_items]
         assert "Listen / capture" in labels
         assert "Captures" in labels
+        assert "Import files" in labels
         assert "Frequency" in labels
         app.push(SubGhzListenScreen(app))
         app.draw()
@@ -209,3 +212,85 @@ def test_replay_requires_confirm_click(tmp_path):
         assert len(session.replayed) == 1
     finally:
         app.shutdown()
+
+
+_SUB_RAW = """Filetype: Flipper SubGhz RAW File
+Version: 1
+Frequency: 433920000
+Preset: FuriHalSubGhzPresetOok650Async
+Protocol: RAW
+RAW_Data: 300 -9000 300 -300 300 -900 300 -300 300 -900 300 -900
+"""
+
+_SUB_KEY = """Filetype: Flipper SubGhz Key File
+Version: 1
+Frequency: 315000000
+Preset: FuriHalSubGhzPresetOok650Async
+Protocol: Princeton
+Bit: 24
+Key: 00 00 00 00 00 12 34 56
+TE: 403
+"""
+
+
+def test_parse_flipper_raw_and_key():
+    raw = subghz.parse_flipper_sub(_SUB_RAW)
+    assert raw.freq_mhz == 433.92
+    assert raw.replayable
+    assert raw.durations_us[0] == (1, 300.0)
+    assert raw.durations_us[1] == (0, 9000.0)
+    assert raw.source == "flipper"
+
+    key = subghz.parse_flipper_sub(_SUB_KEY)
+    assert key.freq_mhz == 315.0
+    assert key.key_only
+    assert not key.replayable
+    assert key.bits == 24
+    assert key.code.endswith("123456")
+
+
+def test_export_flipper_round_trip(tmp_path):
+    capture = subghz.Capture(freq_mhz=433.92,
+                             durations_us=_ev1527(0x0ABCDE))
+    text = subghz.export_flipper_sub(capture)
+    assert "Frequency: 433920000" in text
+    assert "RAW_Data:" in text
+    parsed = subghz.parse_flipper_sub(text)
+    assert parsed.fingerprint == capture.fingerprint
+
+
+def test_import_directory_deduplicates(tmp_path):
+    root = tmp_path / "import"
+    root.mkdir()
+    (root / "a.sub").write_text(_SUB_RAW)
+    (root / "b.sub").write_text(_SUB_RAW)
+    store = subghz.CaptureStore(type("P", (), {"data": tmp_path / "data"})())
+    result = store.import_directory(root)
+    assert result["seen"] == 2
+    assert result["imported"] == 1
+    assert result["duplicate"] == 1
+    assert len(store.list()) == 1
+
+
+def test_hackrf_iq_import():
+    np = pytest.importorskip("numpy")
+    rate = 2_000_000
+    pieces = []
+    for level, duration in _ev1527(0x123456):
+        count = max(1, int(round(duration * rate / 1_000_000)))
+        if level:
+            t = np.arange(count, dtype=np.float32)
+            i = (70 * np.sin(t * 0.1)).astype(np.int8)
+            q = (70 * np.cos(t * 0.1)).astype(np.int8)
+        else:
+            i = np.zeros(count, dtype=np.int8)
+            q = np.zeros(count, dtype=np.int8)
+        pieces.append(np.empty(count * 2, dtype=np.int8))
+        pieces[-1][0::2] = i
+        pieces[-1][1::2] = q
+    data = np.concatenate(pieces).tobytes()
+    capture = subghz.parse_hackrf_iq(data, rate, freq_mhz=433.92)
+    assert capture.replayable
+    assert capture.freq_mhz == 433.92
+    assert capture.edges >= 20
+    assert capture.source == "hackrf"

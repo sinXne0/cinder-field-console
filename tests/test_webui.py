@@ -112,6 +112,7 @@ def test_webui_login_frame_and_keys(tmp_path):
     from cinder.app import App
 
     app = App(sim=True, data_dir=tmp_path / "data")
+    app.settings.webui_passwordless = False
     ui = None
     try:
         app.push_initial()
@@ -190,6 +191,7 @@ def test_webui_custom_password(tmp_path):
     from cinder.app import App
 
     app = App(sim=True, data_dir=tmp_path / "data")
+    app.settings.webui_passwordless = False
     app.settings.webui_password_hash = hash_password("hunter2")
     ui = None
     try:
@@ -222,6 +224,7 @@ def test_webui_login_rate_limit(tmp_path):
     from cinder.app import App
 
     app = App(sim=True, data_dir=tmp_path / "data")
+    app.settings.webui_passwordless = False
     ui = None
     try:
         app.push_initial()
@@ -258,6 +261,7 @@ def test_app_webui_lifecycle_and_settings_entry(tmp_path):
         assert ui.primary_url.startswith("http://")
         assert ui.mirror.version >= 0
         assert ui.password_is_default
+        assert ui.passwordless is True
 
         screen = SettingsScreen(app)
         app.push(screen)
@@ -268,12 +272,23 @@ def test_app_webui_lifecycle_and_settings_entry(tmp_path):
         assert "Web UI port" in labels
         assert "Web UI autostart" in labels
         assert "Web UI password" in labels
+        assert "Password protection" in labels
         app.draw()
+
+        protection = next(item for item in screen.all_items
+                          if item.label == "Password protection")
+        assert app.settings.webui_passwordless is True
+        screen.on_activate(protection)
+        assert app.settings.webui_passwordless is False
+        screen.on_activate(protection)
+        assert app.settings.webui_passwordless is True
 
         screen._set_webui_password("hunter2")
         assert app.settings.webui_password_hash
         assert verify_password("hunter2", app.settings.webui_password_hash)
         assert not ui.password_is_default
+        assert app.settings.webui_passwordless is False
+        assert ui.passwordless is False
         screen._set_webui_password("default")
         assert app.settings.webui_password_hash == ""
         assert ui.password_is_default
@@ -288,6 +303,7 @@ def test_webui_panic_and_unknown_route(tmp_path):
     from cinder.app import App
 
     app = App(sim=True, data_dir=tmp_path / "data")
+    app.settings.webui_passwordless = False
     ui = None
     try:
         app.push_initial()
@@ -330,6 +346,7 @@ def test_public_page_shows_password_prompt(tmp_path):
     from cinder.app import App
 
     app = App(sim=True, data_dir=tmp_path / "data")
+    app.settings.webui_passwordless = False
     ui = None
     try:
         app.push_initial()
@@ -387,6 +404,7 @@ def test_web_keys_drive_home_and_list_navigation(tmp_path):
     from cinder.screens.settings import SettingsScreen
 
     app = App(sim=True, data_dir=tmp_path / "data")
+    app.settings.webui_passwordless = False
     ui = None
     try:
         app.replace_root(HomeScreen(app))
@@ -604,6 +622,37 @@ def test_web_terminal_runs_a_shell(tmp_path):
         assert "cinder-webterm" in text
         with _post_json(opener, base, "/api/terminal/stop", {}) as reply:
             assert json.loads(reply.read())["ok"]
+    finally:
+        if ui is not None:
+            ui.stop()
+        app.shutdown()
+
+
+def test_webui_passwordless_allows_store_access(tmp_path):
+    from cinder.app import App
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    ui = None
+    try:
+        app.push_initial()
+        app.draw()
+        ui = VirtualWebUI(app.paths, app, port=0, host="127.0.0.1")
+        ui.start()
+        base = f"http://127.0.0.1:{ui.port}"
+        # No cookie, no login: status and screen frames are open.
+        with urllib.request.urlopen(base + "/api/status", timeout=5) as reply:
+            status = json.loads(reply.read())
+        assert reply.status == 200
+        assert status["passwordless"] is True
+        assert status["password_default"] is True
+        with urllib.request.urlopen(base + "/frame.png", timeout=5) as reply:
+            assert reply.status == 200
+            assert reply.read(4) == b"\x89PNG"
+        # Login still succeeds without a password and reports open access.
+        opener = _opener()
+        with _post_json(opener, base, "/api/login", {}) as reply:
+            body = json.loads(reply.read())
+        assert body["ok"] is True and body["passwordless"] is True
     finally:
         if ui is not None:
             ui.stop()

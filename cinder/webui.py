@@ -590,19 +590,26 @@ class WebHandler(BaseHTTPRequestHandler):
     def _login(self, length: int):
         if length <= 0 or length > MAX_BODY:
             return self._json(400, {"ok": False, "error": "bad body"})
+        ui = self.server.ui
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ValueError("body must be an object")
-            password = payload.get("password")
-            if not isinstance(password, str) or not password:
-                raise ValueError("password is required")
-            if len(password) > 200:
-                raise ValueError("password is too long")
+            password = payload.get("password", "")
         except (ValueError, TypeError, UnicodeDecodeError) as exc:
             return self._json(400, {"ok": False, "error": str(exc)})
-        ui = self.server.ui
         client = self._client()
+        if ui.passwordless:
+            token = ui.new_session()
+            return self._json(
+                200, {"ok": True, "passwordless": True,
+                      "password_default": ui.password_is_default},
+                {"Set-Cookie": self._login_cookie(token)},
+            )
+        if not isinstance(password, str) or not password:
+            return self._json(400, {"ok": False, "error": "password is required"})
+        if len(password) > 200:
+            return self._json(400, {"ok": False, "error": "password is too long"})
         allowed, retry = ui.login_allowed(client)
         if not allowed:
             return self._json(
@@ -622,7 +629,8 @@ class WebHandler(BaseHTTPRequestHandler):
         ui.clear_login_failures(client)
         token = ui.new_session()
         return self._json(
-            200, {"ok": True, "password_default": ui.password_is_default},
+            200, {"ok": True, "passwordless": False,
+                  "password_default": ui.password_is_default},
             {"Set-Cookie": self._login_cookie(token)},
         )
 
@@ -665,10 +673,16 @@ class VirtualWebUI:
         return getattr(self.app.settings, "webui_password_hash", "") or ""
 
     @property
+    def passwordless(self) -> bool:
+        return bool(getattr(self.app.settings, "webui_passwordless", True))
+
+    @property
     def password_is_default(self) -> bool:
         return password_is_default(self.password_hash)
 
     def check_password(self, password) -> bool:
+        if self.passwordless:
+            return True
         return verify_password(password, self.password_hash)
 
     def new_session(self) -> str:
@@ -682,6 +696,8 @@ class VirtualWebUI:
         return token
 
     def valid_session(self, token: str) -> bool:
+        if self.passwordless:
+            return True
         if not token:
             return False
         with self._auth_lock:
@@ -894,6 +910,7 @@ class VirtualWebUI:
             "lan_ready": self.lan_ready,
             "mirror_attached": self.mirror_attached,
             "password_default": self.password_is_default,
+            "passwordless": self.passwordless,
             "screen": self.mirror.version,
             "width": theme.WIDTH,
             "height": theme.HEIGHT,
@@ -911,13 +928,21 @@ class VirtualWebUI:
 
 
 def _dashboard_html(ui: VirtualWebUI) -> str:
-    hint = ("Default password: admin. Change it on the card under "
-            "Settings \u2192 Web UI password."
-            if ui.password_is_default
-            else "Use the password set on the card.")
+    if ui.passwordless:
+        hint = "No password required. Anyone on this network can control Cinder."
+        access = ("Open access: no password is required. Keep the device on a "
+                  "trusted network. Enable password protection in Settings.")
+    else:
+        hint = ("Default password: admin. Change it on the card under "
+                "Settings \u2192 Web UI password."
+                if ui.password_is_default
+                else "Use the password set on the card.")
+        access = ("Anyone with this URL still needs the web UI password. "
+                  "Sessions last 12 hours. Keep the device on a trusted network.")
     return (_HTML
             .replace("__URL__", html.escape(ui.primary_url))
             .replace("__PASSWORD_HINT__", html.escape(hint))
+            .replace("__ACCESS_NOTE__", html.escape(access))
             .replace("__VERSION__", html.escape(__version__)))
 
 
@@ -1349,8 +1374,7 @@ main{
     <section class="panel">
       <h2>Session</h2>
       <code class="url" id="url">__URL__</code>
-      <p class="note">Anyone with this URL still needs the web UI password.
-        Sessions last 12 hours. Keep the device on a trusted network.</p>
+      <p class="note">__ACCESS_NOTE__</p>
       <p class="note" id="pwdWarning"></p>
       <div class="row">
         <button class="act" id="reload">Reload frame</button>
@@ -1737,9 +1761,11 @@ async function poll(){
                         'seq ' + status.screen].filter(Boolean).join(' \u00b7 ');
     const warning = document.getElementById('pwdWarning');
     if (warning) {
-      warning.textContent = status.password_default
-        ? 'Default password is admin \u2014 change it in Settings \u2192 Web UI password.'
-        : '';
+      warning.textContent = status.passwordless
+        ? 'Open access: no web UI password. Anyone on this network can control Cinder.'
+        : (status.password_default
+           ? 'Default password is admin \u2014 change it in Settings \u2192 Web UI password.'
+           : '');
     }
     const age = Number(status.frame_age || 0);
     if (!status.mirror_attached) {

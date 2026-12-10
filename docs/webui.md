@@ -17,7 +17,8 @@ On the device:
 1. Open **Settings → Virtual Web UI**.
 2. Select **Virtual Web UI** to start it.
 3. Select **Web UI address** to show the URL and password status.
-4. Open that URL on a phone or laptop on the same network and sign in.
+4. Open that URL on a phone or laptop on the same network. No sign-in is
+   required by default.
 
 From a checkout or a headless simulator:
 
@@ -40,11 +41,15 @@ Settings:
 | **Web UI address** | Shows the URL, password status, frame health and warnings. |
 | **Web UI port** | Preferred TCP port (1024–65535). The service falls back to the next three ports if it is busy. |
 | **Web UI autostart** | Starts the service when Cinder boots. |
-| **Web UI password** | Sets a custom password. **`default`** resets it to `admin`. |
+| **Password protection** | Off by default (open access). Turn on to require a password. |
+| **Web UI password** | Sets a custom password when protection is on. **`default`** resets it to `admin`. |
 
-The first sign-in uses the default password **`admin`**. Change it under
-**Settings → Web UI password**. Passwords are stored as a PBKDF2-SHA256 hash,
-not plaintext. Setting a new password signs out every existing browser
+Open access is the default: the Store, screen mirror, keys and panic endpoint
+work without a password. This is convenient on a trusted network but means
+anyone who can reach the URL can control Cinder. Turn on **Password
+protection** if that is not acceptable; the default password is then
+**`admin`**. Passwords are stored as a PBKDF2-SHA256 hash, not plaintext.
+Setting a new password enables protection and signs out every existing browser
 session.
 
 The default port is `8081`. The separate DarkCard package runs
@@ -94,19 +99,20 @@ The service binds `0.0.0.0` so a phone can reach it. The page and
 http://<device-ip>:8081/
 ```
 
-Sign-in creates an `HttpOnly`, `SameSite=Strict` session cookie valid for 12
-hours. The cookie is stored in memory, so restarting Cinder signs everyone out.
-Eight failed logins from one address in 60 seconds lock that address out for
-30 seconds.
+With **Password protection** on, sign-in creates an `HttpOnly`,
+`SameSite=Strict` session cookie valid for 12 hours. The cookie is stored in
+memory, so restarting Cinder signs everyone out. Eight failed logins from one
+address in 60 seconds lock that address out for 30 seconds.
 
-The default password is **`admin`**. **Change it** under
+The default protected password is **`admin`**. **Change it** under
 **Settings → Web UI password**. A custom password is stored as a salted
 PBKDF2-SHA256 hash; the URL does not contain the password. If the password
 is changed, all existing sessions are invalidated.
 
-**The password is equivalent to physical access.** Anyone signed in can press
-keys, including confirmation dialogs for active radio actions. Use it only on
-a trusted network. The page sets `Referrer-Policy: no-referrer`, a restrictive
+**Web access is equivalent to physical access.** Anyone who can open the page
+can press keys, including confirmation dialogs for active radio actions. Open
+access is intended for a trusted network; enable password protection if the
+device is reachable by others. The page sets `Referrer-Policy: no-referrer`, a restrictive
 Content-Security-Policy and `Cache-Control: no-store`.
 
 `Ctrl+Q` is refused by the server and the page so a browser cannot terminate
@@ -225,9 +231,9 @@ back. The screen overlay reports `waiting for the first Cinder frame` or
 to `8081`. Open the exact URL from **Settings → Web UI address**; the Cinder
 page header says **CINDER // VIRTUAL CARDPUTER**.
 
-**The page asks for a password.** The default is **`admin`**. Change it under
-**Settings → Web UI password**. A bare URL also shows the Cardputer shell with
-the password prompt.
+**The page asks for a password.** Password protection is on. The default is
+**`admin`**; change it under **Settings → Web UI password**, or turn
+**Settings → Password protection** off for open access.
 
 **Connection refused.** Confirm the service shows `on` in Settings and that the
 phone is on the same network. Check the port with:

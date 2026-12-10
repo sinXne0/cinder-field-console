@@ -16,6 +16,7 @@ does not implement jamming, noise generation or rolling-code attacks.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import select
@@ -29,6 +30,11 @@ try:
     import spidev
 except ImportError:  # host tests
     spidev = None
+
+try:
+    import numpy as np
+except ImportError:  # optional; only HackRF IQ import needs it
+    np = None
 
 from .capability import run, tool
 from .lora import GpioLine
@@ -132,7 +138,7 @@ class SubGhzError(RuntimeError):
 
 @dataclass
 class Capture:
-    freq_mhz: int
+    freq_mhz: float
     durations_us: list[tuple[int, float]] = field(default_factory=list)
     rssi: int | None = None
     protocol: str = ""
@@ -140,6 +146,9 @@ class Capture:
     code: str = ""
     created: float = field(default_factory=time.time)
     label: str = ""
+    modulation: str = "OOK"
+    source: str = ""
+    key_only: bool = False
 
     @property
     def edges(self) -> int:
@@ -149,15 +158,30 @@ class Capture:
     def length_us(self) -> float:
         return sum(duration for _level, duration in self.durations_us)
 
+    @property
+    def replayable(self) -> bool:
+        return (not self.key_only and bool(self.durations_us)
+                and self.modulation.upper() == "OOK")
+
+    @property
+    def fingerprint(self) -> str:
+        digest = hashlib.sha1()
+        digest.update(f"{self.freq_mhz:.3f}|{self.modulation.upper()}|".encode())
+        for level, duration in self.durations_us[:MAX_DURATIONS]:
+            digest.update(f"{int(level)}:{round(float(duration))};".encode())
+        if not self.durations_us:
+            digest.update(f"{self.bits}|{self.code}|{self.protocol}".encode())
+        return digest.hexdigest()
+
     def summary(self) -> str:
         bits = f" · {self.bits}bit" if self.bits else ""
         code = f" · {self.code}" if self.code else ""
-        return (f"{self.freq_mhz}MHz{bits}{code} · "
+        return (f"{self.freq_mhz:g}MHz{bits}{code} · "
                 f"{self.edges} edges · {self.length_us / 1000:.1f}ms")
 
     def as_dict(self) -> dict:
         return {
-            "freq_mhz": self.freq_mhz,
+            "freq_mhz": round(float(self.freq_mhz), 4),
             "durations_us": [[level, round(duration, 2)]
                              for level, duration in self.durations_us],
             "rssi": self.rssi,
@@ -166,6 +190,9 @@ class Capture:
             "code": self.code,
             "created": self.created,
             "label": self.label,
+            "modulation": self.modulation,
+            "source": self.source,
+            "key_only": self.key_only,
         }
 
     @classmethod
@@ -174,7 +201,7 @@ class Capture:
                      for row in data.get("durations_us", [])
                      if isinstance(row, (list, tuple)) and len(row) == 2]
         return cls(
-            freq_mhz=int(data.get("freq_mhz", DEFAULT_FREQ)),
+            freq_mhz=float(data.get("freq_mhz", DEFAULT_FREQ)),
             durations_us=durations[:MAX_DURATIONS],
             rssi=data.get("rssi"),
             protocol=str(data.get("protocol", "")),
@@ -182,6 +209,9 @@ class Capture:
             code=str(data.get("code", "")),
             created=float(data.get("created", time.time())),
             label=str(data.get("label", "")),
+            modulation=str(data.get("modulation", "OOK")),
+            source=str(data.get("source", "")),
+            key_only=bool(data.get("key_only", False)),
         )
 
 
@@ -205,9 +235,12 @@ def rssi_dbm(raw: int) -> float:
     return value / 2.0 - 74.0
 
 
-def _clamp_freq(freq_mhz: int) -> int:
-    nearest = min(BANDS, key=lambda band: abs(band - int(freq_mhz)))
-    return nearest
+def _validate_freq(freq_mhz) -> float:
+    value = float(freq_mhz)
+    if not (300.0 <= value <= 348.0 or 387.0 <= value <= 464.0
+            or 779.0 <= value <= 928.0):
+        raise SubGhzError(f"frequency {value:g} MHz is outside the CC1101 bands")
+    return value
 
 
 class _Power:
@@ -367,7 +400,7 @@ class CC1101:
     # ------------------------------------------------------------------
     def configure(self, freq_mhz: int, power_dbm: int = DEFAULT_POWER,
                   tx: bool = False) -> None:
-        freq_mhz = _clamp_freq(freq_mhz)
+        freq_mhz = _validate_freq(freq_mhz)
         self.freq_mhz = freq_mhz
         self.power_dbm = power_dbm
         self.strobe(CMD_SIDLE)
@@ -504,8 +537,150 @@ def decode_pwm(durations_us: list[tuple[int, float]]) -> tuple[str, int, str]:
     if not bits:
         return "OOK", 0, ""
     code = f"{int(''.join(str(bit) for bit in bits), 2):0{(len(bits) + 3) // 4}X}"
-    protocol = "EV1527" if len(bits) in (24, 28, 32) else "PWM"
+    if len(bits) in (24, 28, 32):
+        protocol = "EV1527"
+    elif len(bits) == 12:
+        protocol = "CAME/Nice"
+    elif len(bits) == 10:
+        protocol = "Linear"
+    elif len(bits) == 9:
+        protocol = "Chamberlain"
+    else:
+        protocol = f"PWM{len(bits)}"
     return protocol, len(bits), code
+
+
+# ---------------------------------------------------------------------------
+# file interop: Flipper .sub and HackRF IQ
+
+_SUB_SUFFIXES = (".sub",)
+_IQ_SUFFIXES = (".raw", ".iq", ".bin", ".complex", ".cs8")
+MAX_IMPORT_BYTES = 16 * 1024 * 1024
+
+
+def parse_flipper_sub(text: str, fallback_freq: float = DEFAULT_FREQ) -> Capture:
+    """Parse a Flipper SubGHz ``.sub`` file into a Capture."""
+    fields: dict[str, str] = {}
+    raw_tokens: list[str] = []
+    for line in text.splitlines():
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        key = key.strip()
+        value = value.strip()
+        if key == "RAW_Data":
+            raw_tokens.extend(value.replace(",", " ").split())
+        elif key:
+            fields[key] = value
+    try:
+        freq_hz = int(fields.get("Frequency", "0") or 0)
+    except ValueError:
+        freq_hz = 0
+    freq = round(freq_hz / 1_000_000.0, 4) if freq_hz else float(fallback_freq)
+    preset = fields.get("Preset", "")
+    modulation = "FSK" if "FSK" in preset.upper() else "OOK"
+    file_protocol = fields.get("Protocol", "RAW") or "RAW"
+    durations: list[tuple[int, float]] = []
+    for token in raw_tokens:
+        try:
+            value = int(token)
+        except ValueError:
+            continue
+        if value == 0:
+            continue
+        durations.append((1 if value > 0 else 0, float(abs(value))))
+    if durations:
+        protocol, bits, code = decode_pwm(durations)
+        if file_protocol.upper() not in ("RAW", ""):
+            protocol = file_protocol
+        return Capture(
+            freq_mhz=freq, durations_us=durations[:MAX_DURATIONS],
+            protocol=protocol, bits=bits, code=code,
+            modulation=modulation, source="flipper",
+        )
+    try:
+        bits = int(fields.get("Bit", "0") or 0)
+    except ValueError:
+        bits = 0
+    key = fields.get("Key", "").replace(" ", "").replace("-", "")
+    return Capture(
+        freq_mhz=freq, protocol=file_protocol, bits=bits,
+        code=key[-16:], modulation=modulation, source="flipper",
+        key_only=True,
+    )
+
+
+def export_flipper_sub(capture: Capture) -> str:
+    """Render a replayable capture as a Flipper RAW ``.sub`` file."""
+    if not capture.replayable:
+        raise SubGhzError("only raw OOK captures can be exported")
+    tokens = [str(int(round(duration))) if level else str(-int(round(duration)))
+              for level, duration in capture.durations_us]
+    lines = [
+        "Filetype: Flipper SubGhz RAW File",
+        "Version: 1",
+        f"Frequency: {int(round(capture.freq_mhz * 1_000_000))}",
+        "Preset: FuriHalSubGhzPresetOok650Async",
+        "Protocol: RAW",
+    ]
+    current = "RAW_Data:"
+    for token in tokens:
+        if len(current) + len(token) + 1 > 100:
+            lines.append(current)
+            current = "RAW_Data:"
+        current += " " + token
+    if current.strip() != "RAW_Data:":
+        lines.append(current)
+    return "\n".join(lines) + "\n"
+
+
+def parse_hackrf_iq(data: bytes, sample_rate: float,
+                    freq_mhz: float = DEFAULT_FREQ) -> Capture:
+    """Demodulate an 8-bit signed IQ capture into OOK mark/space timings."""
+    if np is None:
+        raise SubGhzError("numpy is required for HackRF IQ import")
+    if sample_rate <= 0:
+        raise SubGhzError("sample rate must be positive")
+    if len(data) < 4096:
+        raise SubGhzError("IQ file is too short")
+    raw = np.frombuffer(data[:MAX_IMPORT_BYTES], dtype=np.int8)
+    if raw.size % 2:
+        raw = raw[:-1]
+    if raw.size < 2048:
+        raise SubGhzError("IQ file is too short")
+    iq = raw[0::2].astype(np.float32) + 1j * raw[1::2].astype(np.float32)
+    envelope = np.abs(iq)
+    # Decimate to ~200 kSa/s: OOK pulses are hundreds of microseconds, so this
+    # keeps the edges while making the envelope pass cheap on the CM0.
+    decimation = max(1, int(sample_rate / 200_000.0))
+    if decimation > 1:
+        envelope = envelope[::decimation]
+        sample_rate = sample_rate / decimation
+    window = max(1, int(sample_rate / 100_000.0))
+    if window > 1:
+        kernel = np.ones(window, dtype=np.float32) / window
+        envelope = np.convolve(envelope, kernel, mode="same")
+    low = float(np.percentile(envelope, 20))
+    high = float(np.percentile(envelope, 80))
+    if high - low < 1.0:
+        raise SubGhzError("IQ file has no usable OOK envelope")
+    threshold = (low + high) / 2.0
+    state = envelope > threshold
+    edges = np.flatnonzero(np.diff(state.astype(np.int8)) != 0) + 1
+    bounds = np.concatenate(([0], edges, [state.size]))
+    durations: list[tuple[int, float]] = []
+    for start, end in zip(bounds[:-1], bounds[1:]):
+        duration = (int(end) - int(start)) / sample_rate * 1_000_000.0
+        if 20.0 <= duration <= 50_000.0:
+            durations.append((1 if state[int(start)] else 0, round(duration, 1)))
+    if len(durations) < MIN_BURST_EDGES:
+        raise SubGhzError("no OOK burst found in IQ file")
+    protocol, bits, code = decode_pwm(durations)
+    return Capture(
+        freq_mhz=freq_mhz, durations_us=durations[:MAX_DURATIONS],
+        protocol=protocol or "OOK", bits=bits, code=code,
+        modulation="OOK", source="hackrf",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -568,8 +743,8 @@ class SubGhzSession:
         except Exception:
             pass
 
-    def set_frequency(self, freq_mhz: int) -> None:
-        self.freq_mhz = _clamp_freq(freq_mhz)
+    def set_frequency(self, freq_mhz) -> None:
+        self.freq_mhz = _validate_freq(freq_mhz)
 
     def start_listen(self, duration: float = 8.0) -> None:
         self.stop()
@@ -728,8 +903,18 @@ class CaptureStore:
     def __init__(self, paths):
         self.directory = Path(paths.data) / "subghz"
 
+    @property
+    def import_dir(self) -> Path:
+        return self.directory / "import"
+
+    @property
+    def export_dir(self) -> Path:
+        return self.directory / "exports"
+
     def _ensure(self) -> None:
         self.directory.mkdir(parents=True, exist_ok=True)
+        for path in (self.import_dir, self.export_dir):
+            path.mkdir(parents=True, exist_ok=True)
         try:
             os.chmod(self.directory, 0o700)
         except OSError:
@@ -738,10 +923,11 @@ class CaptureStore:
     def save(self, capture: Capture) -> Path:
         self._ensure()
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(capture.created))
-        path = self.directory / f"subghz-{stamp}-{capture.freq_mhz}.json"
+        freq = f"{capture.freq_mhz:g}".replace(".", "_")
+        path = self.directory / f"subghz-{stamp}-{freq}.json"
         suffix = 1
         while path.exists():
-            path = self.directory / f"subghz-{stamp}-{capture.freq_mhz}-{suffix}.json"
+            path = self.directory / f"subghz-{stamp}-{freq}-{suffix}.json"
             suffix += 1
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(capture.as_dict(), indent=2) + "\n",
@@ -766,6 +952,81 @@ class CaptureStore:
             Path(path).unlink()
         except OSError as exc:
             raise SubGhzError(str(exc)) from exc
+
+    def fingerprints(self) -> set[str]:
+        found: set[str] = set()
+        for path in self.list():
+            try:
+                found.add(self.load(path).fingerprint)
+            except Exception:
+                continue
+        return found
+
+    def import_file(self, path: Path, sample_rate: float = 2_000_000.0,
+                    freq_mhz: float = DEFAULT_FREQ,
+                    known: set[str] | None = None) -> tuple[Path | None, str]:
+        """Convert one Flipper/HackRF file, skipping duplicates."""
+        source = Path(path)
+        suffix = source.suffix.lower()
+        try:
+            if suffix in _SUB_SUFFIXES:
+                capture = parse_flipper_sub(
+                    source.read_text(encoding="utf-8", errors="replace"),
+                    fallback_freq=freq_mhz)
+            elif suffix in _IQ_SUFFIXES:
+                if source.stat().st_size > MAX_IMPORT_BYTES:
+                    return None, "too large"
+                capture = parse_hackrf_iq(
+                    source.read_bytes(), sample_rate, freq_mhz=freq_mhz)
+            else:
+                return None, "unsupported"
+            if not capture.label:
+                capture.label = source.stem[:48]
+            seen = known if known is not None else self.fingerprints()
+            if capture.fingerprint in seen:
+                return None, "duplicate"
+            saved = self.save(capture)
+            seen.add(capture.fingerprint)
+            return saved, "imported"
+        except (OSError, ValueError, SubGhzError) as exc:
+            return None, str(exc)[:60]
+
+    def import_directory(self, directory: Path | None = None,
+                         sample_rate: float = 2_000_000.0,
+                         freq_mhz: float = DEFAULT_FREQ) -> dict:
+        root = Path(directory) if directory else self.import_dir
+        self._ensure()
+        result = {"imported": 0, "duplicate": 0, "failed": 0, "seen": 0}
+        if not root.is_dir():
+            return result
+        known = self.fingerprints()
+        candidates = sorted(
+            path for path in root.rglob("*")
+            if path.is_file() and path.suffix.lower() in _SUB_SUFFIXES + _IQ_SUFFIXES)
+        for path in candidates:
+            result["seen"] += 1
+            _saved, status = self.import_file(
+                path, sample_rate=sample_rate, freq_mhz=freq_mhz, known=known)
+            if status == "imported":
+                result["imported"] += 1
+            elif status == "duplicate":
+                result["duplicate"] += 1
+            else:
+                result["failed"] += 1
+        return result
+
+    def export_sub(self, capture: Capture) -> Path:
+        text = export_flipper_sub(capture)
+        self._ensure()
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        freq = f"{capture.freq_mhz:g}".replace(".", "_")
+        path = self.export_dir / f"subghz-{freq}-{stamp}.sub"
+        path.write_text(text, encoding="utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        return path
 
 
 def capability() -> tuple[str, str]:

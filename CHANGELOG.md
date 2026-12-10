@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.58.0 — 2026-12-10
+
+### Changed
+
+- **Cinder web UI and Store are open by default.** No password is required to
+  open the mirror, press keys or use the Store. **Settings → Password
+  protection** turns the login back on; the default protected password is
+  `admin`, and setting a custom password enables protection automatically.
+  The page warns when open access is active.
+
+### Added
+
+- **Flipper and HackRF sub-GHz import/export.** Import Flipper `.sub` RAW and
+  Key files plus HackRF 8-bit IQ `.raw`/`.iq` captures, recursively, with
+  duplicate detection. Export replayable captures as Flipper RAW `.sub`.
+- Broader PWM labels: EV1527/Princeton, CAME/Nice, Linear, Chamberlain and
+  generic PWM lengths.
+- Sub-GHz import screen with HackRF sample-rate selection (2/1/0.5 Ms/s).
+
+### Notes
+
+- No preloaded library of captured access-control signals is bundled. Import
+  only files you own or are authorized to use. FSK and key-only captures are
+  viewable but not replayable by the OOK path.
+
 ## 0.57.2 — 2026-12-10
 
 ### Fixed

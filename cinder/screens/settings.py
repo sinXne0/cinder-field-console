@@ -55,8 +55,13 @@ class SettingsScreen(ListScreen):
             MenuItem("Web UI port", str(s.webui_port), status="available", icon="settings"),
             MenuItem("Web UI autostart", _onoff(s.webui_autostart),
                      status="available", icon="power"),
+            MenuItem("Password protection",
+                     "off · open access" if s.webui_passwordless
+                     else "on · password required",
+                     status="available", icon="shield"),
             MenuItem("Web UI password",
-                     "default (admin)" if not s.webui_password_hash else "set",
+                     "not used · open" if s.webui_passwordless else
+                     ("default (admin)" if not s.webui_password_hash else "set"),
                      status="available" if s.webui_password_hash else "degraded",
                      icon="shield"),
             MenuItem("Update URL", s.update_url or "not set", status="available", icon="net"),
@@ -124,6 +129,15 @@ class SettingsScreen(ListScreen):
             s.webui_autostart = not s.webui_autostart
             self._persist()
             self.app.toast("web UI autostart " + _onoff(s.webui_autostart))
+        elif item.label == "Password protection":
+            s.webui_passwordless = not s.webui_passwordless
+            self._persist()
+            if getattr(self.app, "webui", None) is not None:
+                self.app.webui.clear_sessions()
+            self.app.toast("open access · no password" if s.webui_passwordless
+                           else "password protection on")
+            self._build()
+            self.app.invalidate()
         elif item.label == "Web UI password":
             self.app.prompt(
                 "Web UI password",
@@ -177,17 +191,23 @@ class SettingsScreen(ListScreen):
     def _webui_info(self) -> None:
         ui = getattr(self.app, "webui", None)
         default_pw = not self.app.settings.webui_password_hash
-        password_line = "default (admin)" if default_pw else "set"
+        passwordless = bool(getattr(self.app.settings, "webui_passwordless", True))
+        password_line = ("not used (open)" if passwordless else
+                         "default (admin)" if default_pw else "set")
+        access_line = "open (no password)" if passwordless else "password required"
         if ui is None:
             lines = [
                 "# Virtual web UI",
                 "status   stopped",
                 f"port     {self.app.settings.webui_port}",
+                f"access   {access_line}",
                 f"password {password_line}",
                 "",
                 "Select 'Virtual Web UI' to start it.",
             ]
-            if default_pw:
+            if passwordless:
+                lines.append("!open: anyone on the network can control it")
+            elif default_pw:
                 lines.append("!default password is admin; change it")
             lines += [
                 "",
@@ -196,7 +216,8 @@ class SettingsScreen(ListScreen):
                 "reachable from a phone or laptop on the",
                 "same network using the printed URL.",
                 "",
-                "Sign in with the web UI password.",
+                ("No sign-in is needed." if passwordless
+                 else "Sign in with the web UI password."),
             ]
         else:
             age = ui.mirror.age()
@@ -207,6 +228,7 @@ class SettingsScreen(ListScreen):
                 f"frame    {ui.mirror.version} ({age:.1f}s ago)",
                 f"mirror   {'attached' if ui.mirror_attached else 'NOT ATTACHED'}",
                 f"keys     {ui.keys_sent} sent",
+                f"access   {access_line}",
                 f"password {password_line}",
             ]
             if ui.fallback_from:
@@ -222,7 +244,9 @@ class SettingsScreen(ListScreen):
                 lines.append("!no frame yet; Cinder has not drawn")
             elif age > 3:
                 lines.append("!frame stalled; a native app may own fb0")
-            if default_pw:
+            if passwordless:
+                lines.append("!open: anyone on the network can control it")
+            elif default_pw:
                 lines.append("!default password is admin; change it")
             lines += [
                 "",
@@ -237,11 +261,13 @@ class SettingsScreen(ListScreen):
                 "RaspyJack, you opened the old",
                 "port 8080 service instead.",
                 "",
-                "The password is required for the",
+                ("No password is required for the" if passwordless
+                 else "The password is required for the"),
                 "screen, keys and panic endpoint.",
-                "Anyone signed in can press keys,",
-                "including confirmation dialogs,",
-                "so keep the password private.",
+                "Anyone with access can press keys,",
+                "including confirmation dialogs.",
+                ("Keep this on a trusted network." if passwordless
+                 else "Keep the password private."),
                 "",
                 "Ctrl+Q cannot quit Cinder from the web.",
             ]
@@ -266,10 +292,11 @@ class SettingsScreen(ListScreen):
         from ..webui import hash_password
 
         self.app.settings.webui_password_hash = hash_password(value)
+        self.app.settings.webui_passwordless = False
         self._persist()
         if getattr(self.app, "webui", None) is not None:
             self.app.webui.clear_sessions()
-        self.app.toast("web UI password set")
+        self.app.toast("password set · protection on")
 
     def _set_webui_port(self, text: str) -> None:
         try:
