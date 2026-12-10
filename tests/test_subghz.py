@@ -11,7 +11,8 @@ from cinder.hardware import subghz
 from cinder.screens.home import MODULES, _make_screen
 from cinder.screens.subghz import (SubGhzCaptureScreen, SubGhzCapturesScreen,
                                    SubGhzFrequencyScreen, SubGhzImportScreen,
-                                   SubGhzListenScreen, SubGhzScreen)
+                                   SubGhzListenScreen, SubGhzPackScreen,
+                                   SubGhzScreen)
 
 
 class FakeSpi:
@@ -311,5 +312,47 @@ def test_import_from_path(tmp_path):
         assert len(store.list()) == 1
         screen._import_path(str(repo))
         assert len(store.list()) == 1
+    finally:
+        app.shutdown()
+
+
+def test_replay_from_capture_list_and_pack(tmp_path):
+    from cinder.input.keys import KeyEvent
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        session = FakeSession()
+        app.subghz = session
+        store = subghz.CaptureStore(app.paths)
+        first = subghz.Capture(freq_mhz=433,
+                               durations_us=_ev1527(0x123456),
+                               bits=24, code="123456", label="garage")
+        store.save(first)
+        screen = SubGhzCapturesScreen(app)
+        app.push(screen)
+        screen.refresh()
+        item = next(row for row in screen.all_items
+                    if isinstance(row.data, tuple))
+        screen._confirm_replay(item.data)
+        dialog = app.screen
+        dialog.choice = 1
+        dialog.on_key(KeyEvent("enter"))
+        deadline = time.monotonic() + 2.0
+        while not session.replayed and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert len(session.replayed) == 1
+
+        second = subghz.Capture(freq_mhz=315,
+                                durations_us=_ev1527(0x654321),
+                                bits=24, code="654321", label="gate")
+        pack_path, imported, duplicate = store.save_bundle([second], "Test pack")
+        assert imported == 1 and duplicate == 0
+        pack = SubGhzPackScreen(app, pack_path)
+        app.push(pack)
+        pack.refresh()
+        assert any(isinstance(row.data, tuple) for row in pack.all_items)
+        pack.search = "gate"
+        pack.refresh()
+        assert any("gate" in row.label for row in pack.all_items)
     finally:
         app.shutdown()

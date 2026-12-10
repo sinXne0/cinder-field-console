@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 from .. import theme
 from ..hardware import subghz, subghz_packs
 from ..ui.canvas import Canvas
@@ -231,49 +232,241 @@ class SubGhzListenScreen(Screen):
 class SubGhzCapturesScreen(ListScreen):
     title = "Sub-GHz captures"
     breadcrumb = "Field / Sub-GHz / Captures"
-    empty_text = "No captures yet. Listen and press a remote."
+    empty_text = "No captures yet. Listen, import or install a pack."
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.search = ""
+        self.session = getattr(app, "subghz", None)
 
     def on_enter(self) -> None:
         self.refresh()
 
-    def _import_path(self, text: str) -> None:
-        from pathlib import Path as _Path
-        path = _Path(text.strip()).expanduser()
-        rate = self.RATES[self.rate_index]
-        store = self.store
-        try:
-            if path.is_dir():
-                result = store.import_directory(path, sample_rate=rate)
-                self.app.toast(
-                    f"{result['imported']} new · {result['duplicate']} dup · "
-                    f"{result['failed']} failed")
-            elif path.is_file():
-                _saved, status = store.import_file(path, sample_rate=rate)
-                self.app.toast(f"imported {path.name}" if status == "imported"
-                               else status[:60])
-            else:
-                self.app.toast(f"not on device: {path}")
-        except Exception as exc:
-            self.app.toast(str(exc)[:60])
+    def hints(self):
+        hints = list(self.key_hints)
+        hints.append(("/", "Search"))
+        hints.append(("t", "Replay"))
+        return hints
+
+    def _store(self):
+        return subghz.CaptureStore(self.app.paths)
+
+    def refresh(self) -> None:
+        store = self._store()
+        items: list[MenuItem] = []
+        total = len(store.list())
+        pack_rows = []
+        if store.packs_dir.is_dir():
+            for path in sorted(store.packs_dir.glob("*.jsonl")):
+                try:
+                    header = json.loads(path.read_text(
+                        encoding="utf-8").splitlines()[0])
+                except Exception:
+                    continue
+                total += int(header.get("count", 0))
+                pack_rows.append((path, header))
+        items.append(MenuItem(
+            "Search all signals", f"{total} available · filter",
+            status="available", icon="help", data={"search": True}))
+        if self.search:
+            items.append(MenuItem(
+                "Clear search", f"matching \"{self.search}\"",
+                status="available", icon="delete", data={"clear": True}))
+        for path, header in pack_rows:
+            items.append(MenuItem(
+                str(header.get("name", path.stem)),
+                f"{header.get('count', 0)} signals · open pack",
+                status="available", icon="net", data={"pack": path}))
+        if self.search:
+            needle = self.search.lower()
+            for ref, capture in store.entries():
+                if not _matches(capture, needle):
+                    continue
+                items.append(_capture_item(capture, ref))
+                if len(items) >= 80:
+                    break
+        else:
+            for ref, capture in itertools.islice(store.entries(), 40):
+                items.append(_capture_item(capture, ref))
+        self.set_items(items, keep=True)
+        if self.search:
+            self.subtitle = f"search: {self.search}"
+        else:
+            self.subtitle = f"{total} signals · t replay · / search"
+
+    def on_key(self, event) -> bool:
+        if event.key == "t":
+            selected = self.menu.selected
+            if selected is not None and isinstance(selected.data, tuple):
+                self._confirm_replay(selected.data)
+                return True
+        if event.key == "/":
+            self.app.prompt("Search signals", "Name, code, protocol or MHz",
+                            self.search, self._set_search, max_len=48)
+            return True
+        return super().on_key(event)
+
+    def _set_search(self, text: str) -> None:
+        self.search = text.strip()
         self.refresh()
+
+    def on_activate(self, item: MenuItem) -> None:
+        data = item.data
+        if isinstance(data, dict):
+            if data.get("search"):
+                self.app.prompt("Search signals", "Name, code, protocol or MHz",
+                                self.search, self._set_search, max_len=48)
+            elif data.get("clear"):
+                self.search = ""
+                self.refresh()
+            elif data.get("pack"):
+                self.app.push(SubGhzPackScreen(self.app, data["pack"]))
+            return
+        if isinstance(data, tuple):
+            ref, capture = data
+            self.app.push(SubGhzCaptureScreen(self.app, ref, capture))
+
+    def _confirm_replay(self, data) -> None:
+        ref, capture = data
+        if not capture.replayable:
+            self.app.toast("capture is not replayable (FSK or key-only)")
+            return
+        bits = f"{capture.bits}-bit " if capture.bits else ""
+        self.app.require_active(
+            "", f"Replay {bits}OOK capture at {capture.freq_mhz:g} MHz",
+            lambda: self._replay(capture), confirm_label="Replay")
+
+    def _replay(self, capture) -> None:
+        session = self.session
+        if session is None:
+            self.app.toast("open Sub-GHz first")
+            return
+
+        def work(job):
+            session.replay(capture)
+            job.progress(1.0, "sent")
+            return True
+
+        self.start("Replay signal", work,
+                   on_done=lambda _r: self.app.toast("signal replayed"),
+                   timeout=15)
+
+
+def _matches(capture, needle: str) -> bool:
+    return (needle in capture.label.lower()
+            or needle in capture.protocol.lower()
+            or needle in capture.code.lower()
+            or needle in f"{capture.freq_mhz:g}"
+            or needle in capture.summary().lower())
+
+
+def _capture_item(capture, ref) -> MenuItem:
+    label = capture.label or "capture"
+    return MenuItem(
+        f"{capture.freq_mhz:g} MHz · {label}",
+        capture.summary() + " · t replay",
+        status="available", icon="wifi", data=(ref, capture))
+
+
+class SubGhzPackScreen(ListScreen):
+    title = "Sub-GHz pack"
+    breadcrumb = "Field / Sub-GHz / Captures / Pack"
+    empty_text = "No signals in this pack."
+    key_hints = (("up/down", "Move"), ("enter", "Open"), ("esc", "Back"))
+
+    def __init__(self, app, pack_path):
+        super().__init__(app)
+        self.pack_path = pack_path
+        self.search = ""
+        self.session = getattr(app, "subghz", None)
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def hints(self):
+        hints = list(self.key_hints)
+        hints.append(("/", "Search"))
+        hints.append(("t", "Replay"))
+        return hints
 
     def refresh(self) -> None:
         store = subghz.CaptureStore(self.app.paths)
-        items = []
-        for ref, capture in itertools.islice(store.entries(), 40):
-            label = capture.label or "capture"
-            items.append(MenuItem(
-                f"{capture.freq_mhz:g} MHz · {label}",
-                capture.summary(),
-                status="available", icon="wifi", data=(ref, capture),
-            ))
+        needle = self.search.lower()
+        items: list[MenuItem] = [MenuItem(
+            "Search pack", "name, code, protocol or MHz",
+            status="available", icon="help", data={"search": True})]
+        if self.search:
+            items.append(MenuItem("Clear search", self.search,
+                                  status="available", icon="delete",
+                                  data={"clear": True}))
+        shown = 0
+        for ref, capture in store.entries():
+            if ref.kind != "pack" or ref.path != self.pack_path:
+                continue
+            if needle and not _matches(capture, needle):
+                continue
+            items.append(_capture_item(capture, ref))
+            shown += 1
+            if shown >= 100:
+                break
         self.set_items(items, keep=True)
+        self.subtitle = (f"search: {self.search}" if self.search
+                         else f"{shown} shown · t replay · / search")
+
+    def on_key(self, event) -> bool:
+        if event.key == "t":
+            selected = self.menu.selected
+            if selected is not None and isinstance(selected.data, tuple):
+                self._confirm_replay(selected.data)
+                return True
+        if event.key == "/":
+            self.app.prompt("Search pack", "Name, code, protocol or MHz",
+                            self.search, self._set_search, max_len=48)
+            return True
+        return super().on_key(event)
+
+    def _set_search(self, text: str) -> None:
+        self.search = text.strip()
+        self.refresh()
 
     def on_activate(self, item: MenuItem) -> None:
-        if item.data is None:
+        data = item.data
+        if isinstance(data, dict):
+            if data.get("search"):
+                self.app.prompt("Search pack", "Name, code, protocol or MHz",
+                                self.search, self._set_search, max_len=48)
+            elif data.get("clear"):
+                self.search = ""
+                self.refresh()
             return
-        ref, capture = item.data
-        self.app.push(SubGhzCaptureScreen(self.app, ref, capture))
+        if isinstance(data, tuple):
+            ref, capture = data
+            self.app.push(SubGhzCaptureScreen(self.app, ref, capture))
+
+    def _confirm_replay(self, data) -> None:
+        ref, capture = data
+        if not capture.replayable:
+            self.app.toast("capture is not replayable (FSK or key-only)")
+            return
+        bits = f"{capture.bits}-bit " if capture.bits else ""
+        self.app.require_active(
+            "", f"Replay {bits}OOK capture at {capture.freq_mhz:g} MHz",
+            lambda: self._replay(capture), confirm_label="Replay")
+
+    def _replay(self, capture) -> None:
+        session = self.session
+        if session is None:
+            self.app.toast("open Sub-GHz first")
+            return
+
+        def work(job):
+            session.replay(capture)
+            job.progress(1.0, "sent")
+            return True
+
+        self.start("Replay signal", work,
+                   on_done=lambda _r: self.app.toast("signal replayed"),
+                   timeout=15)
 
 
 class SubGhzCaptureScreen(Screen):
@@ -290,7 +483,7 @@ class SubGhzCaptureScreen(Screen):
         self.session = getattr(app, "subghz", None)
 
     def hints(self):
-        return [("t", "Transmit"), ("e", "Export"), ("d", "Delete"), ("esc", "Back")]
+        return [("t", "Replay"), ("e", "Export"), ("d", "Delete"), ("esc", "Back")]
 
     def on_key(self, event) -> bool:
         if event.key == "esc":
@@ -317,7 +510,7 @@ class SubGhzCaptureScreen(Screen):
         bits = f"{capture.bits}-bit " if capture.bits else ""
         self.app.require_active(
             "", f"Replay {bits}OOK capture at {capture.freq_mhz:g} MHz",
-            self._replay, confirm_label="Transmit")
+            self._replay, confirm_label="Replay")
 
     def _export(self) -> None:
         try:
@@ -340,7 +533,7 @@ class SubGhzCaptureScreen(Screen):
         self.app.start_job("Sub-GHz replay", work, timeout=10)
         self.app.log.event("subghz", "tx", freq=capture.freq_mhz,
                            bits=capture.bits, code=capture.code)
-        self.app.toast("capture transmitted")
+        self.app.toast("signal replayed")
 
     def _delete(self) -> None:
         try:

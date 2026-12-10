@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.59.5 — 2026-12-10
+
+### Added
+
+- **Replay from the capture list and pack browser.** Select a capture and
+  press `t` to replay it from the list, without opening the detail screen.
+- **Search all signals** across individual captures and installed packs by
+  name, protocol, code or frequency.
+- **Pack browser** showing each installed pack and its signals, with its own
+  search and `t` replay.
+
 ## 0.59.4 — 2026-12-10
 
 ### Changed
