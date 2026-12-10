@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from .. import theme
-from ..hardware import subghz
+from ..hardware import subghz, subghz_packs
 from ..ui.canvas import Canvas
 from ..ui.widgets import MenuItem, draw_bottom_bar, draw_top_bar
 from .base import ListScreen, Screen, TextScreen
@@ -33,6 +33,12 @@ _HELP = [
     "It does not jam, generate noise, or",
     "defeat rolling codes.  Check local",
     "radio regulations before transmitting.",
+    "",
+    "# Pack store",
+    "Field → Sub-GHz → Pack store.",
+    "Host your own packs.json and ZIP",
+    "on GitHub, then install from there.",
+    "Cinder verifies SHA-256 and dedupes.",
     "",
     "# Bands",
     "315/433/868/915 MHz.  Use the",
@@ -94,6 +100,8 @@ class SubGhzScreen(ListScreen):
                      status="available", icon="logs"),
             MenuItem("Import files", "Flipper .sub + HackRF IQ",
                      status="available", icon="usb"),
+            MenuItem("Pack store", "your GitHub catalog",
+                     status="available", icon="net"),
             MenuItem("Frequency", f"{snap['freq_mhz']:g} MHz · match antenna",
                      status="available", icon="settings"),
             MenuItem("Probe cap", "power + read CC1101 ID",
@@ -110,6 +118,8 @@ class SubGhzScreen(ListScreen):
             self.app.push(SubGhzCapturesScreen(self.app))
         elif item.label == "Import files":
             self.app.push(SubGhzImportScreen(self.app))
+        elif item.label == "Pack store":
+            self.app.push(SubGhzPacksScreen(self.app))
         elif item.label == "Frequency":
             self.app.push(SubGhzFrequencyScreen(self.app))
         elif item.label == "Probe cap":
@@ -501,3 +511,137 @@ class SubGhzImportScreen(ListScreen):
         else:
             self.app.toast(status[:60])
         self.refresh()
+
+
+class SubGhzPacksScreen(ListScreen):
+    title = "Sub-GHz packs"
+    breadcrumb = "Field / Sub-GHz / Packs"
+    empty_text = "Set your pack catalog URL to list packs."
+    key_hints = (("up/down", "Move"), ("enter", "Open"), ("esc", "Back"))
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.catalog = None
+        self.packs = []
+
+    def on_enter(self) -> None:
+        if subghz_packs.catalog_url(self.app.settings):
+            self._load()
+        else:
+            self._build()
+
+    def _build(self) -> None:
+        url = subghz_packs.catalog_url(self.app.settings)
+        items: list[MenuItem] = []
+        for pack in self.packs:
+            items.append(MenuItem(
+                pack["name"], subghz_packs.pack_detail(pack),
+                status="available", icon="net", data=pack))
+        items.extend([
+            MenuItem("Catalog URL", url or "not set",
+                     status="available" if url else "unverified",
+                     icon="settings", data={"action": "url"}),
+            MenuItem("Refresh catalog", "download + verify",
+                     status="available", icon="net", data={"action": "refresh"}),
+            MenuItem("How packs work", "host JSON + ZIP on your GitHub",
+                     status="available", icon="help", data={"action": "help"}),
+        ])
+        self.set_items(items, keep=True)
+        if not url:
+            self.subtitle = "Set your pack catalog URL to start."
+        else:
+            self.subtitle = f"{len(self.packs)} packs · SHA-256 verified"
+
+    def _load(self) -> None:
+        if self.loading:
+            return
+
+        def work(job):
+            return subghz_packs.load_catalog(self.app.settings, job)
+
+        self.start("Pack catalog", work, on_done=self._on_catalog, timeout=60)
+
+    def _on_catalog(self, catalog) -> None:
+        self.catalog = catalog
+        self.packs = list(catalog.get("packs", [])) if catalog else []
+        self._build()
+
+    def on_activate(self, item: MenuItem) -> None:
+        data = item.data
+        if isinstance(data, dict) and data.get("action"):
+            action = data["action"]
+            if action == "url":
+                self.app.prompt(
+                    "Pack catalog URL", "HTTPS JSON catalog URL",
+                    subghz_packs.catalog_url(self.app.settings),
+                    self._set_url, max_len=240)
+            elif action == "refresh":
+                self._load()
+            elif action == "help":
+                self.app.push(TextScreen(
+                    self.app, "Sub-GHz packs", _PACK_HELP,
+                    "Field / Sub-GHz / Packs / Help"))
+            return
+        if not isinstance(data, dict):
+            return
+        self.app.confirm(
+            "Install pack",
+            f"{data['name']}\n\nDownload, SHA-256 verify and import? "
+            "Only install packs you trust.",
+            "Install", lambda: self._install(data))
+
+    def _set_url(self, text: str) -> None:
+        from ..config import save_settings
+        self.app.settings.subghz_pack_url = text.strip()
+        save_settings(self.app.paths, self.app.settings)
+        self.packs = []
+        self._build()
+        if self.app.settings.subghz_pack_url:
+            self._load()
+
+    def _install(self, pack: dict) -> None:
+        def work(job):
+            return subghz_packs.install_pack(pack, self.app.paths, job)
+
+        def done(result):
+            self.app.toast(
+                f"{result['imported']} new · {result['duplicate']} dup · "
+                f"{result['failed']} failed")
+            self._build()
+
+        self.start("Install pack", work, on_done=done, timeout=360)
+
+
+_PACK_HELP = [
+    "# Sub-GHz packs",
+    "Pack store is a catalog you host",
+    "yourself. Cinder downloads only",
+    "the pack you select, verifies its",
+    "SHA-256, extracts safely and imports",
+    "into the local Sub-GHz library.",
+    "",
+    "# Catalog format",
+    "{",
+    '  "packs": [',
+    "    {",
+    '      "name": "My pack",',
+    '      "version": "1.0",',
+    '      "url": "pack.zip",',
+    '      "sha256": "<64 hex>",',
+    '      "size": 123456,',
+    '      "count": 42',
+    "    }",
+    "  ]",
+    "}",
+    "",
+    "Relative URLs resolve against the",
+    "catalog URL. Host the JSON and ZIP",
+    "on GitHub Pages, raw GitHub or any",
+    "HTTPS host.",
+    "",
+    "# Limits",
+    "ZIP only; .sub/.raw/.iq files are",
+    "imported recursively and duplicates",
+    "are skipped. Install only packs you",
+    "trust and are authorized to use.",
+]

@@ -116,6 +116,9 @@ class Settings:
         "https://raw.githubusercontent.com/sinXne0/cinder-field-console/"
         "master/hub/catalog.json"
     )
+    # Optional user-hosted Sub-GHz pack catalog.  Empty by default: Cinder
+    # ships no signal packs or pack URLs.
+    subghz_pack_url: str = ""
     payload_timeout_default: int = 60
     payload_memory_mb: int = 256
     scope_enabled: bool = True

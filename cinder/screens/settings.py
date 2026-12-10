@@ -65,6 +65,9 @@ class SettingsScreen(ListScreen):
                      status="available" if s.webui_password_hash else "degraded",
                      icon="shield"),
             MenuItem("Update URL", s.update_url or "not set", status="available", icon="net"),
+            MenuItem("Sub-GHz pack URL", s.subghz_pack_url or "not set",
+                     status="available" if s.subghz_pack_url else "unverified",
+                     icon="net"),
             MenuItem("Scope enforcement", _onoff(s.scope_enabled), status="available", icon="shield"),
             MenuItem("Scope allowlist", f"{len(s.scope_allow)} entries", status="available", icon="shield"),
             MenuItem("Payload timeout", f"{s.payload_timeout_default}s", status="available", icon="code"),
@@ -146,6 +149,10 @@ class SettingsScreen(ListScreen):
         elif item.label == "Update URL":
             self.app.prompt("Update URL", "HTTPS base URL of the release feed",
                             s.update_url, self._set_update_url, max_len=200)
+        elif item.label == "Sub-GHz pack URL":
+            self.app.prompt("Sub-GHz pack URL", "HTTPS packs.json URL",
+                            s.subghz_pack_url, self._set_subghz_pack_url,
+                            max_len=240)
         elif item.label == "Scope enforcement":
             s.scope_enabled = not s.scope_enabled
             self._apply()
@@ -331,6 +338,13 @@ class SettingsScreen(ListScreen):
             return
         self.app.settings.scope_allow = entries
         self._apply()
+
+    def _set_subghz_pack_url(self, text: str) -> None:
+        self.app.settings.subghz_pack_url = text.strip()
+        self._persist()
+        self.app.toast("sub-GHz pack URL saved" if text.strip()
+                       else "sub-GHz pack URL cleared")
+        self.refresh()
 
     def _set_update_url(self, text: str) -> None:
         value = text.strip().rstrip("/")

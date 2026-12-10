@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.59.0 — 2026-12-10
+
+### Added
+
+- **Sub-GHz pack store.** Cinder can install signal packs from a catalog the
+  operator hosts on GitHub Pages/raw GitHub/HTTPS. Packs are SHA-256 verified,
+  extracted with path/size checks, imported recursively and deduplicated.
+- **`tools/make-subghz-pack.py`** — zip a Flipper/HackRF folder and generate the
+  matching `packs.json` entry in one command.
+- **Settings → Sub-GHz pack URL** and **Field → Sub-GHz → Pack store**.
+
+### Notes
+
+- Cinder ships no pack URLs and no captured signal corpus; the catalog is
+  user-hosted.
+
 ## 0.58.3 — 2026-12-10
 
 ### Added
