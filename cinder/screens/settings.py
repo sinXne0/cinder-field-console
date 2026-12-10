@@ -33,6 +33,8 @@ class SettingsScreen(ListScreen):
         filming_detail = ("on · IP/AP/host" if s.privacy_blur else
                           ("auto · web UI" if auto_active else "off"))
         items = [
+            MenuItem("System", "status, updates, power",
+                     status="available", icon="shield"),
             MenuItem("Theme", theme_name, status="available", icon="settings"),
             MenuItem("Dashboard background",
                      "ARASAKA rain" if s.arasa_background else "theme only",
@@ -88,7 +90,10 @@ class SettingsScreen(ListScreen):
     # ------------------------------------------------------------------
     def on_activate(self, item: MenuItem) -> None:
         s = self.app.settings
-        if item.label == "Theme":
+        if item.label == "System":
+            from .system_screen import SystemScreen
+            self.app.push(SystemScreen(self.app))
+        elif item.label == "Theme":
             self.app.push(ThemePickerScreen(self.app))
         elif item.label == "Dashboard background":
             s.arasa_background = not s.arasa_background

@@ -357,8 +357,7 @@ def _matches(capture, needle: str) -> bool:
     return (needle in capture.label.lower()
             or needle in capture.protocol.lower()
             or needle in capture.code.lower()
-            or needle in f"{capture.freq_mhz:g}"
-            or needle in capture.summary().lower())
+            or needle in f"{capture.freq_mhz:g}")
 
 
 def _capture_item(capture, ref) -> MenuItem:
@@ -716,7 +715,7 @@ class SubGhzPacksScreen(ListScreen):
         self.packs = []
 
     def on_enter(self) -> None:
-        if subghz_packs.catalog_url(self.app.settings):
+        if self.catalog is None and subghz_packs.catalog_url(self.app.settings):
             self._load()
         else:
             self._build()

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.59.8 — 2026-12-10
+
+### Changed
+
+- **System is now inside Settings.** Settings starts with **System** (status,
+  capabilities, storage, network, updates, loot, panic, reboot, power off).
+  The separate System tile is gone from the dashboard deck.
+
+### Fixed
+
+- Wi-Fi scan refresh no longer raises an undefined-variable error when the
+  interface name is empty.
+- Pack install cleans up its temp ZIP safely and rejects invalid catalog
+  counts cleanly.
+- The Pack Store caches its catalog instead of refetching on every entry, and
+  Search no longer rebuilds every capture summary per match.
+
 ## 0.59.7 — 2026-12-10
 
 ### Added

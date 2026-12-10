@@ -14,7 +14,7 @@ from .run import run_output
 
 class SystemScreen(ListScreen):
     title = "System"
-    breadcrumb = "System"
+    breadcrumb = "Settings / System"
     subtitle = "Board facts, capability matrix and safe power actions."
 
     def on_enter(self) -> None:
@@ -54,15 +54,15 @@ class SystemScreen(ListScreen):
             self.app.launch_fullscreen([str(path)], "ARASAKA boot screen")
         elif item.label == "Status":
             run_output(self.app, "System status",
-                       lambda job: _lines(job, system.summary_lines()), "System / Status", timeout=10)
+                       lambda job: _lines(job, system.summary_lines()), "Settings / System / Status", timeout=10)
         elif item.label == "Capabilities":
             self.app.push(CapabilityScreen(self.app))
         elif item.label == "Power / thermal":
             run_output(self.app, "Power / thermal",
-                       lambda job: _lines(job, power.lines()), "System / Power", timeout=8)
+                       lambda job: _lines(job, power.lines()), "Settings / System / Power", timeout=8)
         elif item.label == "Storage":
             run_output(self.app, "Storage",
-                       lambda job: _lines(job, _storage_lines(self.app)), "System / Storage", timeout=6)
+                       lambda job: _lines(job, _storage_lines(self.app)), "Settings / System / Storage", timeout=6)
         elif item.label == "Loot":
             from .loot import LootScreen
             self.app.push(LootScreen(self.app))
@@ -71,7 +71,7 @@ class SystemScreen(ListScreen):
             self.app.push(StoreScreen(self.app))
         elif item.label == "Network addresses":
             run_output(self.app, "Addresses",
-                       lambda job: _lines(job, _address_lines()), "System / Network", timeout=6)
+                       lambda job: _lines(job, _address_lines()), "Settings / System / Network", timeout=6)
         elif item.label == "Updates":
             self.app.push(UpdatesScreen(self.app))
         elif item.label == "Stop all radio":
@@ -93,7 +93,7 @@ class UpdatesScreen(ListScreen):
     """Over-the-air updates from the configured release feed."""
 
     title = "Updates"
-    breadcrumb = "System / Updates"
+    breadcrumb = "Settings / System / Updates"
     subtitle = "Checks, downloads and applies from the configured feed."
 
     def __init__(self, app):

@@ -263,3 +263,11 @@ def test_target_name_is_hidden_after_selection(tmp_path, monkeypatch):
         if getattr(app, "wifi_finder", None) is not None:
             app.wifi_finder.stop()
         app.shutdown()
+
+
+def test_scan_refresh_without_iface_returns_failure(monkeypatch):
+    monkeypatch.setattr(wififinder.wifi, "rescan",
+                        lambda _iface=None: (False, "no nmcli"))
+    ok, message = wififinder._refresh_scan("")
+    assert ok is False
+    assert message

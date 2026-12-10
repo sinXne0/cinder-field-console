@@ -362,3 +362,20 @@ def test_fb_owner_scan_resolves_panel_once(app, monkeypatch):
 
     assert app._external_fb_pid() == 102
     assert realpath_calls.count("/dev/fb0") == 1
+
+
+def test_settings_holds_system_menu(app):
+    from cinder.screens.settings import SettingsScreen
+    from cinder.screens.system_screen import SystemScreen
+
+    app.replace_root(HomeScreen(app))
+    screen = SettingsScreen(app)
+    app.push(screen)
+    item = next(row for row in screen.all_items if row.label == "System")
+    screen.on_activate(item)
+    assert isinstance(app.screen, SystemScreen)
+    assert "Settings / System" in app.screen.breadcrumb
+
+
+def test_home_has_no_separate_system_tile():
+    assert not any(row[0] == "system" for row in MODULES)

@@ -91,8 +91,9 @@ def _validate(pack: dict) -> dict:
     try:
         rate = float(pack.get("rate", 2_000_000) or 2_000_000)
         freq = float(pack.get("freq", 433.92) or 433.92)
+        count = int(pack.get("count", 0) or 0)
     except (TypeError, ValueError):
-        raise PackError(f"pack {name}: rate/freq is invalid")
+        raise PackError(f"pack {name}: rate/freq/count is invalid")
     pack_format = str(pack.get("format", "zip") or "zip").lower()
     if pack_format not in ("zip", "jsonl"):
         raise PackError(f"pack {name}: format must be zip or jsonl")
@@ -103,7 +104,7 @@ def _validate(pack: dict) -> dict:
         "url": url,
         "sha256": digest,
         "size": size,
-        "count": int(pack.get("count", 0) or 0),
+        "count": count,
         "note": str(pack.get("note", "")).strip(),
         "rate": rate,
         "freq": freq,
@@ -211,8 +212,10 @@ def install_pack(pack: dict, paths, job=None) -> dict:
     captures = []
     failed = 0
     total = 0
+    archive = None
     try:
-        with zipfile.ZipFile(archive := _temp_zip(data)) as zf:
+        archive = _temp_zip(data)
+        with zipfile.ZipFile(archive) as zf:
             members = [m for m in zf.infolist() if not m.is_dir()]
             for member in members:
                 if member.file_size > MAX_PACK_BYTES:
@@ -242,10 +245,11 @@ def install_pack(pack: dict, paths, job=None) -> dict:
     except zipfile.BadZipFile as exc:
         raise PackError(f"not a ZIP pack: {exc}") from exc
     finally:
-        try:
-            archive.unlink(missing_ok=True)
-        except Exception:
-            pass
+        if archive is not None:
+            try:
+                archive.unlink(missing_ok=True)
+            except Exception:
+                pass
     if not captures:
         raise PackError("pack contains no usable .sub/.raw/.iq files")
     _progress(job, 0.7, f"import {len(captures)}")

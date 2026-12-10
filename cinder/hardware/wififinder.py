@@ -91,6 +91,7 @@ def _refresh_scan(iface: str) -> tuple[bool, str]:
     A direct ``iw scan trigger`` is not rate-limited like nmcli rescans, and it
     returns immediately.  nmcli is the fallback for non-root or older stacks.
     """
+    out = err = ""
     if iface:
         rc, out, err = run(["iw", "dev", iface, "scan", "trigger"], timeout=3)
         if rc == 0:

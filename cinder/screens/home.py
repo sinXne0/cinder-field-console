@@ -64,7 +64,6 @@ MODULES = [
     ("media", "Media", "media", "media", "tools"),
     # System
     ("logs", "Logs", "logs", "session", "system"),
-    ("system", "System", "shield", "status", "system"),
     ("settings", "Settings", "settings", "policy", "system"),
     ("help", "Help", "help", "recovery", "system"),
 ]
