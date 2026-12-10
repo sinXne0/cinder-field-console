@@ -41,12 +41,44 @@ Walk toward the faster clicking.  Clicks use `aplay` on the local sound device.
 If audio is unavailable the hunt still runs silently.  The preference is saved
 in `settings.json`.
 
+## Using an Alpha / external adapter
+
+A monitor-capable USB adapter (for example an Alfa with RTL8812AU) makes the
+radar materially more accurate:
+
+- Cinder auto-detects a **non-connected** interface whose phy supports monitor
+  mode when the hunt starts.
+- It locks that adapter to the target channel and captures every frame sent by
+  the target BSSID, so RSSI updates roughly **10-50 times per second** instead
+  of every scan.
+- The internal radio stays associated, so there are no scan gaps and SSH/UI
+  traffic is not interrupted.
+- The live header shows `MON <n>/s`; the **Receiver** row shows the adapter.
+- When the hunt stops, the adapter is restored to managed mode.
+
+### Direction finding
+
+With a **directional antenna** on the adapter, rotate the antenna slowly and
+follow the peak / fastest Geiger clicks. The peak direction is a real bearing —
+this is the honest way to get direction from Wi-Fi without inventing a 360°
+radar.
+
+One adapter still cannot measure distance or triangulate by itself. For that
+you need two or more receivers/nodes at known positions, or a ranging sensor
+(60 GHz/UWB).
+
+If the adapter is not detected: leave it disconnected (not associated), check
+`iw dev` shows a second interface, and confirm `iw phy <phy> info` lists
+`monitor`. Do not run Recon, Attack Lab or Kismet on the same adapter at the
+same time.
+
 ## Offline
 
 Everything is local and works with no internet connection or server:
 
 - connected AP RSSI from `iw link`
-- other APs from a passive `iw scan dump` (real dBm, no probes)
+- other APs from per-frame monitor capture when an external adapter is present
+- otherwise from a passive `iw scan dump` (real dBm, no probes)
 - scan refresh through a direct `iw … scan trigger` (nmcli fallback)
 - audio through `aplay`
 

@@ -30,6 +30,8 @@ from ..config import Paths
 from . import wifi
 from .capability import run
 from .geiger import Geiger, GeigerError, clicks_per_minute
+from .monitor import (MonitorSource, channel_number,
+                      find_monitor_iface)
 
 SIGNAL_RE = re.compile(r"signal:\s*(-?\d+)\s*dBm", re.I)
 BSSID_RE = re.compile(r"Connected to\s+([0-9a-f:]{17})", re.I)
@@ -212,11 +214,15 @@ class SignalFinder:
         self._dump: dict[str, tuple[str, int]] = {}
         self._dump_at = 0.0
         self._source = ""
+        self.monitor: MonitorSource | None = None
+        self.monitor_error = ""
+        self._monitor_dirty = False
 
     # ------------------------------------------------------------------
     # target and calibration
     # ------------------------------------------------------------------
     def set_target(self, target: FinderTarget) -> None:
+        self._stop_monitor()
         self.target = target
         self.rssi = None
         self.filtered = None
@@ -231,6 +237,8 @@ class SignalFinder:
         self._last = 0.0
         self.error = ""
         self.reset_calibration()
+        if self.running:
+            self._monitor_dirty = True
 
     def reset_calibration(self) -> None:
         self.tx_power = -59.0
@@ -299,6 +307,7 @@ class SignalFinder:
             raise FinderError("no managed Wi-Fi interface")
         self._stop.clear()
         self.error = ""
+        self._monitor_dirty = True
         self.geiger.update(self.filtered)
         if self.sound and not self.sim:
             try:
@@ -315,8 +324,37 @@ class SignalFinder:
         if self._thread is not None:
             self._thread.join(timeout=3)
             self._thread = None
+        self._stop_monitor()
+        self._monitor_dirty = False
         self.geiger.stop()
         self.running = False
+
+    def _start_monitor(self) -> None:
+        """Try to capture per-frame RSSI on a spare monitor adapter."""
+        self._stop_monitor()
+        self.monitor_error = ""
+        if self.sim or self.target is None or not self.target.bssid:
+            return
+        channel = channel_number(self.target.channel)
+        if channel is None:
+            self.monitor_error = "target channel unknown"
+            return
+        iface = find_monitor_iface(self.iface)
+        if not iface:
+            self.monitor_error = "no monitor adapter detected"
+            return
+        source = MonitorSource(iface, self.target.bssid, channel)
+        if source.start():
+            self.monitor = source
+        else:
+            self.monitor_error = source.error or "monitor start failed"
+
+    def _stop_monitor(self) -> None:
+        if self.monitor is not None:
+            try:
+                self.monitor.stop()
+            finally:
+                self.monitor = None
 
     # ------------------------------------------------------------------
     # snapshots
@@ -363,6 +401,9 @@ class SignalFinder:
                                         else self.rssi),
             "geiger_running": self.geiger.running,
             "geiger_error": self.geiger.error,
+            "monitor_iface": self.monitor.iface if self.monitor else "",
+            "monitor_pps": self.monitor.pps if self.monitor else 0.0,
+            "monitor_error": self.monitor_error,
         }
 
     # ------------------------------------------------------------------
@@ -371,6 +412,9 @@ class SignalFinder:
     def _loop(self) -> None:
         self.running = True
         while not self._stop.is_set():
+            if self._monitor_dirty:
+                self._start_monitor()
+                self._monitor_dirty = False
             if self.sim:
                 self._sim()
             else:
@@ -389,6 +433,15 @@ class SignalFinder:
         target = self.target
         if target is None:
             return
+        # A monitor adapter gives per-frame RSSI, far fresher than scanning.
+        if self.monitor is not None:
+            if self.monitor.fresh:
+                self._source = "monitor"
+                self._update(self.monitor.rssi, now)
+                return
+            if self.monitor.error:
+                self.monitor_error = self.monitor.error
+                self._stop_monitor()
         # The associated AP is the fast, accurate path: no scanning needed.
         link_rssi, link_bssid = _link_signal(self.iface)
         if (link_rssi is not None and target.bssid

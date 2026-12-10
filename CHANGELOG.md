@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.56.0 — 2026-12-10
+
+### Added
+
+- **External monitor adapter support (Alfa/RTL8812AU and similar).** A
+  non-connected, monitor-capable USB adapter is auto-detected when a hunt
+  starts. Cinder locks it to the target channel, parses radiotap frames and
+  uses per-frame RSSI from the target BSSID at roughly 10-50 Hz. The internal
+  radio stays associated, so there are no scan gaps. The adapter is restored
+  to managed mode when the hunt stops.
+- A **Receiver** row shows whether the internal radio or `wlan1` monitor is in
+  use; the live header shows `MON <n>/s`.
+- With a directional antenna, rotating for the peak now gives a real bearing.
+  One adapter still cannot range or triangulate on its own.
+
 ## 0.55.1 — 2026-12-10
 
 ### Fixed

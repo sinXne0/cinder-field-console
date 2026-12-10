@@ -172,6 +172,7 @@ def test_finder_screens_construct(tmp_path):
         assert "Live signal" in labels
         assert "Geiger clicks" in labels
         assert "Hide target name" in labels
+        assert "Receiver" in labels
         screen.session.set_target(wififinder.FinderTarget(
             "Lab", "aa:bb:cc:dd:ee:ff", "6", "WPA2"))
         screen.session.start()

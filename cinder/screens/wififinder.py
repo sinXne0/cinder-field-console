@@ -25,6 +25,18 @@ _HELP = [
     "Geiger clicks speed up as the signal",
     "gets stronger, so you can hunt eyes-free.",
     "",
+    "# Alpha adapter",
+    "Plug in a monitor-capable adapter",
+    "(Alfa/RTL8812AU) and Cinder captures",
+    "every frame from the target BSSID.",
+    "That gives ~10-50 RSSI readings/s with",
+    "no scan gaps, while the internal radio",
+    "stays connected.",
+    "With a directional antenna, rotate it",
+    "and follow the peak: that is a real",
+    "bearing. One adapter still cannot",
+    "measure distance on its own.",
+    "",
     "# Recording",
     "After you pick a target, its name and",
     "BSSID are hidden on the radar screens.",
@@ -106,6 +118,16 @@ class WifiFinderScreen(ListScreen):
         points = snap.get("cal_points") or 0
         cal_detail = (f"{points} pts · n={snap.get('path_loss', 2.0):.1f}"
                       if points else "1m ref + 2nd point")
+        mon_iface = snap.get("monitor_iface")
+        if mon_iface:
+            receiver = f"{mon_iface} · {snap.get('monitor_pps', 0):.0f}/s"
+            receiver_status = "available"
+        elif snap.get("monitor_error") and snap.get("monitor_error") != "no monitor adapter detected":
+            receiver = "adapter error"
+            receiver_status = "degraded"
+        else:
+            receiver = "internal · plug in adapter"
+            receiver_status = "unverified"
         items = [
             MenuItem("Target", target_detail,
                      status="available" if target else "unverified",
@@ -119,6 +141,7 @@ class WifiFinderScreen(ListScreen):
                      status="available" if self.session.running else "unverified",
                      enabled=self.session.running, reason="start the hunt",
                      icon="net"),
+            MenuItem("Receiver", receiver, status=receiver_status, icon="wifi"),
             MenuItem("Calibrate range", cal_detail,
                      status="available" if snap.get("rssi") is not None else "unverified",
                      enabled=snap.get("rssi") is not None,
@@ -163,6 +186,15 @@ class WifiFinderScreen(ListScreen):
             self.session.reset_calibration()
             self.app.toast("range model reset")
             self.refresh()
+        elif item.label == "Receiver":
+            snap = self.session.snapshot()
+            if snap.get("monitor_iface"):
+                self.app.toast(f"monitor {snap['monitor_iface']} · "
+                               f"{snap.get('monitor_pps', 0):.0f} frames/s")
+            elif snap.get("monitor_error"):
+                self.app.toast(str(snap["monitor_error"])[:60])
+            else:
+                self.app.toast("internal radio; plug in a monitor adapter")
         elif item.label == "Geiger clicks":
             self._toggle_sound()
         elif item.label == "Hide target name":
@@ -353,9 +385,12 @@ class WifiFinderLiveScreen(Screen):
         target = snap.get("target") or {}
         hide = _hide_target(self.app) and bool(target)
         header = "TARGET LOCKED" if hide else (target.get("ssid") or "no target")
+        mon_iface = snap.get("monitor_iface")
+        badge = (f"MON {snap.get('monitor_pps', 0):.0f}/s" if mon_iface
+                 else "LIVE")
         c.text((x0, y0), "WI-FI RADAR", 10, theme.ACCENT, bold=True)
-        c.text((x0 + 90, y0), c.fit(header, x1 - x0 - 130, 8), 8, theme.TEXT_DIM)
-        c.text((x1, y0), "LIVE", 9, theme.ACID, anchor="ra", bold=True)
+        c.text((x0 + 90, y0), c.fit(header, x1 - x0 - 150, 8), 8, theme.TEXT_DIM)
+        c.text((x1, y0), badge, 9, theme.ACID, anchor="ra", bold=True)
         c.rect((x0, y0 + 14, x1, y0 + 14), fill=theme.LINE_SOFT)
         self._gauge(c, snap, x0 + 82, y1 - 26, 52)
         self._telemetry(c, snap, x0 + 180, y0 + 18, x1 - 4, y1)
