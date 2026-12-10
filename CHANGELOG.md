@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.59.19 — 2026-12-10
+
+### Fob press takes over
+
+- A strong fob press replaces a weak background lock immediately.
+- A different confirmed signal replaces a weak lock after 1.2 s, so a weaker
+  fob still wins without turning the screen back into a noise display.
+- A strong fob result stays held until `r` or `x`.
+- The screen redraws only when a new result is locked, not on every burst.
+- `s` saves the held result shown on screen; the capture is no longer cleared
+  by returning from a menu.
+
 ## 0.59.18 — 2026-12-10
 
 ### Fob capture reliability

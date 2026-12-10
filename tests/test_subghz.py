@@ -523,3 +523,32 @@ def test_stable_burst_rejects_noise_and_requires_repeats():
     jittered = subghz.Capture(freq_mhz=433, durations_us=[
         (level, duration + 10.0) for level, duration in raw.durations_us])
     assert subghz._stable_burst(jittered, [raw_sig, raw_sig])
+
+
+def test_weak_ambient_lock_can_be_replaced():
+    from types import SimpleNamespace
+
+    ambient = subghz.Capture(freq_mhz=433, bits=13, code="1037",
+                             protocol="PWM13",
+                             durations_us=_ev1527(0x1037))
+    fob = subghz.Capture(freq_mhz=433, bits=24, code="ABCDEF",
+                         protocol="EV1527",
+                         durations_us=_ev1527(0xABCDEF))
+    ambient_sig = subghz._burst_signature(ambient)
+    fob_sig = subghz._burst_signature(fob)
+    session = SimpleNamespace(armed=True, strong=False,
+                              held_signature=None, detected_at=0.0)
+    assert subghz._should_lock(session, ambient_sig, False, True, 10.0)
+    session.armed = False
+    session.held_signature = ambient_sig
+    session.detected_at = 10.0
+    # The same ambient frame does not redraw the held result.
+    assert not subghz._should_lock(session, ambient_sig, False, True, 11.0)
+    # A strong fob press takes over at once.
+    assert subghz._should_lock(session, fob_sig, True, True, 10.5)
+    # A weak but different fob waits for the short hold.
+    assert not subghz._should_lock(session, fob_sig, False, True, 10.5)
+    assert subghz._should_lock(session, fob_sig, False, True, 11.3)
+    # A strong result stays locked until the operator asks again.
+    session.strong = True
+    assert not subghz._should_lock(session, fob_sig, True, True, 20.0)

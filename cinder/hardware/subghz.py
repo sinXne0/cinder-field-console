@@ -59,6 +59,7 @@ MAX_DURATIONS = 4000
 # the format chip cycle through PWM3/PWM5/PWM7 several times per second.
 DISPLAY_MIN_BITS = 10
 RECENT_BURSTS = 12
+REPLACE_HOLD_S = 1.2
 MAX_TX_SECONDS = 5.0
 
 KNOWN_VERSIONS = (0x04, 0x14, 0x20, 0x3F, 0x94, 0xBF, 0xFC)
@@ -763,7 +764,10 @@ class SubGhzSession:
         self.latest: Capture | None = None
         self.bursts = 0
         self.armed = False
+        self.strong = False
+        self.held_signature: tuple | None = None
         self.detected_at = 0.0
+        self.revision = 0
         self._ready = False
         self._started_at = 0.0
         self._duration = 0.0
@@ -835,7 +839,10 @@ class SubGhzSession:
         self.latest = None
         self.bursts = 0
         self.armed = True
+        self.strong = False
+        self.held_signature = None
         self.detected_at = 0.0
+        self.revision = 0
         self._started_at = time.monotonic()
         self._duration = (max(0.5, min(30.0, requested))
                           if requested > 0 else 0.0)
@@ -869,6 +876,7 @@ class SubGhzSession:
             "latest": latest.summary() if latest else "",
             "bursts": self.bursts,
             "armed": self.armed,
+            "revision": self.revision,
             "latest_edges": latest.edges if latest else 0,
             "latest_length": latest.length_us if latest else 0.0,
             "latest_protocol": latest.protocol if latest else "",
@@ -1000,22 +1008,31 @@ class _ListenThread:
                             # Arm once, keep the first frame that repeats like a
                             # real remote, and hold it until the operator asks
                             # for another read.  The radio keeps listening.
-                            if session.armed:
+                            if session.armed or not session.strong:
                                 capture = _make_capture(session, burst)
                                 if peak_rssi > -120:
                                     capture.rssi = int(round(peak_rssi))
                                 strong = (peak_rssi >= -78 or
                                           (noise_floor is not None
                                            and peak_rssi >= noise_floor + 10))
-                                if _stable_burst(capture, recent, strong):
+                                signature = _burst_signature(capture)
+                                stable = _stable_burst(capture, recent, strong)
+                                now = time.monotonic()
+                                accept = _should_lock(session, signature, strong,
+                                                      stable, now)
+                                if accept:
                                     session.latest = capture
+                                    session.held_signature = signature
+                                    session.strong = strong
                                     session.status = "detected"
                                     session.armed = False
-                                    session.detected_at = time.monotonic()
+                                    session.detected_at = now
+                                    session.revision += 1
                                     session.bursts += 1
-                                recent.append(_burst_signature(capture))
-                                if len(recent) > RECENT_BURSTS:
-                                    recent.pop(0)
+                                if session.armed or not session.strong:
+                                    recent.append(signature)
+                                    if len(recent) > RECENT_BURSTS:
+                                        recent.pop(0)
                             burst = []
                         if len(burst) > MAX_DURATIONS:
                             burst = burst[-MAX_DURATIONS:]
@@ -1083,6 +1100,22 @@ def _stable_burst(capture: Capture, recent: list[tuple],
     if capture.bits >= DISPLAY_MIN_BITS and capture.code:
         return matches >= 1
     return matches >= 2
+
+
+def _should_lock(session, signature: tuple, strong: bool,
+                 stable: bool, now: float) -> bool:
+    """Decide whether a burst replaces the held result."""
+    if not stable:
+        return False
+    if session.armed:
+        return True
+    if session.strong:
+        return False
+    if session.held_signature is None:
+        return True
+    if _same_frame(signature, session.held_signature):
+        return False
+    return strong or (now - session.detected_at) >= REPLACE_HOLD_S
 
 
 def _make_capture(session: SubGhzSession,

@@ -157,6 +157,7 @@ class SubGhzListenScreen(Screen):
         self.session = getattr(app, "subghz", None)
         self._last = 0.0
         self._last_status = None
+        self._last_revision = None
         self._started = False
 
     def on_enter(self) -> None:
@@ -165,6 +166,7 @@ class SubGhzListenScreen(Screen):
         if self._started:
             return
         self._started = True
+        self._last_revision = None
         if self.session is not None:
             self.session.start_listen(0.0)
 
@@ -175,7 +177,13 @@ class SubGhzListenScreen(Screen):
     def on_tick(self, now: float) -> bool:
         if self.session is None:
             return False
-        status = self.session.snapshot().get("status")
+        snap = self.session.snapshot()
+        revision = snap.get("revision")
+        if revision != self._last_revision:
+            self._last_revision = revision
+            self._last = now
+            return True
+        status = snap.get("status")
         if status != self._last_status:
             self._last_status = status
             self._last = now
