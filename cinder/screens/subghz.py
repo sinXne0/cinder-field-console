@@ -349,8 +349,8 @@ class SubGhzListenScreen(Screen):
         span = (x1 - x0) - pad * 2
         total = sum(duration for _level, duration in pulses) or 1.0
         scale = span / total
-        amp = max(8, (y1 - y0) // 2 - 11)
-        hi, lo = mid - amp, mid + amp
+        amp = max(10, (y1 - y0) // 2 - 12)
+        hi, lo = mid - amp, mid + 1
         cursor = 0.0
         prev_y = None
         for level, duration in pulses:

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.59.13 — 2026-12-10
+
+### Sub-GHz waveform
+
+- The OOK trace now rises from a visible baseline instead of drawing long idle
+  periods at the bottom of the panel, so short or sparse bursts still read as a
+  waveform rather than an empty box.
+
 ## 0.59.12 — 2026-12-10
 
 ### Sub-GHz listen refinements
