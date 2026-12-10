@@ -88,6 +88,9 @@ class SubGhzScreen(ListScreen):
 
     def refresh(self) -> None:
         snap = self.session.snapshot()
+        store = subghz.CaptureStore(self.app.paths)
+        capture_count = len(store.list()) + sum(
+            row["count"] for row in store.pack_bundles())
         status = ("ready" if snap["ready"] else
                   "degraded" if "seat the Cap" in (snap["error"] or "") else
                   "unverified")
@@ -98,7 +101,7 @@ class SubGhzScreen(ListScreen):
             MenuItem("Listen / capture", detail,
                      status=status, enabled=snap["ready"],
                      reason="seat the Cap CC1101 and retry", icon="wifi"),
-            MenuItem("Captures", f"{len(subghz.CaptureStore(self.app.paths).list())} saved",
+            MenuItem("Captures / replay", f"{capture_count} signals",
                      status="available", icon="logs"),
             MenuItem("Import files", "Flipper .sub + HackRF IQ",
                      status="available", icon="usb"),
@@ -243,10 +246,8 @@ class SubGhzCapturesScreen(ListScreen):
         self.refresh()
 
     def hints(self):
-        hints = list(self.key_hints)
-        hints.append(("/", "Search"))
-        hints.append(("t", "Replay"))
-        return hints
+        return [("t", "Replay"), ("/", "Search"),
+                ("enter", "Open"), ("esc", "Back")]
 
     def _store(self):
         return subghz.CaptureStore(self.app.paths)
@@ -384,10 +385,8 @@ class SubGhzPackScreen(ListScreen):
         self.refresh()
 
     def hints(self):
-        hints = list(self.key_hints)
-        hints.append(("/", "Search"))
-        hints.append(("t", "Replay"))
-        return hints
+        return [("t", "Replay"), ("/", "Search"),
+                ("enter", "Open"), ("esc", "Back")]
 
     def refresh(self) -> None:
         store = subghz.CaptureStore(self.app.paths)
@@ -724,11 +723,30 @@ class SubGhzPacksScreen(ListScreen):
 
     def _build(self) -> None:
         url = subghz_packs.catalog_url(self.app.settings)
-        items: list[MenuItem] = []
+        store = subghz.CaptureStore(self.app.paths)
+        pack_rows = store.pack_bundles()
+        bundles = {row["name"]: row for row in pack_rows}
+        total = len(store.list()) + sum(row["count"] for row in pack_rows)
+        items: list[MenuItem] = [
+            MenuItem("Installed signals",
+                     f"{total} captures · browse and replay",
+                     status="available", icon="logs",
+                     data={"action": "open_captures"}),
+        ]
         for pack in self.packs:
-            items.append(MenuItem(
-                pack["name"], subghz_packs.pack_detail(pack),
-                status="available", icon="net", data=pack))
+            bundle = bundles.get(pack["name"])
+            if bundle is not None:
+                items.append(MenuItem(
+                    pack["name"],
+                    f"installed · {bundle['count']} signals · open",
+                    status="available", icon="wifi",
+                    data={**pack, "_action": "open_pack",
+                          "_path": bundle["path"]}))
+            else:
+                items.append(MenuItem(
+                    pack["name"], subghz_packs.pack_detail(pack),
+                    status="available", icon="net",
+                    data={**pack, "_action": "install"}))
         items.extend([
             MenuItem("Catalog URL", url or "not set",
                      status="available" if url else "unverified",
@@ -760,6 +778,19 @@ class SubGhzPacksScreen(ListScreen):
 
     def on_activate(self, item: MenuItem) -> None:
         data = item.data
+        if isinstance(data, dict) and data.get("_action"):
+            action = data["_action"]
+            if action == "open_captures":
+                self.app.push(SubGhzCapturesScreen(self.app))
+            elif action == "open_pack":
+                self.app.push(SubGhzPackScreen(self.app, data["_path"]))
+            elif action == "install":
+                self.app.confirm(
+                    "Install pack",
+                    f"{data['name']}\n\nDownload, SHA-256 verify and import? "
+                    "Only install packs you trust.",
+                    "Install", lambda: self._install(data))
+            return
         if isinstance(data, dict) and data.get("action"):
             action = data["action"]
             if action == "url":
@@ -774,13 +805,6 @@ class SubGhzPacksScreen(ListScreen):
                     self.app, "Sub-GHz packs", _PACK_HELP,
                     "Field / Sub-GHz / Packs / Help"))
             return
-        if not isinstance(data, dict):
-            return
-        self.app.confirm(
-            "Install pack",
-            f"{data['name']}\n\nDownload, SHA-256 verify and import? "
-            "Only install packs you trust.",
-            "Install", lambda: self._install(data))
 
     def _set_url(self, text: str) -> None:
         from ..config import save_settings
@@ -799,7 +823,12 @@ class SubGhzPacksScreen(ListScreen):
             self.app.toast(
                 f"{result['imported']} new · {result['duplicate']} dup · "
                 f"{result['failed']} failed")
-            self._build()
+            bundle = subghz.CaptureStore(self.app.paths).pack_by_name(
+                pack.get("name", ""))
+            if bundle is not None:
+                self.app.push(SubGhzPackScreen(self.app, bundle["path"]))
+            else:
+                self._build()
 
         self.start("Install pack", work, on_done=done, timeout=360)
 

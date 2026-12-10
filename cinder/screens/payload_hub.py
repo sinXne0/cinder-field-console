@@ -85,6 +85,9 @@ class PayloadHubScreen(ListScreen):
             pack_url or "set your own catalog URL",
             status="available" if pack_url else "unverified",
             icon="wifi", data={"subghz_packs": True}))
+        items.append(MenuItem(
+            "Installed sub-GHz signals", "browse, search, replay",
+            status="available", icon="wifi", data={"subghz_signals": True}))
         if self.catalog:
             items.append(MenuItem("Catalog digest",
                                   str(self.catalog.get("_sha256", ""))[:32],
@@ -121,6 +124,9 @@ class PayloadHubScreen(ListScreen):
         if isinstance(data, dict) and data.get("subghz_packs"):
             from .subghz import SubGhzPacksScreen
             self.app.push(SubGhzPacksScreen(self.app))
+        elif isinstance(data, dict) and data.get("subghz_signals"):
+            from .subghz import SubGhzCapturesScreen
+            self.app.push(SubGhzCapturesScreen(self.app))
         elif isinstance(data, dict) and data.get("refresh"):
             self._load()
         elif isinstance(data, dict) and data.get("url"):

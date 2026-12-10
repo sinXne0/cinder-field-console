@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.59.6 — 2026-12-10
+
+### Fixed
+
+- **CC1101 detection.** Status registers (PARTNUM, VERSION, RSSI, MARCSTATE)
+  were being read with the configuration-register command (`0x80|addr`).
+  They require the status-read command (`0xC0|addr`). The cap now reports
+  `PARTNUM=0x00`, `VERSION=0x14` and a valid RSSI.
+- **Installed signal count.** `Sub-GHz → Captures / replay` now counts pack
+  bundles as well as individual files.
+
 ## 0.59.5 — 2026-12-10
 
 ### Added

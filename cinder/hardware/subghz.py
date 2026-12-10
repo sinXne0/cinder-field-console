@@ -433,7 +433,10 @@ class CC1101:
     def read(self, address: int) -> int:
         if self.spi is None:
             raise SubGhzError("SPI is not open")
-        result = self.spi.xfer2([0x80 | address, 0x00])
+        # 0x2F-0x3D are status registers (PARTNUM, VERSION, RSSI, MARCSTATE).
+        # They use the status-read command 0xC0|addr, not 0x80|addr.
+        command = (0xC0 | address) if 0x2F <= address <= 0x3D else (0x80 | address)
+        result = self.spi.xfer2([command, 0x00])
         return int(result[1]) if len(result) > 1 else 0
 
     def write(self, address: int, value: int) -> None:
@@ -1049,6 +1052,30 @@ class CaptureStore:
 
     def count(self) -> int:
         return sum(1 for _ in self.entries())
+
+    def pack_bundles(self) -> list[dict]:
+        rows = []
+        if not self.packs_dir.is_dir():
+            return rows
+        for path in sorted(self.packs_dir.glob("*.jsonl")):
+            try:
+                header = json.loads(path.read_text(
+                    encoding="utf-8").splitlines()[0])
+            except Exception:
+                continue
+            rows.append({
+                "path": path,
+                "name": str(header.get("name", path.stem)),
+                "count": int(header.get("count", 0)),
+                "created": float(header.get("created", 0.0)),
+            })
+        return rows
+
+    def pack_by_name(self, name: str) -> dict | None:
+        for row in self.pack_bundles():
+            if row["name"] == name:
+                return row
+        return None
 
     def save_bundle(self, captures, name: str,
                     known: set[str] | None = None) -> tuple[Path | None, int, int]:

@@ -177,7 +177,7 @@ def test_subghz_screens_construct(tmp_path):
         app.draw()
         labels = [item.label for item in screen.all_items]
         assert "Listen / capture" in labels
-        assert "Captures" in labels
+        assert "Captures / replay" in labels
         assert "Import files" in labels
         assert "Frequency" in labels
         app.push(SubGhzListenScreen(app))
