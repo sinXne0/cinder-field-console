@@ -21,6 +21,9 @@ from pathlib import Path
 
 from . import subghz
 
+DEFAULT_URL = (
+    "https://raw.githubusercontent.com/sinXne0/cinder-sub-gig/main/packs.json"
+)
 MAX_CATALOG_BYTES = 1024 * 1024
 MAX_PACK_BYTES = 256 * 1024 * 1024
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -32,7 +35,8 @@ class PackError(RuntimeError):
 
 
 def catalog_url(settings) -> str:
-    return str(getattr(settings, "subghz_pack_url", "") or "").strip()
+    value = str(getattr(settings, "subghz_pack_url", "") or "").strip()
+    return value or DEFAULT_URL
 
 
 def _log(job, text: str) -> None:

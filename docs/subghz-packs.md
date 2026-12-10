@@ -4,6 +4,16 @@ Cinder can install signal packs from **your** catalog. Cinder does not host or
 bundle a pack corpus: you publish the JSON and ZIP on GitHub Pages, raw GitHub
 or any HTTPS host, and users point Cinder at that URL.
 
+The default catalog is:
+
+```text
+https://raw.githubusercontent.com/sinXne0/cinder-sub-gig/main/packs.json
+```
+
+It currently contains **11,252 unique Flipper `.sub` files** (UberGuidoZ/Flipper
+Sub-GHz, GPL-3.0) in a ~9.7 MiB ZIP. Leave **Settings → Sub-GHz pack URL** empty
+to use it; enter `default` to reset to it.
+
 ## Build a pack
 
 Package a folder of Flipper/HackRF files and generate the catalog entry:

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.59.2 — 2026-12-10
+
+### Added
+
+- **Default Sub-GHz pack catalog.** `Payload Hub → Sub-GHz packs` now points at
+  `sinXne0/cinder-sub-gig`: 11,252 unique Flipper `.sub` files (UberGuidoZ/
+  Flipper Sub-GHz, GPL-3.0) in a SHA-256-verified ~9.7 MiB ZIP.
+- Override or reset the catalog in **Settings → Sub-GHz pack URL**; `default`
+  restores the built-in catalog.
+
 ## 0.59.1 — 2026-12-10
 
 ### Changed

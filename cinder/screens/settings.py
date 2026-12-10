@@ -65,9 +65,9 @@ class SettingsScreen(ListScreen):
                      status="available" if s.webui_password_hash else "degraded",
                      icon="shield"),
             MenuItem("Update URL", s.update_url or "not set", status="available", icon="net"),
-            MenuItem("Sub-GHz pack URL", s.subghz_pack_url or "not set",
-                     status="available" if s.subghz_pack_url else "unverified",
-                     icon="net"),
+            MenuItem("Sub-GHz pack URL",
+                     s.subghz_pack_url or "default catalog",
+                     status="available", icon="net"),
             MenuItem("Scope enforcement", _onoff(s.scope_enabled), status="available", icon="shield"),
             MenuItem("Scope allowlist", f"{len(s.scope_allow)} entries", status="available", icon="shield"),
             MenuItem("Payload timeout", f"{s.payload_timeout_default}s", status="available", icon="code"),
@@ -340,10 +340,15 @@ class SettingsScreen(ListScreen):
         self._apply()
 
     def _set_subghz_pack_url(self, text: str) -> None:
-        self.app.settings.subghz_pack_url = text.strip()
+        value = text.strip()
+        if value.lower() in ("default", ""):
+            value = ""
+            message = "using default pack catalog"
+        else:
+            message = "sub-GHz pack URL saved"
+        self.app.settings.subghz_pack_url = value
         self._persist()
-        self.app.toast("sub-GHz pack URL saved" if text.strip()
-                       else "sub-GHz pack URL cleared")
+        self.app.toast(message)
         self.refresh()
 
     def _set_update_url(self, text: str) -> None:

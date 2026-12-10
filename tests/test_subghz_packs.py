@@ -157,3 +157,11 @@ def test_payload_hub_exposes_subghz_packs(tmp_path):
         assert "Sub-GHz packs" in labels
     finally:
         app.shutdown()
+
+
+def test_default_catalog_url():
+    class Settings:
+        subghz_pack_url = ""
+
+    assert subghz_packs.catalog_url(Settings()).endswith(
+        "cinder-sub-gig/main/packs.json")
