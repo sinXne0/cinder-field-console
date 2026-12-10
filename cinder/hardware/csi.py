@@ -18,6 +18,7 @@ import socket
 import struct
 import threading
 import time
+from collections import deque
 
 MAGIC_CSI = 0xC5110001
 MAGIC_VITALS = 0xC5110002
@@ -48,6 +49,24 @@ def parse_vitals(data: bytes) -> dict | None:
     }
 
 
+def feature_vector(amplitudes: list[float], bins: int = 64) -> list[float]:
+    if not amplitudes:
+        return []
+    if len(amplitudes) > bins:
+        step = len(amplitudes) / bins
+        values = []
+        for index in range(bins):
+            start = int(index * step)
+            end = max(start + 1, int((index + 1) * step))
+            values.append(sum(amplitudes[start:end]) / (end - start))
+    else:
+        values = list(amplitudes) + [0.0] * (bins - len(amplitudes))
+    norm = math.sqrt(sum(value * value for value in values))
+    if norm:
+        values = [value / norm for value in values]
+    return values
+
+
 def parse_csi(data: bytes) -> dict | None:
     if len(data) < CSI_HEADER.size:
         return None
@@ -55,6 +74,11 @@ def parse_csi(data: bytes) -> dict | None:
      flags) = CSI_HEADER.unpack_from(data)
     if magic != MAGIC_CSI:
         return None
+    amplitudes = []
+    for index in range(CSI_HEADER.size, len(data) - 1, 2):
+        i = struct.unpack_from("<b", data, index)[0]
+        q = struct.unpack_from("<b", data, index + 1)[0]
+        amplitudes.append(math.sqrt(i * i + q * q))
     return {
         "node": node,
         "antennas": antennas,
@@ -66,6 +90,7 @@ def parse_csi(data: bytes) -> dict | None:
         "ppdu": ppdu,
         "flags": flags,
         "bytes": len(data),
+        "amplitudes": amplitudes,
     }
 
 
@@ -81,6 +106,8 @@ class CsiListener:
         self.last_csi_at = 0.0
         self.vitals_packets = 0
         self.csi_packets = 0
+        self.last_feature: list[float] | None = None
+        self.features: deque[tuple[float, list[float]]] = deque(maxlen=500)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._sock: socket.socket | None = None
@@ -130,6 +157,7 @@ class CsiListener:
             "motion": round(motion, 1),
             "vitals_packets": self.vitals_packets,
             "csi_packets": self.csi_packets,
+            "feature_count": len(self.features),
             "last_vitals": round(time.monotonic() - self.last_vitals_at, 1)
             if self.last_vitals_at else None,
             "last_csi": self.last_csi,
@@ -165,6 +193,10 @@ class CsiListener:
                         self.last_csi = parsed
                         self.csi_packets += 1
                         self.last_csi_at = now
+                        feature = feature_vector(parsed.get("amplitudes") or [])
+                        if feature:
+                            self.last_feature = feature
+                            self.features.append((now, feature))
         except OSError as exc:
             self.error = str(exc)
         finally:

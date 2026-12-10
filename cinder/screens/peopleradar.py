@@ -6,7 +6,7 @@ import math
 import time
 
 from .. import theme
-from ..hardware import peopleradar, wifi
+from ..hardware import peopleradar, wifi, zones as zone_defs
 from ..ui.canvas import Canvas
 from ..ui.widgets import draw_bottom_bar, draw_top_bar
 from ..ui.widgets import MenuItem
@@ -148,6 +148,11 @@ class PeopleRadarScreen(ListScreen):
                      status="available" if snap.get("room", {}).get("name") else "unverified",
                      enabled=self.session.running,
                      reason="start the radar", icon="wifi"),
+            MenuItem("Learn zones",
+                     f"{len(self.session.zones.trained())}/9 trained",
+                     status="available" if snap.get("csi", {}).get("fresh") else "unverified",
+                     enabled=self.session.running,
+                     reason="start the radar with C6 CSI", icon="ir"),
             MenuItem("Web radar", snap["dashboard"] or "starts with the radar",
                      status="available" if snap["dashboard"] else "unverified",
                      enabled=bool(snap["dashboard"]),
@@ -176,6 +181,8 @@ class PeopleRadarScreen(ListScreen):
             self.app.push(RadarVitalsScreen(self.app))
         elif item.label == "Room / APs":
             self.app.push(RadarRoomScreen(self.app))
+        elif item.label == "Learn zones":
+            self.app.push(RadarZonesScreen(self.app))
         elif item.label == "Web radar":
             snap = self.session.snapshot()
             self.app.push(TextScreen(self.app, "Radar web view", [
@@ -425,6 +432,7 @@ class PeopleRadarLiveScreen(Screen):
             colour = self._mix(theme.BG, theme.ACCENT, 0.08 + 0.85 * fade)
             c.line((cx, cy, cx + math.cos(a) * radius, cy + math.sin(a) * radius),
                    fill=colour, width=2 if offset == 0 else 1)
+        self._zone_blip(c, snap, cx, cy, radius)
         target = snap.get("selected")
         if target and target.get("distance") is not None:
             distance = min(float(target["distance"]), float(peopleradar.MAX_RANGE))
@@ -478,6 +486,18 @@ class PeopleRadarLiveScreen(Screen):
         c.text((x1, y1 - 8), f"AP {snap.get('rssi') if snap.get('rssi') is not None else '--'}dBm",
                7, theme.TEXT_FAINT, anchor="ra", mono=True)
 
+    def _zone_blip(self, c: Canvas, snap: dict, cx: int, cy: int,
+                   radius: int) -> None:
+        zone = snap.get("zones") or {}
+        if not zone.get("zone") or float(zone.get("confidence") or 0) < 35:
+            return
+        x = cx + float(zone.get("x") or 0) / 6.0 * radius
+        y = cy - float(zone.get("y") or 0) / 6.0 * radius
+        c.draw.ellipse((x - 7, y - 7, x + 7, y + 7), outline=theme.ACCENT)
+        c.draw.ellipse((x - 3, y - 3, x + 3, y + 3), fill=theme.ACCENT)
+        c.text((x + 8, y - 4), f"ZONE {zone.get('confidence', 0):.0f}%", 7,
+               theme.ACCENT, bold=True)
+
     def _header(self, c: Canvas, snap: dict, x0: int, y0: int, x1: int) -> None:
         c.text((x0, y0), "PEOPLE RADAR", 10, theme.ACCENT, bold=True)
         room = snap.get("room") or {}
@@ -522,6 +542,7 @@ class PeopleRadarLiveScreen(Screen):
             ex = cx + math.cos(a) * radius
             ey = cy + math.sin(a) * radius
             c.line((cx, cy, ex, ey), fill=colour, width=1 if offset else 2)
+        self._zone_blip(c, snap, cx, cy, radius)
         target = snap.get("selected")
         if target and target.get("distance") is not None:
             distance = min(float(target["distance"]), float(peopleradar.MAX_RANGE))
@@ -592,6 +613,52 @@ class PeopleRadarLiveScreen(Screen):
         ap = snap.get("rssi")
         c.text((x, y + 108), f"AP {ap if ap is not None else '--'} dBm", 8,
                theme.TEXT_FAINT, mono=True)
+
+class RadarZonesScreen(ListScreen):
+    title = "Learn CSI zones"
+    breadcrumb = "Field / Radar / Zones"
+    subtitle = "Stand in a zone, select it, and record the CSI fingerprint."
+    empty_text = "Start People Radar with the C6 CSI stream first."
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        session = getattr(self.app, "people_radar", None)
+        trained = set(session.zones.trained()) if session is not None else set()
+        current = (session.snapshot().get("zones") or {}) if session is not None else {}
+        items = []
+        for zone_id, label, _x, _y in zone_defs.ZONES:
+            status = "available" if zone_id in trained else "unverified"
+            if current.get("zone") == zone_id:
+                status = "degraded"
+            items.append(MenuItem(
+                label,
+                "trained" if zone_id in trained else "not trained",
+                status=status, icon="ir", data=zone_id,
+            ))
+        self.set_items(items, keep=False)
+
+    def on_activate(self, item: MenuItem) -> None:
+        session = getattr(self.app, "people_radar", None)
+        if session is None or not session.running:
+            self.app.toast("start People Radar first")
+            return
+        if not (session.snapshot().get("csi") or {}).get("fresh"):
+            self.app.toast("no C6 CSI; check C6/USB/Wi-Fi")
+            return
+        zone_id = str(item.data or "")
+        label = zone_defs.ZONE_BY_ID.get(zone_id, ("", zone_id))[1]
+
+        def work(job):
+            return session.zones.learn(zone_id, session.csi, 6, job)
+
+        self.start(f"Learn {label}", work, on_done=self._learned, timeout=15)
+
+    def _learned(self, result) -> None:
+        self.app.toast(f"zone trained ({result} frames)")
+        self.refresh()
+
 
 class RadarVitalsScreen(TextScreen):
     def __init__(self, app):

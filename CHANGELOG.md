@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.52.0 — 2026-12-10
+
+### Added
+
+- **CSI zone learning for one-device location.** Users can record a CSI
+  fingerprint for each of nine marked zones. The live radar compares the
+  current CSI vector against those measured profiles and draws a `ZONE` blip
+  at the weighted position of the trained zones. This is a learned location,
+  not a synthetic coordinate.
+- A **Learn zones** screen with per-zone training and trained-state display.
+- Zone blips on the device radar and the web radar.
+
 ## 0.51.0 — 2026-12-10
 
 ### Changed

@@ -9,7 +9,8 @@ from cinder.hardware import peopleradar
 from cinder.screens.home import MODULES, _make_screen
 from cinder.screens.peopleradar import (PeopleRadarLiveScreen,
                                         PeopleRadarScreen, RadarRoomScreen,
-                                        RadarTargetsScreen, RadarVitalsScreen)
+                                        RadarTargetsScreen, RadarVitalsScreen,
+                                        RadarZonesScreen)
 
 
 def test_distance_model_and_uncertainty():
@@ -67,6 +68,7 @@ def test_radar_screens_construct(tmp_path):
         assert "Targets" in labels
         assert "C6 vitals" in labels
         assert "Room / APs" in labels
+        assert "Learn zones" in labels
         screen.session.start()
         time.sleep(0.4)
         app.push(PeopleRadarLiveScreen(app))
@@ -76,6 +78,8 @@ def test_radar_screens_construct(tmp_path):
         app.push(RadarVitalsScreen(app))
         app.draw()
         app.push(RadarRoomScreen(app))
+        app.draw()
+        app.push(RadarZonesScreen(app))
         app.draw()
     finally:
         if getattr(app, "people_radar", None) is not None:

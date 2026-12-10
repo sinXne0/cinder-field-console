@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..config import Paths
-from . import bluetooth, csi, rooms, wifi
+from . import bluetooth, csi, rooms, wifi, zones
 from .capability import run, tool
 
 DEFAULT_TX = -59.0
@@ -142,6 +142,7 @@ class PeopleRadar:
         self.dashboard_error = ""
         self.csi = csi.CsiListener()
         self.rooms = rooms.RoomBook(paths)
+        self.zones = zones.ZoneMap(paths)
         self.room: dict = {}
         self.motion_source = "RSSI"
         self._room_thread: threading.Thread | None = None
@@ -349,6 +350,7 @@ class PeopleRadar:
             "motion_source": self.motion_source,
             "presence": self.presence,
             "csi": csi_state,
+            "zones": self.zones.classify(self.csi),
             "room": self.room,
             "quality": self.quality,
             "confidence": round(self.confidence, 1),
@@ -645,6 +647,7 @@ margin-top:18px}.sub{color:var(--dim)}
 <div class="bar"><i id="motionbar" style="width:0%"></i></div>
 <div class="sub" id="presence">STILL</div>
 <div class="label">ROOM</div><div class="sub" id="room">unlabeled</div>
+<div class="label">CSI ZONE</div><div class="sub" id="zone">no zone trained</div>
 <div class="label">RANGE TARGET</div>
 <div class="metric" id="distance">--</div>
 <div class="sub" id="target">no BLE target · press t on device</div>
@@ -672,6 +675,8 @@ async function tick(){
   document.getElementById('presence').textContent=(state.motion_label||'STILL')+' · quality '+state.quality+'% · '+(state.motion_source||'RSSI');
   const room=state.room||{};
   document.getElementById('room').textContent=room.name?(room.name+' · '+room.confidence+'%'):'unlabeled';
+  const z=state.zones||{};
+  document.getElementById('zone').textContent=z.zone?(z.name+' · '+z.confidence+'%'):(z.trained?'not matched':'no zone trained');
   const v=(state.csi&&state.csi.vitals)||{};
   document.getElementById('vitals').textContent=(state.csi&&state.csi.fresh)?
     ('BR '+(v.breathing_bpm??'--')+' · HR '+(v.heart_bpm??'--')+' · '+(v.presence?'present':'clear')):
@@ -696,6 +701,11 @@ function draw(){
  if(m>8){const col=m>65?'#ff4d5f':'#d9a84a';const rr=R*(.2+m/100*.7);
   ctx.strokeStyle=col;ctx.globalAlpha=.35;ctx.beginPath();ctx.arc(cx,cy,rr,0,Math.PI*2);ctx.stroke();
   ctx.globalAlpha=.18;ctx.beginPath();ctx.arc(cx,cy,rr*.72,0,Math.PI*2);ctx.stroke();ctx.globalAlpha=1;}
+ const z=state.zones||{};
+ if(z.zone){const zx=cx+(z.x/6)*R,zy=cy-(z.y/6)*R;
+  ctx.strokeStyle='#38c9b2';ctx.beginPath();ctx.arc(zx,zy,9,0,Math.PI*2);ctx.stroke();
+  ctx.fillStyle='#38c9b2';ctx.beginPath();ctx.arc(zx,zy,4,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#38c9b2';ctx.font='bold 12px monospace';ctx.fillText('ZONE '+z.confidence+'%',zx+12,zy-5);}
  const t=state.selected;
  if(t&&t.distance!=null){const d=Math.min(t.distance,6);const rr=R*d/6;const ty=cy-rr;
   (t.history||[]).slice(-10,-1).forEach(old=>{const orr=R*Math.min(old,6)/6;

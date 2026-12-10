@@ -92,7 +92,32 @@ profile is a BSSID → RSSI vector. Matching returns:
 This labels **where the sensor is**, not where a person is. It gives the People
 Radar a room/zone context; it is not X/Y tracking.
 
-## What it can and cannot do
+## One-device actual location: CSI zone learning
+
+This is the no-extra-hardware path to a real location blip.
+
+Cinder can learn the CSI fingerprint of a person standing in marked zones:
+
+1. Open **Field → People Radar**.
+2. Start the radar and wait for **C6 vitals** to show fresh packets.
+3. Open **Learn zones**.
+4. Stand in **Left near**, select it, and let Cinder record for 6 seconds.
+5. Repeat for the other marked zones.
+6. The live radar now classifies the current CSI fingerprint and draws a
+   **ZONE** blip at the weighted position of the trained zones.
+
+The blip is not a synthetic coordinate. It is a comparison against measured CSI
+fingerprints collected in your room. The weighted centroid moves between trained
+zones as the CSI match changes.
+
+Limits:
+
+- it needs training in the actual room
+- it is coarse (zone-level, not centimetres)
+- retrain if the AP, furniture, person, antenna or phone placement changes
+- it only works while the C6 is sending CSI
+- heartbeat is separate presence evidence, not a ranging signal
+
 
 Can:
 

@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.51.0+ over the air) · SHA-256
+> (updates to 0.52.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -358,7 +358,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.51.0+ over the air) |
+| Cinder | 0.42.3 (updates to 0.52.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -427,7 +427,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.51.0 or newer).
+   **System → Updates** to apply the latest OTA (0.52.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -800,8 +800,10 @@ a zone (`near`/`room`/`far`) and trend (`closing`/`leaving`/`steady`).
 
 Cinder can also receive **ESP32-C6 CSI/vitals** over UDP `:5005` from RuView
 firmware: presence, motion, breathing and experimental heart rate. **Room /
-APs** learns Wi-Fi AP fingerprints and labels the sensor's room. A larger
-read-only web radar is served on `:8096` while the module runs.
+APs** learns Wi-Fi AP fingerprints and labels the sensor's room. **Learn
+zones** records CSI fingerprints for marked zones and shows a measured
+zone-level location blip—no extra radar hardware and no synthetic coordinates.
+A larger read-only web radar is served on `:8096` while the module runs.
 
 No extra hardware is required. The target is range-only: a single antenna
 cannot give bearing, so the UI labels it **RANGE ONLY**. Wi-Fi motion can see
