@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.53.0 — 2026-12-10
+
+### Added
+
+- **Wi-Fi Finder.** A real signal-strength hunt for a selected SSID/BSSID:
+  large 270° gauge, RSSI, peak hold, estimated distance, uncertainty,
+  `HOTTER`/`COLDER` trend and RSSI history. The current AP uses `iw link`;
+  other APs use the scan cache and periodic rescans.
+- Target picker, live full-panel screen, calibration and help.
+- This is deliberately not a fake direction-finder: one omnidirectional antenna
+  has no bearing.
+
 ## 0.52.0 — 2026-12-10
 
 ### Added

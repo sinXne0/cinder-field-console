@@ -42,6 +42,7 @@ MODULES = [
     ("lora", "LoRa", "net", "APRS", "field"),
     ("rfops", "RF Ops", "net", "2 field tools", "field"),
     ("peopleradar", "People Radar", "wifi", "motion + range", "field"),
+    ("wififinder", "Wi-Fi Finder", "wifi", "signal hunt", "field"),
     ("spectrum", "Wi-Fi Spectrum", "wifi", "live waterfall", "field"),
     ("planes", "Planes", "net", "aircraft", "field"),
     # Network
@@ -528,6 +529,9 @@ class HomeScreen(Screen):
                     return f"{target.distance:.1f}m"
                 return f"motion {radar.motion:.0f}%"
             return "motion + range"
+        if key == "wififinder":
+            from ..hardware import wififinder
+            return wififinder.short_status()
         if key == "rfops":
             tracker = getattr(self.app, "tracker_monitor", None)
             survey = getattr(self.app, "rfsurvey_session", None)
@@ -645,6 +649,9 @@ def _make_screen(app, key: str):
     if key == "peopleradar":
         from .peopleradar import PeopleRadarScreen
         return PeopleRadarScreen(app)
+    if key == "wififinder":
+        from .wififinder import WifiFinderScreen
+        return WifiFinderScreen(app)
     if key == "spectrum":
         from .spectrum import SpectrumScreen
         return SpectrumScreen(app)

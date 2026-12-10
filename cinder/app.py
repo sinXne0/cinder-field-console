@@ -174,6 +174,7 @@ class App:
             "bluekey": self._bluekey_cap(),
             "strike": self._strike_cap(),
             "peopleradar": self._peopleradar_cap(),
+            "wififinder": self._wififinder_cap(),
             "power": self._power_cap(),
             "storage": cap("storage", "Storage", [], hardware=False, verified=True,
                            note="mounted rootfs; auto-expanded to 28.9 GB"),
@@ -279,6 +280,19 @@ class App:
         except Exception as exc:
             return Capability("plug", "Cinder Plug", "unavailable", str(exc),
                               ["dnsmasq", "tcpdump"])
+
+    def _wififinder_cap(self) -> Capability:
+        if self.radio_sim:
+            return Capability("wififinder", "Wi-Fi Finder", "unverified",
+                              "simulator; signal strength fixture", ["iw", "nmcli"])
+        try:
+            from .hardware import wififinder as finder_hw
+            status, detail = finder_hw.capability()
+            return Capability("wififinder", "Wi-Fi Finder", status, detail,
+                              ["iw", "nmcli"])
+        except Exception as exc:
+            return Capability("wififinder", "Wi-Fi Finder", "unavailable",
+                              str(exc), ["iw", "nmcli"])
 
     def _peopleradar_cap(self) -> Capability:
         if self.radio_sim:
@@ -660,6 +674,12 @@ class App:
             radar = getattr(self, "people_radar", None)
             if radar is not None and radar.running:
                 radar.stop()
+        except Exception:
+            pass
+        try:
+            finder = getattr(self, "wifi_finder", None)
+            if finder is not None and finder.running:
+                finder.stop()
         except Exception:
             pass
         try:

@@ -1,0 +1,241 @@
+"""Wi-Fi signal finder.
+
+A single omnidirectional antenna cannot give a bearing.  This module does the
+honest alternative: it locks one SSID/BSSID and tracks its RSSI while you walk,
+so the peak tells you when you are on top of the signal.  The current AP can be
+sampled from ``iw link``; other APs come from the normal scan cache.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+import statistics
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass
+
+from ..config import Paths
+from . import wifi
+from .capability import run
+
+SIGNAL_RE = re.compile(r"signal:\s*(-?\d+)\s*dBm", re.I)
+BSSID_RE = re.compile(r"Connected to\s+([0-9a-f:]{17})", re.I)
+
+
+class FinderError(RuntimeError):
+    pass
+
+
+@dataclass
+class FinderTarget:
+    ssid: str
+    bssid: str = ""
+    channel: str = ""
+    security: str = ""
+    signal: int = 0
+
+    @property
+    def display(self) -> str:
+        return self.ssid or "<hidden>"
+
+    @property
+    def detail(self) -> str:
+        bits = [self.bssid or "no BSSID"]
+        if self.channel:
+            bits.append(f"ch{self.channel}")
+        if self.security:
+            bits.append(self.security)
+        return "  ".join(bits)
+
+
+def _link_signal(iface: str) -> tuple[int | None, str]:
+    rc, out, _ = run(["iw", "dev", iface, "link"], timeout=3)
+    if rc != 0:
+        return None, ""
+    signal = SIGNAL_RE.search(out)
+    bssid = BSSID_RE.search(out)
+    return (int(signal.group(1)) if signal else None,
+            bssid.group(1).lower() if bssid else "")
+
+
+def distance_for(rssi: float, tx_power: float = -59.0,
+                 path_loss: float = 2.0) -> float:
+    return 10.0 ** ((tx_power - float(rssi)) / (10.0 * path_loss))
+
+
+def uncertainty_for(distance: float) -> float:
+    return max(0.4, distance * 0.25 + 0.3)
+
+
+class SignalFinder:
+    def __init__(self, paths: Paths | None = None, sim: bool = False):
+        self.paths = paths
+        self.sim = sim
+        self.iface = "sim0" if sim else wifi.managed_iface()
+        self.target: FinderTarget | None = None
+        self.running = False
+        self.error = ""
+        self.rssi: int | None = None
+        self.smoothed: float | None = None
+        self.peak: int | None = None
+        self.tx_power = -59.0
+        self.path_loss = 2.0
+        self.samples: deque[tuple[float, int]] = deque(maxlen=240)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._last = 0.0
+
+    def set_target(self, target: FinderTarget) -> None:
+        self.target = target
+        self.rssi = None
+        self.smoothed = None
+        self.peak = None
+        self.samples.clear()
+        self.error = ""
+
+    def calibrate(self, distance_m: float) -> None:
+        if self.rssi is None:
+            raise FinderError("no RSSI yet")
+        distance = max(0.2, min(30.0, float(distance_m)))
+        self.tx_power = max(-100.0, min(-20.0,
+                                        self.rssi + 10.0 * self.path_loss *
+                                        math.log10(distance)))
+
+    def start(self) -> None:
+        if self.target is None:
+            raise FinderError("choose a target first")
+        if self.running:
+            return
+        if not self.iface:
+            raise FinderError("no managed Wi-Fi interface")
+        self._stop.clear()
+        self.error = ""
+        self._thread = threading.Thread(target=self._loop, name="cinder-finder",
+                                        daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join(timeout=3)
+            self._thread = None
+        self.running = False
+
+    def snapshot(self) -> dict:
+        distance = None
+        uncertainty = None
+        if self.smoothed is not None:
+            distance = distance_for(self.smoothed, self.tx_power, self.path_loss)
+            uncertainty = uncertainty_for(distance)
+        trend = "steady"
+        if len(self.samples) >= 4:
+            recent = [row[1] for row in list(self.samples)[-4:]]
+            delta = recent[-1] - sum(recent[:-1]) / len(recent[:-1])
+            if delta > 1.0:
+                trend = "hotter"
+            elif delta < -1.0:
+                trend = "colder"
+        return {
+            "running": self.running,
+            "iface": self.iface,
+            "target": {
+                "ssid": self.target.display if self.target else "",
+                "bssid": self.target.bssid if self.target else "",
+                "channel": self.target.channel if self.target else "",
+                "security": self.target.security if self.target else "",
+            } if self.target else None,
+            "rssi": self.rssi,
+            "smoothed": round(self.smoothed, 1) if self.smoothed is not None else None,
+            "peak": self.peak,
+            "distance": round(distance, 2) if distance is not None else None,
+            "uncertainty": round(uncertainty, 2) if uncertainty is not None else None,
+            "trend": trend,
+            "samples": [{"t": round(stamp, 2), "rssi": rssi}
+                        for stamp, rssi in list(self.samples)[-80:]],
+            "error": self.error,
+            "tx_power": round(self.tx_power, 1),
+        }
+
+    def _loop(self) -> None:
+        self.running = True
+        while not self._stop.is_set():
+            if self.sim:
+                self._sim()
+            else:
+                self._sample()
+            self._stop.wait(0.35)
+        self.running = False
+
+    def _sim(self) -> None:
+        now = time.monotonic()
+        phase = now * 0.25
+        rssi = int(-55 + 12 * math.sin(phase))
+        self._update(rssi, now)
+
+    def _sample(self) -> None:
+        now = time.monotonic()
+        target = self.target
+        if target is None:
+            return
+        # If the target is the associated AP, iw link gives a fast RSSI.
+        link_rssi, link_bssid = _link_signal(self.iface)
+        if link_rssi is not None and (
+                not target.bssid or target.bssid.lower() == link_bssid):
+            self._update(link_rssi, now)
+            return
+        # Otherwise use the normal scan cache.  Rescan at most every 1.5s.
+        if now - self._last > 1.5:
+            self._last = now
+            try:
+                wifi.rescan(self.iface)
+            except Exception:
+                pass
+        try:
+            rows = wifi.cached_networks(self.iface)
+        except Exception as exc:
+            self.error = str(exc)
+            return
+        for row in rows:
+            if target.bssid and row.bssid.lower() != target.bssid.lower():
+                continue
+            if not target.bssid and row.ssid != target.ssid:
+                continue
+            self._update(int(row.signal), now)
+            return
+        self.error = "target not in scan cache"
+
+    def _update(self, rssi: int, now: float) -> None:
+        self.error = ""
+        self.rssi = rssi
+        self.peak = rssi if self.peak is None else max(self.peak, rssi)
+        self.samples.append((now, rssi))
+        recent = [row[1] for row in list(self.samples)[-6:]]
+        self.smoothed = statistics.fmean(recent) if recent else float(rssi)
+
+
+_SESSION: SignalFinder | None = None
+
+
+def session(app=None) -> SignalFinder:
+    global _SESSION
+    if _SESSION is None:
+        paths = getattr(app, "paths", None) if app is not None else None
+        sim = bool(getattr(app, "radio_sim", False)) if app is not None else False
+        _SESSION = SignalFinder(paths, sim=sim)
+    return _SESSION
+
+
+def capability() -> tuple[str, str]:
+    if not wifi.interfaces():
+        return "degraded", "no Wi-Fi interface"
+    return "ready", "RSSI signal finder; one antenna has no bearing"
+
+
+def short_status() -> str:
+    if _SESSION is None or not _SESSION.running:
+        return "signal hunt"
+    if _SESSION.rssi is not None:
+        return f"{_SESSION.rssi} dBm"
+    return "searching"
