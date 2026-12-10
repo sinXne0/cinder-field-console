@@ -423,9 +423,10 @@ def _normalise_tree(root: Path) -> None:
     for path in root.rglob("*"):
         try:
             if path.is_dir():
-                path.chmod(0o755)
+                mode = 0o755
             else:
-                path.chmod(0o644)
+                mode = 0o755 if path.stat().st_mode & 0o111 else 0o644
+            path.chmod(mode)
             if os.geteuid() == 0:
                 os.chown(path, 0, 0)
         except OSError:

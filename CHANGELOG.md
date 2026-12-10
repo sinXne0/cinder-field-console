@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.59.11 — 2026-12-10
+
+### Update hotfix
+
+- OTA extraction normalisation no longer strips the executable bit from
+  `bin/` and `packaging/` scripts; `claim-console` and the release tools stay
+  runnable after an update.
+- Payload import normalisation keeps executable bits in the same way.
+
 ## 0.59.10 — 2026-12-10
 
 ### Sub-GHz listen screen

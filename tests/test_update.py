@@ -231,3 +231,17 @@ def test_manifest_signature_verification(tmp_path):
                    capture_output=True)
     assert update.verify_manifest(data.read_bytes(), sig.read_bytes(), pub)
     assert not update.verify_manifest(data.read_bytes() + b" ", sig.read_bytes(), pub)
+
+
+def test_normalise_tree_keeps_executables(tmp_path):
+    script = tmp_path / "bin" / "claim-console"
+    script.parent.mkdir()
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    data = tmp_path / "data.txt"
+    data.write_text("x")
+    data.chmod(0o644)
+    update._normalise_tree(tmp_path)
+    assert script.stat().st_mode & 0o111
+    assert not data.stat().st_mode & 0o111
+    assert data.stat().st_mode & 0o644
