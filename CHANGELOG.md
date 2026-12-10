@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.56.1 — 2026-12-10
+
+### Fixed
+
+- **`HOTTER` / `COLDER` no longer flap.** The trend now needs a sustained
+  4 s slope, a change at least as large as the recent noise band, and a 1.25 s
+  dwell before switching; a short dip will not flip it. Long steady periods
+  stay `STEADY` instead of oscillating.
+
 ## 0.56.0 — 2026-12-10
 
 ### Added

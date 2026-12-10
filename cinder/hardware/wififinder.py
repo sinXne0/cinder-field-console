@@ -43,8 +43,14 @@ DUMP_SSID_RE = re.compile(r"SSID:\s*(.*)$")
 #: then smooths the median just enough to read without lagging behind a walk.
 MEDIAN_WINDOW = 5
 EMA_ALPHA = 0.5
-SLOPE_WINDOW = 3.0
-TREND_DB_PER_SEC = 0.55
+SLOPE_WINDOW = 4.0
+#: Trend hysteresis.  A state change needs a sustained slope *and* a real
+#: change in dB; leaving it needs less, but still not a single noisy packet.
+TREND_ENTER_DB_PER_SEC = 0.9
+TREND_EXIT_DB_PER_SEC = 0.30
+TREND_MIN_DELTA_DB = 2.0
+TREND_DWELL_SECONDS = 1.25
+TREND_MIN_HOLD_SECONDS = 1.5
 #: The peak is a slowly falling envelope, not an all-time maximum, so one noisy
 #: packet cannot pin the "best spot" forever.
 PEAK_DECAY_DB_PER_SEC = 0.25
@@ -199,6 +205,8 @@ class SignalFinder:
         self.smoothed: float | None = None
         self.jitter = 0.0
         self.slope = 0.0
+        self.delta = 0.0
+        self.trend = "steady"
         self.peak: float | None = None
         self.tx_power = -59.0
         self.path_loss = 2.0
@@ -211,6 +219,9 @@ class SignalFinder:
         self._thread: threading.Thread | None = None
         self._last = 0.0
         self._last_update_at = 0.0
+        self._trend_at = 0.0
+        self._trend_candidate = "steady"
+        self._trend_candidate_at = 0.0
         self._dump: dict[str, tuple[str, int]] = {}
         self._dump_at = 0.0
         self._source = ""
@@ -229,6 +240,11 @@ class SignalFinder:
         self.smoothed = None
         self.jitter = 0.0
         self.slope = 0.0
+        self.delta = 0.0
+        self.trend = "steady"
+        self._trend_at = 0.0
+        self._trend_candidate = "steady"
+        self._trend_candidate_at = 0.0
         self.peak = None
         self.samples.clear()
         self._hist.clear()
@@ -365,11 +381,6 @@ class SignalFinder:
         if self.filtered is not None:
             distance = distance_for(self.filtered, self.tx_power, self.path_loss)
             uncertainty = uncertainty_for(distance, self.jitter, self.path_loss)
-        trend = "steady"
-        if self.slope > TREND_DB_PER_SEC:
-            trend = "hotter"
-        elif self.slope < -TREND_DB_PER_SEC:
-            trend = "colder"
         return {
             "running": self.running,
             "iface": self.iface,
@@ -386,10 +397,11 @@ class SignalFinder:
             "smoothed": round(self.filtered, 1) if self.filtered is not None else None,
             "jitter": round(self.jitter, 1),
             "slope": round(self.slope, 2),
+            "delta": round(self.delta, 1),
+            "trend": self.trend,
             "peak": round(self.peak, 1) if self.peak is not None else None,
             "distance": round(distance, 2) if distance is not None else None,
             "uncertainty": round(uncertainty, 2) if uncertainty is not None else None,
-            "trend": trend,
             "samples": [{"t": round(stamp, 2), "rssi": rssi}
                         for stamp, rssi in list(self.samples)[-80:]],
             "error": self.error,
@@ -511,17 +523,57 @@ class SignalFinder:
     def _update_slope(self, now: float) -> None:
         points = [(stamp, value) for stamp, value in self._hist
                   if now - stamp <= SLOPE_WINDOW]
-        if len(points) < 4:
+        if len(points) < 6:
             self.slope = 0.0
+            self.delta = 0.0
+            self._trend_candidate = self.trend
+            self._trend_candidate_at = now
             return
         mean_t = statistics.fmean(stamp for stamp, _ in points)
         mean_v = statistics.fmean(value for _, value in points)
         var_t = sum((stamp - mean_t) ** 2 for stamp, _ in points)
         if var_t < 1e-6:
             self.slope = 0.0
+            self.delta = 0.0
             return
         cov = sum((stamp - mean_t) * (value - mean_v) for stamp, value in points)
         self.slope = cov / var_t
+        self.delta = points[-1][1] - points[0][1]
+        self._advance_trend(now)
+
+    def _advance_trend(self, now: float) -> None:
+        """Hysteresis + dwell so the label only moves on a real trend."""
+        current = self.trend
+        slope = self.slope
+        delta = self.delta
+        # Noise floor: a change smaller than the recent spread is not a trend.
+        margin = max(TREND_MIN_DELTA_DB, 1.5 * self.jitter)
+        if current == "hotter":
+            target = "hotter" if (slope > TREND_EXIT_DB_PER_SEC
+                                  and delta > margin * 0.5) else "steady"
+        elif current == "colder":
+            target = "colder" if (slope < -TREND_EXIT_DB_PER_SEC
+                                  and delta < -margin * 0.5) else "steady"
+        elif slope >= TREND_ENTER_DB_PER_SEC and delta >= margin:
+            target = "hotter"
+        elif slope <= -TREND_ENTER_DB_PER_SEC and delta <= -margin:
+            target = "colder"
+        else:
+            target = "steady"
+        if target == current:
+            self._trend_candidate = current
+            self._trend_candidate_at = now
+            return
+        if target != self._trend_candidate:
+            self._trend_candidate = target
+            self._trend_candidate_at = now
+            return
+        if (now - self._trend_candidate_at >= TREND_DWELL_SECONDS
+                and now - self._trend_at >= TREND_MIN_HOLD_SECONDS):
+            self.trend = target
+            self._trend_at = now
+            self._trend_candidate = target
+            self._trend_candidate_at = now
 
 
 _SESSION: SignalFinder | None = None

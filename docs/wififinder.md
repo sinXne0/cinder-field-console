@@ -103,7 +103,9 @@ The displayed strength is not a raw single-packet sample:
 - a light **EMA** smooths the median without lagging a walk
 - **jitter** is the robust spread (MAD) and is shown as `±x.x dB`
 - the **peak** is a slowly falling envelope, so one spike cannot pin it
-- the **trend** is a least-squares slope over ~3 s
+- the **trend** is a least-squares slope over ~4 s with hysteresis: it needs a
+  sustained slope and at least a noise-sized change (plus a 1.25 s dwell) before
+  it switches, so `HOTTER`/`COLDER` do not flap on packet noise
 
 For distance, calibrate twice:
 

@@ -80,11 +80,34 @@ def test_single_packet_spike_is_filtered():
 def test_trend_uses_filtered_slope():
     finder = wififinder.SignalFinder(sim=True)
     start = time.monotonic()
-    for index in range(8):
+    for index in range(14):
         finder._update(-70 + index * 2, start + index * 0.25)
     snap = finder.snapshot()
     assert snap["trend"] == "hotter"
     assert snap["slope"] > 0.5
+    assert snap["delta"] > 2.0
+
+
+def test_trend_does_not_flap_on_noise():
+    finder = wififinder.SignalFinder(sim=True)
+    start = time.monotonic()
+    pattern = (-60, -59, -61, -60, -58, -62, -60, -59)
+    for index in range(32):
+        finder._update(pattern[index % len(pattern)], start + index * 0.25)
+    snap = finder.snapshot()
+    assert snap["trend"] == "steady"
+
+
+def test_trend_holds_through_a_short_dip():
+    finder = wififinder.SignalFinder(sim=True)
+    start = time.monotonic()
+    for index in range(14):
+        finder._update(-70 + index * 2, start + index * 0.25)
+    assert finder.snapshot()["trend"] == "hotter"
+    # A ~1 s dip must not immediately flip the label to colder.
+    for index in range(4):
+        finder._update(-42 - index, start + 3.5 + index * 0.25)
+    assert finder.snapshot()["trend"] == "hotter"
 
 
 def test_quality_to_dbm():
