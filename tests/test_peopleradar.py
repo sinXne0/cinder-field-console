@@ -1,0 +1,94 @@
+"""People Radar distance model, motion sampler and screen wiring."""
+
+from __future__ import annotations
+
+import time
+
+from cinder.app import App
+from cinder.hardware import peopleradar
+from cinder.screens.home import MODULES, _make_screen
+from cinder.screens.peopleradar import (PeopleRadarLiveScreen,
+                                        PeopleRadarScreen, RadarTargetsScreen)
+
+
+def test_distance_model_and_uncertainty():
+    assert round(peopleradar.estimate_distance(-59), 3) == 1.0
+    assert peopleradar.estimate_distance(-79) > 8
+    assert peopleradar.uncertainty(2.0) >= 0.5
+
+
+def test_read_rssi_parses_iw_link(monkeypatch):
+    monkeypatch.setattr(
+        peopleradar, "run",
+        lambda argv, timeout=3: (0, "Connected to aa:bb\n\tsignal: -57 dBm\n", ""),
+    )
+    assert peopleradar._read_rssi("wlan0") == -57
+
+
+def test_calibration_sets_one_metre_reference():
+    radar = peopleradar.PeopleRadar(sim=True)
+    radar.targets["AA:BB:CC:DD:EE:FF"] = peopleradar.Target(
+        "AA:BB:CC:DD:EE:FF", "Phone", rssi=-70)
+    radar.select("AA:BB:CC:DD:EE:FF")
+    radar.calibrate(1.0)
+    assert radar.tx_power == -70
+    target = radar.target()
+    assert target is not None
+    assert target.distance is not None
+    assert round(target.distance, 2) == 1.0
+
+
+def test_simulated_radar_snapshot():
+    radar = peopleradar.PeopleRadar(sim=True)
+    radar.start()
+    try:
+        time.sleep(0.8)
+        snap = radar.snapshot()
+        assert snap["running"] is True
+        assert snap["targets"]
+        assert snap["selected"]["distance"] is not None
+        assert snap["motion"] >= 0
+    finally:
+        radar.stop()
+
+
+def test_radar_screens_construct(tmp_path):
+    assert any(row[0] == "peopleradar" for row in MODULES)
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        screen = PeopleRadarScreen(app)
+        assert isinstance(_make_screen(app, "peopleradar"), PeopleRadarScreen)
+        app.push(screen)
+        app.draw()
+        labels = [item.label for item in screen.all_items]
+        assert "Start radar" in labels
+        assert "Live radar" in labels
+        assert "Targets" in labels
+        screen.session.start()
+        time.sleep(0.4)
+        app.push(PeopleRadarLiveScreen(app))
+        app.draw()
+        app.push(RadarTargetsScreen(app))
+        app.draw()
+    finally:
+        if getattr(app, "people_radar", None) is not None:
+            app.people_radar.stop()
+        app.shutdown()
+
+
+def test_radar_dashboard_serves_page_and_state():
+    import urllib.request
+    radar = peopleradar.PeopleRadar(sim=True)
+    radar.start()
+    dashboard = peopleradar.RadarDashboard(radar, host="127.0.0.1", port=18098)
+    dashboard.start()
+    try:
+        with urllib.request.urlopen(dashboard.url, timeout=5) as response:
+            page = response.read().decode()
+        assert "CINDER PEOPLE RADAR" in page
+        url = f"http://127.0.0.1:{dashboard.port}/state.json?token={dashboard.token}"
+        with urllib.request.urlopen(url, timeout=5) as response:
+            assert response.status == 200
+    finally:
+        dashboard.stop()
+        radar.stop()

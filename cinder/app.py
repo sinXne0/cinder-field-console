@@ -173,6 +173,7 @@ class App:
             "plug": self._plug_cap(),
             "bluekey": self._bluekey_cap(),
             "strike": self._strike_cap(),
+            "peopleradar": self._peopleradar_cap(),
             "power": self._power_cap(),
             "storage": cap("storage", "Storage", [], hardware=False, verified=True,
                            note="mounted rootfs; auto-expanded to 28.9 GB"),
@@ -278,6 +279,19 @@ class App:
         except Exception as exc:
             return Capability("plug", "Cinder Plug", "unavailable", str(exc),
                               ["dnsmasq", "tcpdump"])
+
+    def _peopleradar_cap(self) -> Capability:
+        if self.radio_sim:
+            return Capability("peopleradar", "People Radar", "unverified",
+                              "simulator; Wi-Fi RSSI and BLE target fixtures", [])
+        try:
+            from .hardware import peopleradar as radar_hw
+            status, detail = radar_hw.capability()
+            return Capability("peopleradar", "People Radar", status, detail,
+                              ["iw", "bluetoothctl"])
+        except Exception as exc:
+            return Capability("peopleradar", "People Radar", "unavailable",
+                              str(exc), ["iw", "bluetoothctl"])
 
     def _strike_cap(self) -> Capability:
         if self.sim:
@@ -640,6 +654,12 @@ class App:
             session = getattr(self, "strike_session", None)
             if session is not None and session.running:
                 session.stop()
+        except Exception:
+            pass
+        try:
+            radar = getattr(self, "people_radar", None)
+            if radar is not None and radar.running:
+                radar.stop()
         except Exception:
             pass
         try:

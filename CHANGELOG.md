@@ -1,6 +1,25 @@
 # Changelog
 
+## 0.47.0 — 2026-12-10
+
+### Added
+
+- **People Radar.** A no-extra-hardware people-sensing module:
+  - Wi-Fi RSSI motion field with baseline calibration, motion score, presence
+    and history
+  - BLE target locking for a phone/watch/earbuds with log-distance range
+    estimation, uncertainty and calibration
+  - Animated radar with range rings, motion aura, sweep and a range-only target
+    blip
+  - Live telemetry: motion, target range, RSSI, AP RSSI and sparkline
+  - Target selection, calibration and help screens
+  - Token-gated web radar on `:8096` with a canvas sweep, range rings, target
+    range and motion history for a laptop or phone
+- The radar is honest about limits: Wi-Fi RSSI gives motion, not X/Y or
+  bare-person distance; BLE gives range to a device, not bearing.
+
 ## 0.46.0 — 2026-12-09
+ — 2026-12-09
 
 ### Added
 
