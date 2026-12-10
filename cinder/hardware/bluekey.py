@@ -6,7 +6,7 @@ ordinary keyboard; DuckyScript text is converted to boot-keyboard reports and
 sent over the HID interrupt channel.
 
 This is the wireless counterpart to BadUSB.  It requires root, a working
-Bluetooth adapter, and an explicit typed confirmation in the screen.  The
+Bluetooth adapter, and an explicit confirm click in the screen.  The
 Bluetooth service is restored when the session stops or Cinder exits.
 """
 

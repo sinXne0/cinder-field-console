@@ -4,7 +4,7 @@ The CardputerZero exposes a USB Ethernet function (ECM for Linux/macOS,
 RNDIS for Windows), becomes the target's DHCP/DNS gateway, and can capture
 traffic, share its own internet connection, or serve a local sign-in page.
 
-Nothing starts without an explicit typed confirmation.  Every process, address
+Nothing starts without an explicit confirm click.  Every process, address
 and forwarding rule is removed by :func:`stop`, which is also called from the
 panic stop.  The target sees only the USB device it was plugged into.
 """

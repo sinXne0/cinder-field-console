@@ -41,22 +41,13 @@ class DialogScreen(Screen):
             return True
         if event.key in ("enter", "space"):
             if self.choice == 1:
-                if self.confirm_key:
-                    self.app.prompt("Confirm", self.confirm_key, "",
-                                    lambda text: self._typed(text))
-                    return True
+                # One click is enough.  Kept for API compatibility; typed
+                # acknowledgement is no longer required.
                 self._confirm()
             else:
                 self._cancel()
             return True
         return False
-
-    def _typed(self, text: str) -> None:
-        if text.strip().upper() == self.confirm_key.strip().upper():
-            self._confirm()
-        else:
-            self.app.toast("Confirmation text did not match")
-            self.app.invalidate()
 
     def _confirm(self) -> None:
         self.app.pop()

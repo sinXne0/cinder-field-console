@@ -11,7 +11,7 @@ from ..ui.widgets import MenuItem, draw_bottom_bar, draw_top_bar
 from .base import ListScreen, Screen, TextScreen
 
 _HELP = [
-    "# Wi-Fi signal finder",
+    "# Wi-Fi radar",
     "Lock an SSID/BSSID and walk.  The",
     "signal strength peaks when you are",
     "closest to the transmitter.",
@@ -20,6 +20,14 @@ _HELP = [
     "no bearing.  This is a signal-strength",
     "hunt, not a 360-degree direction finder.",
     "Use the peak and the hotter/colder trend.",
+    "",
+    "Geiger clicks speed up as the signal",
+    "gets stronger, so you can hunt eyes-free.",
+    "",
+    "# Offline",
+    "Everything is local: iw/scan dump plus",
+    "aplay for the clicks.  No internet or",
+    "server is needed.",
     "",
     "# Tips",
     "Walk slowly.  Hold the device the same",
@@ -34,17 +42,18 @@ _HELP = [
 
 
 class WifiFinderScreen(ListScreen):
-    title = "Wi-Fi Finder"
-    breadcrumb = "Field / Finder"
-    subtitle = "Signal-strength hunt with live peak and trend."
+    title = "Wi-Fi Radar"
+    breadcrumb = "Field / Radar"
+    subtitle = "Signal-strength hunt with Geiger clicks."
     key_hints = (("up/down", "Move"), ("enter", "Select"), ("esc", "Back"))
 
     def __init__(self, app):
         super().__init__(app)
         self.session = getattr(app, "wifi_finder", None)
         if self.session is None:
-            self.session = wififinder.SignalFinder(self.app.paths,
-                                                   sim=self.app.radio_sim)
+            self.session = wififinder.SignalFinder(
+                self.app.paths, sim=self.app.radio_sim,
+                sound=bool(getattr(self.app.settings, "geiger_sound", True)))
             app.wifi_finder = self.session
 
     def on_enter(self) -> None:
@@ -86,8 +95,12 @@ class WifiFinderScreen(ListScreen):
                      status="available" if snap.get("rssi") is not None else "unverified",
                      enabled=snap.get("rssi") is not None,
                      reason="start the hunt", icon="settings"),
-            MenuItem("How it works", "RSSI, peak, limits", status="available",
-                     icon="help"),
+            MenuItem("Geiger clicks",
+                     (f"on · ~{snap.get('clicks', 0)}/min" if self.session.sound
+                      else "off · silent hunt"),
+                     status="available", icon="media"),
+            MenuItem("How it works", "RSSI, peak, offline, limits",
+                     status="available", icon="help"),
         ]
         self.set_items(items, keep=True)
 
@@ -111,9 +124,28 @@ class WifiFinderScreen(ListScreen):
         elif item.label == "Calibrate range":
             self.app.prompt("Finder range", "Known distance (m)", "1.0",
                             self._calibrate, max_len=8)
+        elif item.label == "Geiger clicks":
+            self._toggle_sound()
         elif item.label == "How it works":
-            self.app.push(TextScreen(self.app, "Wi-Fi Finder help", _HELP,
-                                     "Field / Finder / Help"))
+            self.app.push(TextScreen(self.app, "Wi-Fi Radar help", _HELP,
+                                     "Field / Radar / Help"))
+
+    def _toggle_sound(self) -> None:
+        enabled = not self.session.sound
+        self.session.set_sound(enabled)
+        try:
+            self.app.settings.geiger_sound = enabled
+            from ..config import save_settings
+            save_settings(self.app.paths, self.app.settings)
+        except Exception:
+            pass
+        if self.session.sound:
+            self.app.toast("Geiger clicks on")
+        elif self.session.geiger.error:
+            self.app.toast(self.session.geiger.error[:60])
+        else:
+            self.app.toast("Geiger clicks off")
+        self.refresh()
 
     def _calibrate(self, text: str) -> None:
         try:
@@ -153,7 +185,9 @@ class WifiFinderTargetsScreen(ListScreen):
     def on_key(self, event) -> bool:
         if event.key == "r":
             def work(job):
-                ok, message = wifi.rescan()
+                session = getattr(self.app, "wifi_finder", None)
+                iface = getattr(session, "iface", "") if session is not None else ""
+                ok, message = wififinder._refresh_scan(iface)
                 job.log(("+ " if ok else "!") + message)
                 job.progress(1.0, "done")
                 return ok
@@ -176,9 +210,9 @@ class WifiFinderTargetsScreen(ListScreen):
 
 
 class WifiFinderLiveScreen(Screen):
-    title = "Wi-Fi signal"
-    breadcrumb = "Field / Finder / Live"
-    subtitle = "Signal strength, peak and trend. No bearing from one antenna."
+    title = "Wi-Fi radar"
+    breadcrumb = "Field / Radar / Live"
+    subtitle = "Signal strength, peak and Geiger clicks. No bearing from one antenna."
     arrow_aliases = False
 
     def __init__(self, app):
@@ -195,7 +229,7 @@ class WifiFinderLiveScreen(Screen):
         return True
 
     def hints(self):
-        return [("c", "Cal"), ("t", "Target"), ("x", "Stop")]
+        return [("c", "Cal"), ("t", "Target"), ("g", "Clicks"), ("x", "Stop")]
 
     def on_key(self, event) -> bool:
         if event.key == "esc":
@@ -208,11 +242,31 @@ class WifiFinderLiveScreen(Screen):
             self.app.prompt("Finder range", "Known distance (m)", "1.0",
                             self._calibrate, max_len=8)
             return True
+        if event.key == "g" and self.session is not None:
+            self._toggle_sound()
+            return True
         if event.key == "x":
             self.app.confirm("Stop hunt", "Stop the Wi-Fi signal hunt?", "Stop",
                              self._stop, danger=True)
             return True
         return False
+
+    def _toggle_sound(self) -> None:
+        enabled = not self.session.sound
+        self.session.set_sound(enabled)
+        try:
+            self.app.settings.geiger_sound = enabled
+            from ..config import save_settings
+            save_settings(self.app.paths, self.app.settings)
+        except Exception:
+            pass
+        if self.session.sound:
+            self.app.toast("Geiger clicks on")
+        elif self.session.geiger.error:
+            self.app.toast(self.session.geiger.error[:60])
+        else:
+            self.app.toast("Geiger clicks off")
+        self.app.invalidate()
 
     def _calibrate(self, text: str) -> None:
         try:
@@ -238,7 +292,7 @@ class WifiFinderLiveScreen(Screen):
         y0, y1 = theme.TOP_H + 2, theme.CONTENT_BOTTOM - 2
         c.rect((x0, y0, x1, y1), fill=theme.BG)
         target = snap.get("target") or {}
-        c.text((x0, y0), "WI-FI FINDER", 10, theme.ACCENT, bold=True)
+        c.text((x0, y0), "WI-FI RADAR", 10, theme.ACCENT, bold=True)
         c.text((x0 + 90, y0), c.fit(target.get("ssid") or "no target",
                                     x1 - x0 - 130, 8), 8, theme.TEXT_DIM)
         c.text((x1, y0), "LIVE", 9, theme.ACID, anchor="ra", bold=True)
@@ -292,7 +346,13 @@ class WifiFinderLiveScreen(Screen):
         uncertainty = snap.get("uncertainty")
         c.text((x, y + 72), f"±{uncertainty:.1f}m" if uncertainty is not None else "±--",
                7, theme.TEXT_FAINT, mono=True)
-        self._spark(c, snap, x, y + 90, right, y + 112)
+        if snap.get("sound"):
+            rate = snap.get("clicks", 0)
+            colour = theme.ACID if snap.get("geiger_running") else theme.AMBER
+            c.text((x, y + 82), f"CLICKS {rate}/min", 7, colour, mono=True)
+        else:
+            c.text((x, y + 82), "CLICKS off", 7, theme.TEXT_FAINT, mono=True)
+        self._spark(c, snap, x, y + 96, right, y + 110)
 
     def _spark(self, c: Canvas, snap: dict, x: int, y: int, right: int,
                base: int) -> None:

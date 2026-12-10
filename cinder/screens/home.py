@@ -41,8 +41,7 @@ MODULES = [
     ("recon", "Recon", "net", "APs + clients", "field"),
     ("lora", "LoRa", "net", "APRS", "field"),
     ("rfops", "RF Ops", "net", "2 field tools", "field"),
-    ("peopleradar", "People Radar", "wifi", "motion + range", "field"),
-    ("wififinder", "Wi-Fi Finder", "wifi", "signal hunt", "field"),
+    ("wififinder", "Wi-Fi Radar", "wifi", "signal + clicks", "field"),
     ("spectrum", "Wi-Fi Spectrum", "wifi", "live waterfall", "field"),
     ("planes", "Planes", "net", "aircraft", "field"),
     # Network
@@ -521,14 +520,6 @@ class HomeScreen(Screen):
             if cap is not None and cap.status == "degraded":
                 return "cap missing"
             return "APRS" if cap is None or cap.ok else "unavailable"
-        if key == "peopleradar":
-            radar = getattr(self.app, "people_radar", None)
-            if radar is not None and radar.running:
-                target = radar.target()
-                if target is not None and target.distance is not None:
-                    return f"{target.distance:.1f}m"
-                return f"motion {radar.motion:.0f}%"
-            return "motion + range"
         if key == "wififinder":
             from ..hardware import wififinder
             return wififinder.short_status()

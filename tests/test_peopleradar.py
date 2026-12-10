@@ -55,7 +55,9 @@ def test_simulated_radar_snapshot():
 
 
 def test_radar_screens_construct(tmp_path):
-    assert any(row[0] == "peopleradar" for row in MODULES)
+    # People Radar is retired from the home deck; Wi-Fi Radar replaces it.
+    assert not any(row[0] == "peopleradar" for row in MODULES)
+    assert any(row[0] == "wififinder" for row in MODULES)
     app = App(sim=True, data_dir=tmp_path / "data")
     try:
         screen = PeopleRadarScreen(app)

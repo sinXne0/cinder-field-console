@@ -1,5 +1,8 @@
 # People Radar
 
+> **Retired.** People Radar is no longer in the Field deck; **Wi-Fi Radar**
+> replaces it. This document is kept for the CSI/vitals and zone reference.
+
 **Field → People Radar** uses the CardputerZero's built-in radios:
 
 - **Wi-Fi motion sensing** — samples the RSSI of the connected AP; movement in

@@ -8,7 +8,7 @@ credentials and HTTP URLs, can forge DNS answers, and restores the host when the
 session stops.
 
 This is an active attack that changes network state. It requires a target
-inside **Settings → Scope**, an explicit confirmation, and the typed token
+inside **Settings → Scope**, an explicit confirmation click, and no token
 `MITM`. The DNS answer address is also checked against scope. Use it only on
 networks you own or have written permission to test.
 

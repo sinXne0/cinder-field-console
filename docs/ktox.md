@@ -151,7 +151,7 @@ own or have **written authorization** to test.
 KTOX runs **outside Cinder's radio arbiter**. The Cinder app:
 
 - refuses to start KTOX services while Cinder owns the radio lease;
-- requires a typed `KTOX` confirmation before starting the WebUI;
+- requires a confirm click before starting the WebUI;
 - never starts a KTOX attack itself;
 - shows the KTOX token and a warning to stop Cinder Recon/Attack Lab first.
 

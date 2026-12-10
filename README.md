@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.53.2+ over the air) · SHA-256
+> (updates to 0.54.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -95,7 +95,7 @@ live dashboard background behind the carousel.
   `tshark` **Capture intel** (DNS/SNI/HTTP/JA3), and forge DNS answers with
   `dnsspoof`. LAN Ops can hand a discovered host straight in with the target,
   interface and gateway prefilled. Restores IPv4 forwarding when the session
-  stops. Scope and a typed `MITM` confirmation gate the start. See
+  stops. Scope and a single confirm click gate the start. See
   [docs/mitm.md](docs/mitm.md).
 - **Store** module: launches the original CardputerZero AppStore natively on
   the device framebuffer, the same app the stock firmware opens. Store tools
@@ -358,7 +358,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.53.2+ over the air) |
+| Cinder | 0.42.3 (updates to 0.54.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -427,7 +427,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.53.2 or newer).
+   **System → Updates** to apply the latest OTA (0.54.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -526,8 +526,8 @@ review checklist.
 - [docs/bluekey.md](docs/bluekey.md) — Bluetooth HID keyboard pairing and DuckyScript injection.
 - [docs/plug.md](docs/plug.md) — USB Ethernet implant, capture, NAT and captive page.
 - [docs/strike.md](docs/strike.md) — scope-aware web workflow, live console, findings and report.
-- [docs/peopleradar.md](docs/peopleradar.md) — Wi-Fi motion sensing plus BLE range tracking.
-- [docs/wififinder.md](docs/wififinder.md) — RSSI signal-strength finder and peak hunt.
+- [docs/peopleradar.md](docs/peopleradar.md) — retired People Radar, kept for reference.
+- [docs/wififinder.md](docs/wififinder.md) — offline Wi-Fi Radar with Geiger clicks.
 - [docs/payload-api.md](docs/payload-api.md) — payload manifest and SDK.
 - [docs/payload-hub.md](docs/payload-hub.md) — signed payload catalog, scopes and signing key.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — propose a Payload Hub payload or another change.
@@ -560,7 +560,7 @@ captive-portal probe URLs, and captures submitted form fields to
 `<!-- AP="Name" -->` tag sets the default SSID. The screen can mirror a cached
 target SSID/channel, deauth the real BSSID from a second monitor adapter, and
 verify captured WPA passwords on a spare managed interface. Starting it needs
-the typed token `PORTAL`; a random per-run token gates the remote
+a confirm click; a random per-run token gates the remote
 `/creds`, `/ssid` and `/clear` pages so clients on the captive network cannot
 read or clear the loot. Drop custom HTML into `/var/lib/cinder/portals/` or use
 the in-app custom path.
@@ -761,7 +761,7 @@ over the right USB-C port.  Cinder becomes the target's DHCP and DNS gateway on
 - advertise a WPAD PAC and proxy browser traffic through `mitmdump`,
 - add a composite USB keyboard and type a selected DuckyScript on plug-in.
 
-Use **ECM** for Linux/macOS and **RNDIS** for Windows.  Start requires the typed
+Use **ECM** for Linux/macOS and **RNDIS** for Windows.  Start requires a confirm
 token `PLUG`; **Stop and clean up** (or Ctrl+X) removes the interface, DHCP,
 capture and NAT rules.  See [docs/plug.md](docs/plug.md).
 
@@ -789,38 +789,24 @@ http://<device-ip>:8095/?token=<per-run-token>
 
 See [docs/strike.md](docs/strike.md).
 
-## People Radar
+## People Radar (retired)
 
-**Field → People Radar** uses the built-in Wi-Fi and Bluetooth radios. It
-samples the connected AP's RSSI to produce a **motion field** and scans nearby
-BLE devices so you can lock a phone, watch or earbuds as a **range target**.
-The live screen has animated range rings, a motion aura, a motion history,
-target RSSI and an estimated range with uncertainty. Range calibration can use
-one or two known distances to fit the path-loss exponent. The target also shows
-a zone (`near`/`room`/`far`) and trend (`closing`/`leaving`/`steady`).
+People Radar is retired from the Field deck and replaced by **Wi-Fi Radar**.
+Its CSI/vitals and zone code remains in the tree for reference, but it is no
+longer a home-screen tool. See [docs/peopleradar.md](docs/peopleradar.md) for
+the old behavior and limits.
 
-Cinder can also receive **ESP32-C6 CSI/vitals** over UDP `:5005` from RuView
-firmware: presence, motion, breathing and experimental heart rate. **Room /
-APs** learns Wi-Fi AP fingerprints and labels the sensor's room. **Learn
-zones** records CSI fingerprints for marked zones and shows a measured
-zone-level location blip—no extra radar hardware and no synthetic coordinates.
-A larger read-only web radar is served on `:8096` while the module runs.
+## Wi-Fi Radar
 
-No extra hardware is required. The target is range-only: a single antenna
-cannot give bearing, so the UI labels it **RANGE ONLY**. Wi-Fi motion can see
-movement through some walls but cannot locate a person; bare-person distance
-needs a radar/ToF/UWB sensor.
-
-See [docs/peopleradar.md](docs/peopleradar.md).
-
-## Wi-Fi Finder
-
-**Field → Wi-Fi Finder** is a real signal-strength hunt, not a fake 360° radar.
+**Field → Wi-Fi Radar** is a real signal-strength hunt, not a fake 360° radar.
 Lock an SSID/BSSID and walk; the large gauge shows RSSI, peak hold, estimated
-distance, uncertainty and a `HOTTER` / `COLDER` trend. The current AP is sampled
-from `iw link`; other APs use `iw scan dump` (real dBm, no probes).
+distance, uncertainty and a `HOTTER` / `COLDER` trend. Optional **Geiger
+clicks** speed up as the signal gets stronger, so you can hunt eyes-free. The
+current AP is sampled from `iw link`; other APs use `iw scan dump` (real dBm,
+no probes).
 
-A single omnidirectional antenna has no bearing. The finder is accurate for
+It works fully offline: only local `iw`, NetworkManager and `aplay` are used.
+A single omnidirectional antenna has no bearing. The radar is accurate for
 finding the peak signal; it does not invent a direction. See
 [docs/wififinder.md](docs/wififinder.md).
 
@@ -834,21 +820,21 @@ selected, pass the configured scope check.
 
 SCALPEL and the Wi-Fi Attack Lab cover scoped deauthentication, PMKID and
 handshake capture, WPS testing, and a visit-only rogue AP. They require a
-monitor-capable adapter and typed confirmations where applicable, and are
+monitor-capable adapter and a single confirm click where applicable, and are
 intended only for networks you own or have written permission to test.
-BadUSB live injection requires the typed `BADUSB` confirmation and is intended
+BadUSB live injection requires a confirm click and is intended
 only for systems you own or have written permission to test. **Cinder BlueKey**
 requires `BLUEKEY` and host-side pairing; **Cinder Plug** requires `PLUG` and can
 change the target's network path or capture its traffic. Both are limited to
 systems you own or are explicitly authorized to test. The **MITM
-Console** poisons a scoped target and its gateway, requires the typed `MITM`
+Console** poisons a scoped target and its gateway, requires a confirm click
 confirmation, restores IPv4 forwarding on stop or panic, and writes only under
 `/var/lib/cinder/loot/mitm`. Optional harvest, hits triage, capture intel and
 DNS spoof run inside the same session and the same confirmation; the DNS answer
 is scope-checked separately and capture intel only reads a local pcap.
 
 **Evil Portal** intentionally captures submitted form fields. It requires a
-separate typed `PORTAL` confirmation, writes loot only under
+separate confirm click, writes loot only under
 `/var/lib/cinder/loot`, gates the remote admin pages behind a random per-run
 token, and should be used only for authorized phishing-awareness or wireless
 security testing with written consent from the network owner and the people

@@ -649,7 +649,7 @@ CHAIN_SAFETY = [
     "# authorization",
     "Target and gateway must be inside",
     "Settings -> Scope and the action needs",
-    "a typed MITM chain confirmation.",
+    "a single confirm click.",
 ]
 
 
@@ -1212,7 +1212,7 @@ SAFETY = [
     "",
     "# authorization",
     "Targets must be inside Settings -> Scope",
-    "and the action needs a typed MITM",
-    "confirmation. Use only on networks you",
+    "and the action needs one confirm",
+    "click. Use only on networks you",
     "own or have written permission to test.",
 ]

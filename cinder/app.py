@@ -153,7 +153,7 @@ class App:
             "mitm": cap("mitm", "ARP MITM", ["arpspoof"], hardware=True,
                         note="ARP poison with optional tcpdump capture, "
                              "dsniff/urlsnarf harvest and dnsspoof; "
-                             "scope and typed confirmation"),
+                             "scope and an explicit click to run"),
             "ir": Capability("ir", "Infrared", "degraded",
                              "receive verified on /dev/lirc1; send needs lircd remotes",
                              ["mode2", "irsend"]),
@@ -173,7 +173,6 @@ class App:
             "plug": self._plug_cap(),
             "bluekey": self._bluekey_cap(),
             "strike": self._strike_cap(),
-            "peopleradar": self._peopleradar_cap(),
             "wififinder": self._wififinder_cap(),
             "power": self._power_cap(),
             "storage": cap("storage", "Storage", [], hardware=False, verified=True,
@@ -573,8 +572,9 @@ class App:
                        confirm_key: str = "", confirm_label: str = "Run") -> bool:
         """Scope check + explicit confirmation before an active action.
 
-        ``confirm_key`` adds a typed acknowledgement for higher-risk actions
-        such as SCALPEL active mode; ordinary dialogs are unchanged.
+        ``confirm_key`` is accepted for backward compatibility but no longer
+        asks the operator to type the tool name: one confirm click runs the
+        action.
         """
         if getattr(self, "lab_mode", False):
             self.confirm(

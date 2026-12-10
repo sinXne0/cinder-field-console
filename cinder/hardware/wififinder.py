@@ -3,13 +3,17 @@
 A single omnidirectional antenna cannot give a bearing.  This module does the
 honest alternative: it locks one SSID/BSSID and tracks its RSSI while you walk,
 so the peak tells you when you are on top of the signal.  The current AP can be
-sampled from ``iw link``; other APs come from the normal scan cache.
+sampled from ``iw link``; other APs come from a passive ``iw scan dump``.
+
+Everything is local: ``iw`` plus, optionally, ``aplay`` for Geiger-style clicks
+that speed up as the signal gets stronger.  No internet connection is required.
 """
 
 from __future__ import annotations
 
 import math
 import re
+import shutil
 import statistics
 import threading
 import time
@@ -19,6 +23,7 @@ from dataclasses import dataclass
 from ..config import Paths
 from . import wifi
 from .capability import run
+from .geiger import Geiger, GeigerError, clicks_per_minute
 
 SIGNAL_RE = re.compile(r"signal:\s*(-?\d+)\s*dBm", re.I)
 BSSID_RE = re.compile(r"Connected to\s+([0-9a-f:]{17})", re.I)
@@ -51,6 +56,26 @@ class FinderTarget:
         if self.security:
             bits.append(self.security)
         return "  ".join(bits)
+
+
+def _refresh_scan(iface: str) -> tuple[bool, str]:
+    """Ask for a fresh scan using NetworkManager, or `iw` as a fallback.
+
+    The fallback keeps the finder working offline when NetworkManager is not
+    managing the radio; the process runs as root, so the trigger is permitted.
+    """
+    try:
+        ok, message = wifi.rescan(iface)
+    except Exception as exc:
+        ok, message = False, str(exc)
+    if ok:
+        return True, message
+    if not iface:
+        return False, message
+    rc, out, err = run(["iw", "dev", iface, "scan", "trigger"], timeout=3)
+    if rc == 0:
+        return True, "scan triggered"
+    return False, (err or out).strip() or message or "scan failed"
 
 
 def _link_signal(iface: str) -> tuple[int | None, str]:
@@ -116,7 +141,8 @@ def uncertainty_for(distance: float) -> float:
 
 
 class SignalFinder:
-    def __init__(self, paths: Paths | None = None, sim: bool = False):
+    def __init__(self, paths: Paths | None = None, sim: bool = False,
+                 sound: bool = False):
         self.paths = paths
         self.sim = sim
         self.iface = "sim0" if sim else wifi.managed_iface()
@@ -128,6 +154,8 @@ class SignalFinder:
         self.peak: int | None = None
         self.tx_power = -59.0
         self.path_loss = 2.0
+        self.sound = bool(sound)
+        self.geiger = Geiger()
         self.samples: deque[tuple[float, int]] = deque(maxlen=240)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -149,6 +177,18 @@ class SignalFinder:
                                         self.rssi + 10.0 * self.path_loss *
                                         math.log10(distance)))
 
+    def set_sound(self, enabled: bool) -> None:
+        """Turn the Geiger clicks on or off, starting/stopping them live."""
+        self.sound = bool(enabled)
+        if not self.sound or self.sim or not self.running:
+            self.geiger.stop()
+            return
+        try:
+            self.geiger.start()
+        except GeigerError as exc:
+            self.sound = False
+            self.geiger.error = str(exc)
+
     def start(self) -> None:
         if self.target is None:
             raise FinderError("choose a target first")
@@ -158,6 +198,13 @@ class SignalFinder:
             raise FinderError("no managed Wi-Fi interface")
         self._stop.clear()
         self.error = ""
+        self.geiger.update(self.rssi)
+        if self.sound and not self.sim:
+            try:
+                self.geiger.start()
+            except GeigerError as exc:
+                self.sound = False
+                self.geiger.error = str(exc)
         self._thread = threading.Thread(target=self._loop, name="cinder-finder",
                                         daemon=True)
         self._thread.start()
@@ -167,6 +214,7 @@ class SignalFinder:
         if self._thread is not None:
             self._thread.join(timeout=3)
             self._thread = None
+        self.geiger.stop()
         self.running = False
 
     def snapshot(self) -> dict:
@@ -202,6 +250,11 @@ class SignalFinder:
                         for stamp, rssi in list(self.samples)[-80:]],
             "error": self.error,
             "tx_power": round(self.tx_power, 1),
+            "sound": self.sound,
+            "clicks": clicks_per_minute(self.smoothed if self.smoothed is not None
+                                        else self.rssi),
+            "geiger_running": self.geiger.running,
+            "geiger_error": self.geiger.error,
         }
 
     def _loop(self) -> None:
@@ -235,10 +288,7 @@ class SignalFinder:
         # does not transmit.  Refresh it at most every 1.5s.
         if now - self._last > 1.5:
             self._last = now
-            try:
-                wifi.rescan(self.iface)
-            except Exception:
-                pass
+            _refresh_scan(self.iface)
         try:
             dump = _scan_dump(self.iface)
         except Exception:
@@ -270,6 +320,7 @@ class SignalFinder:
     def _update(self, rssi: int, now: float) -> None:
         self.error = ""
         self.rssi = rssi
+        self.geiger.update(rssi)
         self.peak = rssi if self.peak is None else max(self.peak, rssi)
         self.samples.append((now, rssi))
         recent = [row[1] for row in list(self.samples)[-6:]]
@@ -291,12 +342,14 @@ def session(app=None) -> SignalFinder:
 def capability() -> tuple[str, str]:
     if not wifi.interfaces():
         return "degraded", "no Wi-Fi interface"
-    return "ready", "RSSI signal finder; one antenna has no bearing"
+    if shutil.which("aplay") is None:
+        return "ready", "local RSSI hunt; offline; clicks need aplay"
+    return "ready", "local RSSI hunt + Geiger clicks; works offline"
 
 
 def short_status() -> str:
     if _SESSION is None or not _SESSION.running:
-        return "signal hunt"
+        return "signal + clicks"
     if _SESSION.rssi is not None:
         return f"{_SESSION.rssi} dBm"
     return "searching"

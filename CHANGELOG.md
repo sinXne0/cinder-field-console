@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.54.0 — 2026-12-10
+
+### Added
+
+- **Geiger clicks in Wi-Fi Radar.** A local `aplay` process clicks faster as
+  the tracked signal strengthens (about 60/min far away to ~660/min close),
+  so the peak can be hunted eyes-free. Toggle with **Geiger clicks** or `g`;
+  the preference is saved. Audio failure degrades to a silent hunt.
+- **Offline operation.** The radar uses `iw link`, passive `iw scan dump` and
+  NetworkManager locally, with an `iw ... scan trigger` fallback when
+  NetworkManager is unavailable. No internet connection is required.
+
+### Changed
+
+- **People Radar is retired from the Field deck.** **Wi-Fi Radar** replaces it
+  as the radar tool; the CSI/vitals and zone code remains for reference.
+- **No more typed tool-name confirmations.** Destructive and active tools now
+  run after a single confirm click; typing `SCALPEL`, `MITM`, `PORTAL` etc. is
+  no longer required. Scope checks and confirmation dialogs remain.
+
 ## 0.53.2 — 2026-12-10
 
 ### Changed

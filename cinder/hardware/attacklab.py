@@ -4,7 +4,7 @@ Phase 1 is the targeted set: a scoped deauth lab, PMKID capture and handshake
 capture/export.  Phase 2 adds an open rogue AP with a harmless landing portal.
 Phase 3 adds beacon flooding and WPS scanning/attacks.
 
-Every action requires an explicit target, a typed acknowledgement and the
+Every action requires an explicit target, an explicit confirm click and the
 existing CINDER scope check.  Captures and logs stay local under
 ``/var/lib/cinder/loot``.
 """

@@ -305,8 +305,8 @@ class HelpScreen(TextScreen):
             "Passive by default. Active probes",
             "ask for confirmation and must be",
             "inside the configured scope.",
-            "SCALPEL active mode also needs",
-            "the typed token SCALPEL.",
+            "Active attacks ask for one",
+            "confirm click; nothing is typed.",
             "All actions are logged locally.",
         ]
 

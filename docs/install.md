@@ -220,7 +220,7 @@ and require explicit confirmation before they can transmit.
    small switch above the **left USB-A** port **up/top (DEVICE)**, put a data
    cable in the **right USB-C** port, and run a script. Scripts are grouped into
    **Windows**, **Linux**, **macOS**, **Prank** and **General**. Live injection uses the
-   normal ACTIVE confirmation; no typed token is required. Transcripts go to
+   normal ACTIVE confirmation click; nothing is typed. Transcripts go to
    `/var/lib/cinder/loot/ducky`. **Browser upload** opens a drag-and-drop page
    on port 8081 for `.duck`/`.txt` files, with a Windows / Linux / macOS /
    Prank / General destination selector, plus device-local webhook settings and

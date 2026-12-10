@@ -8,7 +8,7 @@ from cinder.app import App
 from cinder.hardware import scalpel
 from cinder.input.keys import KeyEvent
 from cinder.screens.base import Screen
-from cinder.screens.dialogs import DialogScreen, PromptScreen
+from cinder.screens.dialogs import DialogScreen
 from cinder.screens.home import HomeScreen
 from cinder.screens.scalpel import (
     ScalpelScreen,
@@ -97,7 +97,7 @@ def test_handshake_detection_uses_capture_prefix(monkeypatch, tmp_path):
     assert detector == "wpapcap2john"
 
 
-def test_typed_confirmation_is_required_for_scalpel(tmp_path):
+def test_confirm_click_runs_scalpel_without_typing(tmp_path):
     app = App(sim=True, data_dir=tmp_path / "data")
     try:
         app.replace_root(HomeScreen(app))
@@ -108,12 +108,10 @@ def test_typed_confirmation_is_required_for_scalpel(tmp_path):
         assert isinstance(dialog, DialogScreen)
         dialog.choice = 1
         dialog.on_key(KeyEvent("enter"))
-        assert isinstance(app.screen, PromptScreen)
-        assert called == []
-        app.screen.text = "SCALPEL"
-        app.screen.on_key(KeyEvent("enter"))
+        # One confirm click runs the action; no typed token screen appears.
         assert called == [True]
         assert app.tx_count == 1
+        assert isinstance(app.screen, HomeScreen)
     finally:
         app.shutdown()
 

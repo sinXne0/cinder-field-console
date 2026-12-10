@@ -5,11 +5,22 @@ from __future__ import annotations
 import time
 
 from cinder.app import App
-from cinder.hardware import wififinder
+from cinder.hardware import geiger, wififinder
 from cinder.screens.home import MODULES, _make_screen
 from cinder.screens.wififinder import (WifiFinderLiveScreen,
                                        WifiFinderScreen,
                                        WifiFinderTargetsScreen)
+
+
+def test_geiger_clicks_speed_up_with_signal():
+    slow = geiger.interval_for(-95)
+    fast = geiger.interval_for(-35)
+    assert fast < slow
+    assert geiger.interval_for(None) == geiger.SLOW_INTERVAL
+    assert geiger.clicks_per_minute(-35) > geiger.clicks_per_minute(-95)
+    # Clamp out-of-range values rather than producing absurd cadences.
+    assert geiger.interval_for(-120) == geiger.SLOW_INTERVAL
+    assert geiger.interval_for(0) == geiger.FAST_INTERVAL
 
 
 def test_distance_model():
@@ -88,6 +99,28 @@ def test_scan_dump_parses_real_dbm(monkeypatch):
     assert rows["aa:bb:cc:dd:ee:ff"] == ("", -73)
 
 
+def test_scan_refresh_falls_back_to_iw(monkeypatch):
+    calls = []
+    monkeypatch.setattr(wififinder.wifi, "rescan",
+                        lambda _iface=None: (False, "NetworkManager down"))
+    monkeypatch.setattr(wififinder, "run",
+                        lambda argv, **_k: calls.append(list(argv)) or (0, "", ""))
+    wififinder._refresh_scan("wlan0")
+    assert ["iw", "dev", "wlan0", "scan", "trigger"] in calls
+
+
+def test_scan_refresh_uses_nmcli_when_available(monkeypatch):
+    monkeypatch.setattr(wififinder.wifi, "rescan",
+                        lambda _iface=None: (True, "scan requested"))
+    calls = []
+    monkeypatch.setattr(wififinder, "run",
+                        lambda argv, **_k: calls.append(list(argv)) or (0, "", ""))
+    ok, message = wififinder._refresh_scan("wlan0")
+    assert ok is True
+    assert message == "scan requested"
+    assert calls == []
+
+
 def test_finder_screens_construct(tmp_path):
     assert any(row[0] == "wififinder" for row in MODULES)
     app = App(sim=True, data_dir=tmp_path / "data")
@@ -100,6 +133,7 @@ def test_finder_screens_construct(tmp_path):
         assert "Target" in labels
         assert "Start hunt" in labels
         assert "Live signal" in labels
+        assert "Geiger clicks" in labels
         screen.session.set_target(wififinder.FinderTarget(
             "Lab", "aa:bb:cc:dd:ee:ff", "6", "WPA2"))
         screen.session.start()
@@ -108,6 +142,23 @@ def test_finder_screens_construct(tmp_path):
         app.draw()
         app.push(WifiFinderTargetsScreen(app))
         app.draw()
+    finally:
+        if getattr(app, "wifi_finder", None) is not None:
+            app.wifi_finder.stop()
+        app.shutdown()
+
+
+def test_geiger_toggle_persists_setting(tmp_path):
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        screen = WifiFinderScreen(app)
+        app.push(screen)
+        assert app.settings.geiger_sound is True
+        screen._toggle_sound()
+        assert app.settings.geiger_sound is False
+        assert '"geiger_sound": false' in app.paths.settings.read_text()
+        screen._toggle_sound()
+        assert app.settings.geiger_sound is True
     finally:
         if getattr(app, "wifi_finder", None) is not None:
             app.wifi_finder.stop()
