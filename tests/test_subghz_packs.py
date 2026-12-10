@@ -143,3 +143,17 @@ def test_make_pack_tool(tmp_path):
     with zipfile.ZipFile(output) as archive:
         names = archive.namelist()
     assert "a.sub" in names and "b.sub" in names
+
+
+def test_payload_hub_exposes_subghz_packs(tmp_path):
+    from cinder.screens.payload_hub import PayloadHubScreen
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.settings.subghz_pack_url = "https://example.invalid/packs.json"
+        screen = PayloadHubScreen(app)
+        screen._build()
+        labels = [item.label for item in screen.all_items]
+        assert "Sub-GHz packs" in labels
+    finally:
+        app.shutdown()

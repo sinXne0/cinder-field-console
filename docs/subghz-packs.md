@@ -52,7 +52,7 @@ a pack whose bytes do not match.
 
 ## Install from Cinder
 
-1. **Field → Sub-GHz → Pack store**
+1. **Payloads → Hub → Sub-GHz packs** (or Field → Sub-GHz → Pack store)
 2. **Catalog URL** → paste your HTTPS `packs.json` URL
 3. Select the pack → **Install**
 

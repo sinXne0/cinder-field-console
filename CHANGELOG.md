@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.59.1 — 2026-12-10
+
+### Changed
+
+- **Sub-GHz packs is now in the Payload Hub.** The Hub list has a
+  **Sub-GHz packs** entry that opens the same user-hosted catalog/install
+  screen. Packs remain operator-hosted; Cinder ships no corpus.
+
 ## 0.59.0 — 2026-12-10
 
 ### Added

@@ -75,6 +75,16 @@ class PayloadHubScreen(ListScreen):
             items.append(MenuItem(str(entry.get("name", entry.get("id", "?"))),
                                   detail, status="available", icon="code",
                                   data=entry, meta={"active": True}))
+        try:
+            from ..hardware import subghz_packs
+            pack_url = subghz_packs.catalog_url(self.app.settings)
+        except Exception:
+            pack_url = ""
+        items.append(MenuItem(
+            "Sub-GHz packs",
+            pack_url or "set your own catalog URL",
+            status="available" if pack_url else "unverified",
+            icon="wifi", data={"subghz_packs": True}))
         if self.catalog:
             items.append(MenuItem("Catalog digest",
                                   str(self.catalog.get("_sha256", ""))[:32],
@@ -108,7 +118,10 @@ class PayloadHubScreen(ListScreen):
 
     def on_activate(self, item: MenuItem) -> None:
         data = item.data
-        if isinstance(data, dict) and data.get("refresh"):
+        if isinstance(data, dict) and data.get("subghz_packs"):
+            from .subghz import SubGhzPacksScreen
+            self.app.push(SubGhzPacksScreen(self.app))
+        elif isinstance(data, dict) and data.get("refresh"):
             self._load()
         elif isinstance(data, dict) and data.get("url"):
             self.app.prompt("Hub catalog URL", "Signed catalog.json URL",
