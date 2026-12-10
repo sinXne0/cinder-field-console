@@ -53,7 +53,6 @@ DEFAULT_POWER = 10
 #: Long low gap that ends one OOK burst.
 BURST_GAP_US = 5000
 MIN_BURST_EDGES = 8
-MAX_EVENTS = 8000
 MAX_DURATIONS = 4000
 MAX_TX_SECONDS = 5.0
 
@@ -757,6 +756,7 @@ class SubGhzSession:
         self.status = "idle"
         self.error = ""
         self.latest: Capture | None = None
+        self.bursts = 0
         self._ready = False
         self._started_at = 0.0
         self._duration = 0.0
@@ -808,18 +808,29 @@ class SubGhzSession:
     def set_frequency(self, freq_mhz) -> None:
         self.freq_mhz = _validate_freq(freq_mhz)
 
-    def start_listen(self, duration: float = 8.0) -> None:
+    def start_listen(self, duration: float = 0.0) -> None:
+        """Listen for OOK bursts.
+
+        ``duration <= 0`` (the default) listens until :meth:`stop` is called;
+        a positive value is a bounded session kept for tests and one-shot use.
+        """
         self.stop()
         if not self.ready:
             self.error = "probe the Cap CC1101 first"
             return
+        try:
+            requested = float(duration)
+        except (TypeError, ValueError):
+            requested = 0.0
         self._stop = False
         self.status = "listening"
         self.error = ""
         self.latest = None
+        self.bursts = 0
         self._started_at = time.monotonic()
-        self._duration = max(0.5, min(30.0, float(duration)))
-        self._thread = _ListenThread(self, duration)
+        self._duration = (max(0.5, min(30.0, requested))
+                          if requested > 0 else 0.0)
+        self._thread = _ListenThread(self, self._duration)
         self._thread.start()
 
     def stop(self) -> None:
@@ -835,8 +846,9 @@ class SubGhzSession:
         elapsed = 0.0
         if self.status in ("listening", "captured") and self._started_at:
             elapsed = max(0.0, time.monotonic() - self._started_at)
-        progress = (min(1.0, elapsed / self._duration)
-                    if self._duration else 0.0)
+        indefinite = self._duration <= 0
+        progress = (0.0 if indefinite else
+                    min(1.0, elapsed / self._duration))
         return {
             "ready": self.ready,
             "status": self.status,
@@ -845,6 +857,7 @@ class SubGhzSession:
             "power_dbm": self.power_dbm,
             "version": self.radio.version,
             "latest": latest.summary() if latest else "",
+            "bursts": self.bursts,
             "latest_edges": latest.edges if latest else 0,
             "latest_length": latest.length_us if latest else 0.0,
             "latest_protocol": latest.protocol if latest else "",
@@ -856,6 +869,7 @@ class SubGhzSession:
                                                       if latest else [])],
             "elapsed": round(elapsed, 1),
             "duration": round(self._duration, 1),
+            "indefinite": indefinite,
             "progress": round(progress, 3),
             "rssi": getattr(self, "rssi", None),
             "edges": getattr(self, "edges", 0),
@@ -882,7 +896,13 @@ class _ListenThread:
     def __init__(self, session: SubGhzSession, duration: float):
         import threading
         self.session = session
-        self.duration = max(0.5, min(30.0, duration))
+        try:
+            duration = float(duration)
+        except (TypeError, ValueError):
+            duration = 0.0
+        # Zero means "until stop"; positive values are a bounded session.
+        self.duration = (max(0.5, min(30.0, duration))
+                         if duration > 0 else 0.0)
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self) -> None:
@@ -901,20 +921,23 @@ class _ListenThread:
             gpiomon = tool("gpiomon")
             if gpiomon is None:
                 raise SubGhzError("gpiomon is not installed")
+            # No --num-events limit: listening runs until the operator stops
+            # it, even through long noise bursts.
             argv = [gpiomon, "-c", "gpiochip0", "-e", "both",
-                    "-E", "monotonic", "-F", "%S %e", "-n", str(MAX_EVENTS),
-                    str(GDO0)]
+                    "-E", "monotonic", "-F", "%S %e", str(GDO0)]
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True,
                                     bufsize=1)
-            deadline = time.monotonic() + self.duration
+            deadline = (time.monotonic() + self.duration
+                        if self.duration else None)
             burst: list[tuple[int, float]] = []
             previous: float | None = None
             previous_level = 0
             session.edges = 0
             last_rssi = 0.0
             try:
-                while not session._stop and time.monotonic() < deadline:
+                while (not session._stop
+                       and (deadline is None or time.monotonic() < deadline)):
                     if time.monotonic() - last_rssi >= 0.4:
                         last_rssi = time.monotonic()
                         try:
@@ -944,12 +967,11 @@ class _ListenThread:
                         session.edges += 1
                         burst.append((previous_level, round(duration, 1)))
                         if duration > BURST_GAP_US and len(burst) >= MIN_BURST_EDGES:
+                            # Keep the newest complete burst and stay live;
+                            # listening ends only on stop (or a bounded run).
                             session.latest = _make_capture(session, burst)
-                            session.status = "captured"
+                            session.bursts += 1
                             burst = []
-                            # "Press the remote once": hold the first complete
-                            # burst instead of silently replacing it later.
-                            break
                         if len(burst) > MAX_DURATIONS:
                             burst = burst[-MAX_DURATIONS:]
                     previous = stamp
@@ -965,8 +987,9 @@ class _ListenThread:
                         pass
             if burst and len(burst) >= MIN_BURST_EDGES and session.latest is None:
                 session.latest = _make_capture(session, burst)
-                session.status = "captured"
-            if session.latest is None:
+            if session._stop:
+                session.status = "idle"
+            elif session.latest is None:
                 session.status = "no signal"
             else:
                 session.status = "captured"

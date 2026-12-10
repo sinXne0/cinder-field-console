@@ -150,6 +150,7 @@ class FakeSession:
                 "error": "", "freq_mhz": self.freq_mhz, "power_dbm": 10,
                 "version": 0x14,
                 "latest": "433MHz · 24bit · ABCDEF" if captured else "",
+                "bursts": 1 if captured else 0,
                 "latest_edges": 50 if captured else 0,
                 "latest_length": 96400.0 if captured else 0.0,
                 "latest_protocol": "EV1527" if captured else "",
@@ -158,7 +159,7 @@ class FakeSession:
                 "latest_rssi": -60 if captured else None,
                 "latest_pulses": ([[1, 350.0], [0, 700.0]] * 20
                                   if captured else []),
-                "elapsed": 2.0, "duration": 8.0,
+                "elapsed": 2.0, "duration": 8.0, "indefinite": False,
                 "progress": 0.25, "rssi": -60, "edges": 50}
 
     def start_listen(self, duration=8.0):
@@ -391,9 +392,28 @@ def test_session_snapshot_exposes_live_burst_fields(tmp_path):
     assert 0 < len(snap["latest_pulses"]) <= 160
     assert snap["latest_pulses"][0][0] in (0, 1)
     assert snap["duration"] == 8.0
+    assert snap["indefinite"] is False
+    session.bursts = 4
+    assert session.snapshot()["bursts"] == 4
     assert 0.2 < snap["progress"] < 0.4
     import json
     json.dumps(snap)  # the web UI ships this snapshot as JSON
+
+
+def test_session_snapshot_is_indefinite_by_default(tmp_path):
+    session = subghz.SubGhzSession(tmp_path, radio=_radio(), sim=True)
+    session._ready = True
+    session._duration = 0.0
+    session._started_at = time.monotonic() - 3.0
+    session.status = "listening"
+    session.latest = subghz.Capture(
+        freq_mhz=433.92, durations_us=_ev1527(0x123456), bits=24,
+        code="123456", protocol="EV1527")
+    snap = session.snapshot()
+    assert snap["indefinite"] is True
+    assert snap["progress"] == 0.0
+    assert snap["duration"] == 0.0
+    assert snap["elapsed"] >= 3.0
 
 
 def test_listen_screen_draws_all_states(tmp_path):
@@ -414,8 +434,8 @@ def test_listen_screen_draws_all_states(tmp_path):
             "latest_bits": 24, "latest_code": "0xABCDEF",
             "latest_rssi": -72,
             "latest_pulses": [[1, 350.0], [0, 700.0]] * 30,
-            "elapsed": 1.0, "duration": 8.0, "progress": 0.125,
-            "rssi": -72, "edges": 120,
+            "elapsed": 1.0, "duration": 0.0, "indefinite": True,
+            "progress": 0.0, "rssi": -72, "edges": 120,
         }
         app.draw()
 
@@ -425,8 +445,8 @@ def test_listen_screen_draws_all_states(tmp_path):
             "latest": "", "latest_edges": 0, "latest_length": 0.0,
             "latest_protocol": "", "latest_bits": 0, "latest_code": "",
             "latest_rssi": None, "latest_pulses": [],
-            "elapsed": 1.0, "duration": 8.0, "progress": 0.125,
-            "rssi": -90, "edges": 0,
+            "elapsed": 1.0, "duration": 0.0, "indefinite": True,
+            "progress": 0.0, "rssi": -90, "edges": 0,
         }
         app.draw()
     finally:
@@ -449,3 +469,27 @@ def test_listen_screen_save_and_restart_keys(tmp_path):
         assert screen.on_key(KeyEvent("s")) is True
     finally:
         app.shutdown()
+
+
+def test_start_listen_zero_runs_until_stopped(tmp_path):
+    session = subghz.SubGhzSession(tmp_path, radio=_radio(), sim=True)
+    session._ready = True
+    try:
+        session.start_listen(0)
+        assert session._duration == 0.0
+        snap = session.snapshot()
+        assert snap["indefinite"] is True
+        assert snap["progress"] == 0.0
+    finally:
+        session.stop()
+
+
+def test_start_listen_positive_duration_is_bounded(tmp_path):
+    session = subghz.SubGhzSession(tmp_path, radio=_radio(), sim=True)
+    session._ready = True
+    try:
+        session.start_listen(8)
+        assert session._duration == 8.0
+        assert session.snapshot()["indefinite"] is False
+    finally:
+        session.stop()

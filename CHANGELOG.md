@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.59.14 — 2026-12-10
+
+### Continuous listen + instrument redesign
+
+- Listening now runs until `x` stops it. The 8-second cutoff and the
+  `gpiomon` event limit are gone.
+- Every complete burst refreshes the display; the newest burst stays live
+  instead of being held after the first one.
+- `r` restarts listening; `x` stops and leaves the last burst ready to save.
+- The Listen screen is rebuilt around the live trace: large frequency header,
+  filled OOK envelope, LIVE/IDLE status pill, a large signal card with a
+  segmented level meter, and compact burst/format chips.
+- The bottom bar travels while listening so it reads as live without implying
+  a fixed duration.
+- Snapshot now reports the running burst count and whether the session is
+  indefinite.
+
 ## 0.59.13 — 2026-12-10
 
 ### Sub-GHz waveform

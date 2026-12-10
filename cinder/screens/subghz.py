@@ -159,7 +159,7 @@ class SubGhzListenScreen(Screen):
 
     def on_enter(self) -> None:
         if self.session is not None:
-            self.session.start_listen(8.0)
+            self.session.start_listen(0.0)
 
     def on_exit(self) -> None:
         if self.session is not None:
@@ -190,7 +190,7 @@ class SubGhzListenScreen(Screen):
             if self.session is None:
                 self.app.toast("no CC1101 session")
                 return True
-            self.session.start_listen(8.0)
+            self.session.start_listen(0.0)
             self.app.toast("listening again")
             self.app.invalidate()
             return True
@@ -231,158 +231,218 @@ class SubGhzListenScreen(Screen):
             return
         snap = self.session.snapshot()
         x0, x1 = theme.PAD, theme.WIDTH - theme.PAD
-        y0 = theme.CONTENT_TOP + 1
+        top = theme.TOP_H + 1
 
-        # header ---------------------------------------------------------
-        c.text((x0, y0), "SUB-GHZ", 11, theme.ACCENT, bold=True)
-        freq_x = x0 + c.text_width("SUB-GHZ", 11, bold=True) + 8
-        freq = f"{snap['freq_mhz']:g} MHz"
-        if snap.get("power_dbm") is not None:
-            freq += f" · {snap['power_dbm']:g} dBm tx"
-        c.text((freq_x, y0 + 3), freq, 8, theme.TEXT_DIM, mono=True)
+        # header: big frequency, state pill ------------------------------
+        freq = f"{snap['freq_mhz']:g}"
+        c.text((x0, top), freq, 20, theme.TEXT, bold=True)
+        fw = c.text_width(freq, 20, bold=True)
+        c.text((x0 + fw + 5, top + 9), "MHz", 9, theme.TEXT_DIM, mono=True)
+        mw = c.text_width("MHz", 9, mono=True)
+        power = snap.get("power_dbm")
+        desc = "OOK" + (f" · {power:g} dBm" if power is not None else "")
+        c.text((x0 + fw + mw + 13, top + 10), desc, 8, theme.TEXT_FAINT,
+               mono=True)
         label, colour = self._STATES.get(snap["status"],
                                          (snap["status"].upper() or "IDLE",
                                           theme.AMBER))
-        lw = c.text_width(label, 9, bold=True)
-        c.draw.ellipse((x1 - lw - 11, y0 + 5, x1 - lw - 5, y0 + 11),
-                       fill=colour)
-        c.text((x1, y0), label, 9, colour, anchor="ra", bold=True)
-        c.rect((x0, y0 + 16, x1, y0 + 16), fill=theme.LINE_SOFT)
+        self._pill(c, x1, top, label, colour)
+        c.text((x1, top + 18), f"CC1101 0x{snap['version']:02X}", 7,
+               theme.TEXT_FAINT, anchor="ra", mono=True)
+        c.rect((x0, top + 25, x1, top + 25), fill=theme.LINE_SOFT)
 
         # live OOK waveform ---------------------------------------------
-        self._wave(c, snap, (x0, y0 + 19, x1, y0 + 78))
+        self._wave(c, snap, (x0, top + 27, x1, top + 79))
 
-        # metric strip ---------------------------------------------------
-        gap = 5
-        card = (x1 - x0 - gap * 2) // 3
-        top, bottom = y0 + 82, y0 + 113
+        # signal card + telemetry chips ---------------------------------
         rssi = snap.get("latest_rssi")
         if rssi is None:
             rssi = snap.get("rssi")
-        if rssi is None:
-            rssi_colour = theme.TEXT_DIM
-        elif rssi > -55:
-            rssi_colour = theme.ACID
-        elif rssi > -75:
-            rssi_colour = theme.AMBER
-        else:
-            rssi_colour = theme.RED
-        self._metric(c, (x0, top, x0 + card, bottom), "SIGNAL",
-                     f"{rssi if rssi is not None else '--'} dBm",
-                     rssi_colour)
+        rssi_colour = self._rssi_colour(rssi)
         edges = snap.get("latest_edges", 0)
         length_ms = snap.get("latest_length", 0.0) / 1000.0
-        burst = f"{edges} edges" if edges else "no burst"
-        self._metric(c, (x0 + card + gap, top, x0 + card * 2 + gap, bottom),
-                     "BURST", burst, theme.TEXT,
-                     f"{length_ms:.1f} ms" if edges else "")
         protocol = snap.get("latest_protocol") or ("OOK" if edges else "")
         bits = snap.get("latest_bits", 0)
         code = snap.get("latest_code", "")
         fmt = protocol or "waiting"
         if bits:
             fmt = f"{protocol or 'OOK'} {bits}b"
-        self._metric(c, (x0 + card * 2 + gap * 2, top, x1, bottom),
-                     "FORMAT", fmt, theme.ACCENT if protocol else theme.TEXT_DIM,
-                     code[:14] if len(code) >= 4 else "")
+        card_top = top + 82
+        card_bottom = top + 117
+        signal_w = 112
+        self._signal_card(c, (x0, card_top, x0 + signal_w, card_bottom),
+                          rssi, rssi_colour)
+        chip_x = x0 + signal_w + 6
+        self._chip(c, (chip_x, card_top, x1, card_top + 14),
+                   "BURST", f"{edges} edges" if edges else "no burst",
+                   theme.TEXT, f"{length_ms:.1f} ms" if edges else "")
+        self._chip(c, (chip_x, card_top + 17, x1, card_bottom),
+                   "FORMAT", fmt,
+                   theme.ACCENT if protocol else theme.TEXT_DIM,
+                   code[:12] if len(code) >= 4 else "")
 
         # state / progress ----------------------------------------------
         progress = snap.get("progress", 0.0)
         elapsed = snap.get("elapsed", 0.0)
         duration = snap.get("duration", 0.0) or 0.0
+        indefinite = bool(snap.get("indefinite"))
+        bursts = snap.get("bursts", 0)
         if snap["status"] == "captured":
             progress = 1.0
             detail = "held · s to save"
         elif snap["status"] == "listening":
-            detail = f"{min(elapsed, duration):.1f} / {duration:.1f} s"
+            if indefinite:
+                detail = f"{elapsed:.1f} s"
+                if bursts:
+                    detail += f" · {bursts} burst" + ("s" if bursts != 1 else "")
+                detail += " · x stops"
+            else:
+                detail = f"{min(elapsed, duration):.1f} / {duration:.1f} s"
         elif snap["status"] == "idle" and edges:
-            detail = "stopped · s to save"
+            detail = "capture held"
         elif snap["status"] == "idle":
-            detail = "press f to retune"
+            detail = "f to retune"
         else:
             detail = ""
-        state_label = {"listening": "LISTENING",
-                       "captured": "CAPTURE READY",
-                       "idle": "STANDBY"}.get(snap["status"], "READY")
-        c.text((x0, y0 + 116), state_label, 9, colour, bold=True)
-        if detail:
-            c.text((x0 + c.text_width(state_label, 9, bold=True) + 8,
-                    y0 + 117), detail, 8, theme.TEXT_DIM)
-        hint = ("press the remote once" if snap["status"] == "listening"
-                and not edges else
-                "s save · x stop · f band" if edges else
-                "x stop · f band")
-        c.text((x1, y0 + 117), hint, 7, theme.TEXT_FAINT, anchor="ra")
-        bar_y = y0 + 126
-        c.rect((x0, bar_y, x1, bar_y + 2), fill=theme.LINE_SOFT)
-        filled = int((x1 - x0) * max(0.0, min(1.0, progress)))
-        if filled > 0:
-            c.rect((x0, bar_y, x0 + filled, bar_y + 2), fill=colour)
         if snap["error"]:
-            c.text((x0, bar_y + 5), c.fit(snap["error"], x1 - x0, 7),
-                   7, theme.RED)
+            detail = snap["error"][:44]
+        state_label = {"listening": "LISTENING",
+                       "captured": "CAPTURED",
+                       "idle": "STANDBY"}.get(snap["status"], "READY")
+        mid = top + 123
+        c.draw.ellipse((x0 + 2, mid - 2, x0 + 6, mid + 2), fill=colour)
+        c.text((x0 + 11, mid), state_label, 9, colour, bold=True, anchor="lm")
+        if detail:
+            dx = x0 + 11 + c.text_width(state_label, 9, bold=True) + 8
+            c.text((dx, mid + 1), c.fit(detail, x1 - dx - 92, 8),
+                   8, theme.RED if snap["error"] else theme.TEXT_DIM,
+                   anchor="lm")
+        hint = ("remote once" if snap["status"] == "listening" else
+                "s save · r again" if edges else "r again")
+        c.text((x1, mid + 1), hint, 7, theme.TEXT_FAINT, anchor="rm")
+        bar_y = theme.CONTENT_BOTTOM - 3
+        c.rect((x0, bar_y, x1, bar_y + 2), fill=theme.LINE_SOFT)
+        if indefinite and snap["status"] == "listening":
+            width = x1 - x0
+            segment = 46
+            pos = int((self.app.time_now * 80) % (width + segment)) - segment
+            xa, xb = max(x0, x0 + pos), min(x1, x0 + pos + segment)
+            if xb > xa:
+                c.rect((xa, bar_y, xb, bar_y + 2), fill=colour)
+        else:
+            filled = int((x1 - x0) * max(0.0, min(1.0, progress)))
+            if filled > 0:
+                c.rect((x0, bar_y, x0 + filled, bar_y + 2), fill=colour)
         draw_bottom_bar(c, self)
+
+    @staticmethod
+    def _rssi_colour(rssi):
+        if rssi is None:
+            return theme.TEXT_DIM
+        if rssi > -55:
+            return theme.ACID
+        if rssi > -75:
+            return theme.AMBER
+        return theme.RED
+
+    def _pill(self, c: Canvas, right: int, y: int, text: str, fill) -> None:
+        width = c.text_width(text, 9, bold=True) + 14
+        x0 = right - width
+        c.draw.rounded_rectangle((x0, y, right, y + 16), radius=8, fill=fill)
+        c.text((x0 + width // 2, y + 8), text, 9, theme.BLACK, bold=True,
+               anchor="mm")
+
+    def _signal_card(self, c: Canvas, box, rssi, colour) -> None:
+        x0, y0, x1, y1 = box
+        c.draw.rounded_rectangle(box, radius=5, fill=theme.PANEL,
+                                 outline=theme.LINE_SOFT)
+        c.text((x0 + 8, y0 + 2), "SIGNAL", 7, theme.TEXT_FAINT, bold=True)
+        value = f"{rssi}" if rssi is not None else "--"
+        c.text((x0 + 8, y0 + 8), value, 20, colour, bold=True)
+        vw = c.text_width(value, 20, bold=True)
+        c.text((x0 + 8 + vw + 4, y0 + 20), "dBm", 8, theme.TEXT_DIM)
+        c.icon("wifi", x1 - 19, y0 + 3, colour, 13)
+        # Segmented level meter along the bottom edge of the card.
+        segments = 10
+        gap = 2
+        seg_w = (x1 - x0 - 16 - gap * (segments - 1)) // segments
+        if seg_w < 2:
+            return
+        fraction = 0.0 if rssi is None else max(0.0, min(1.0, (rssi + 95) / 70.0))
+        lit = int(round(fraction * segments))
+        for index in range(segments):
+            sx = x0 + 8 + index * (seg_w + gap)
+            seg_colour = (theme.RED if index < 4 else
+                          theme.AMBER if index < 7 else theme.ACID)
+            c.rect((sx, y1 - 5, sx + seg_w, y1 - 2),
+                   fill=seg_colour if index < lit else theme.PANEL_HI)
+
+    def _chip(self, c: Canvas, box, label: str, value: str, colour,
+              right: str = "") -> None:
+        x0, y0, x1, y1 = box
+        c.draw.rounded_rectangle(box, radius=4, fill=theme.PANEL,
+                                 outline=theme.LINE_SOFT)
+        mid = (y0 + y1) // 2
+        c.text((x0 + 8, mid), label, 7, theme.TEXT_FAINT, bold=True,
+               anchor="lm")
+        vx = x0 + 8 + c.text_width(label, 7, bold=True) + 9
+        rw = (c.text_width(right, 8, mono=True) + 8) if right else 0
+        c.text((vx, mid), c.fit(value, x1 - vx - 8 - rw, 10, bold=True),
+               10, colour, bold=True, anchor="lm")
+        if right:
+            c.text((x1 - 8, mid), c.fit(right, rw + 20, 8), 8,
+                   theme.TEXT_FAINT, anchor="rm", mono=True)
 
     def _wave(self, c: Canvas, snap: dict, box) -> None:
         x0, y0, x1, y1 = box
-        c.rect(box, fill=theme.PANEL, outline=theme.LINE_SOFT)
-        mid = (y0 + y1) // 2
+        c.draw.rounded_rectangle(box, radius=5, fill=theme.PANEL,
+                                 outline=theme.LINE_SOFT)
+        base = y1 - 8
+        peak = y0 + 10
         for gx in range(x0 + 40, x1, 40):
             c.line((gx, y0 + 4, gx, y1 - 4), fill=theme.LINE_SOFT)
-        c.line((x0 + 4, mid, x1 - 4, mid), fill=theme.LINE_SOFT)
-        c.text((x0 + 6, y0 + 4), "OOK", 7, theme.TEXT_FAINT, bold=True)
+        c.line((x0 + 6, base, x1 - 6, base), fill=theme.ACCENT_DIM)
         pulses = snap.get("latest_pulses") or []
         if not pulses:
-            c.line((x0 + 8, mid, x1 - 8, mid), fill=theme.ACCENT_DIM)
             if snap["status"] == "listening":
-                c.text(((x0 + x1) // 2, mid - 13), "waiting for a burst\u2026",
-                       9, theme.TEXT_DIM, anchor="mm")
-                # Slow sweep so the panel reads as live rather than frozen.
-                sweep = int(self.app.time_now * 70) % max(1, (x1 - x0 - 16))
-                sx = x0 + 8 + sweep
-                c.line((sx, mid - 12, sx, mid + 12), fill=theme.ACCENT_DIM)
+                c.text(((x0 + x1) // 2, (y0 + y1) // 2 - 2),
+                       "waiting for a burst\u2026", 9, theme.TEXT_DIM,
+                       anchor="mm")
             else:
-                c.text(((x0 + x1) // 2, mid - 13), "no signal captured",
-                       9, theme.TEXT_FAINT, anchor="mm")
-            return
-        pad = 8
-        span = (x1 - x0) - pad * 2
-        total = sum(duration for _level, duration in pulses) or 1.0
-        scale = span / total
-        amp = max(10, (y1 - y0) // 2 - 12)
-        hi, lo = mid - amp, mid + 1
-        cursor = 0.0
-        prev_y = None
-        for level, duration in pulses:
-            xa = int(round(x0 + pad + cursor * scale))
-            xb = int(round(x0 + pad + (cursor + duration) * scale))
-            if xb <= xa:
-                xb = xa + 1
-            if xa > x1 - pad:
-                break
-            xb = min(xb, x1 - pad)
-            y = hi if level else lo
-            if prev_y is not None and y != prev_y:
-                c.line((xa, prev_y, xa, y), fill=theme.ACCENT_DIM)
-            c.line((xa, y, xb, y),
-                   fill=theme.ACCENT if level else theme.ACCENT_DIM,
-                   width=3 if level else 1)
-            prev_y = y
-            cursor += duration
-        c.text((x1 - 6, y1 - 4), f"{snap.get('latest_edges', 0)} edges",
-               7, theme.TEXT_FAINT, anchor="rd")
-
-    def _metric(self, c: Canvas, box, label: str, value: str,
-                colour, sub: str = "") -> None:
-        x0, y0, x1, y1 = box
-        c.rect(box, fill=theme.PANEL, outline=theme.LINE_SOFT)
-        c.text((x0 + 7, y0 + 4), label, 7, theme.TEXT_FAINT, bold=True)
-        c.text((x0 + 7, y0 + 13), c.fit(value, x1 - x0 - 12, 11, bold=True),
-               11, colour, bold=True)
-        if sub:
-            c.text((x1 - 6, y0 + 5), c.fit(sub, x1 - x0 - 20, 7), 7,
-                   theme.TEXT_FAINT, anchor="ra", mono=True)
-
+                c.text(((x0 + x1) // 2, (y0 + y1) // 2 - 2),
+                       "no signal captured", 9, theme.TEXT_FAINT,
+                       anchor="mm")
+        else:
+            pad = 8
+            span = (x1 - x0) - pad * 2
+            total = sum(duration for _level, duration in pulses) or 1.0
+            scale = span / total
+            fill = tuple(int(value * 0.34) for value in theme.ACCENT)
+            cursor = 0.0
+            prev_y = None
+            for level, duration in pulses:
+                xa = int(round(x0 + pad + cursor * scale))
+                xb = int(round(x0 + pad + (cursor + duration) * scale))
+                if xb <= xa:
+                    xb = xa + 1
+                if xa > x1 - pad:
+                    break
+                xb = min(xb, x1 - pad)
+                y = peak if level else base
+                if prev_y is not None and y != prev_y:
+                    c.line((xa, prev_y, xa, y), fill=theme.ACCENT_DIM)
+                if level:
+                    c.rect((xa, peak, xb, base), fill=fill)
+                    c.line((xa, peak, xb, peak), fill=theme.ACCENT, width=2)
+                else:
+                    c.line((xa, base, xb, base), fill=theme.ACCENT_DIM)
+                prev_y = y
+                cursor += duration
+        if snap["status"] == "listening":
+            inner = max(1, (x1 - x0) - 16)
+            sx = x0 + 8 + int((self.app.time_now * 70) % inner)
+            c.line((sx, y0 + 4, sx, y1 - 4), fill=theme.ACCENT_DIM)
+            c.line((sx, y0 + 4, sx, y1 - 4), fill=theme.LINE)
 
 class SubGhzCapturesScreen(ListScreen):
     title = "Sub-GHz captures"
