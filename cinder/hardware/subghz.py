@@ -771,6 +771,9 @@ class SubGhzSession:
         self.ignore_until = 0.0
         self.detected_at = 0.0
         self.revision = 0
+        self.last_edge_at = 0.0
+        self.recent_capture: Capture | None = None
+        self.recent_at = 0.0
         self._ready = False
         self._started_at = 0.0
         self._duration = 0.0
@@ -846,6 +849,9 @@ class SubGhzSession:
                                  if self.latest is not None else None)
         self.ignore_until = (time.monotonic() + REARM_IGNORE_S
                              if self.ignore_signature is not None else 0.0)
+        self.last_edge_at = 0.0
+        self.recent_capture = None
+        self.recent_at = 0.0
         self.latest = None
         self.bursts = 0
         self.armed = True
@@ -870,6 +876,7 @@ class SubGhzSession:
 
     def snapshot(self) -> dict:
         latest = self.latest
+        now = time.monotonic()
         elapsed = 0.0
         if self.status in ("listening", "detected") and self._started_at:
             elapsed = max(0.0, time.monotonic() - self._started_at)
@@ -887,6 +894,10 @@ class SubGhzSession:
             "bursts": self.bursts,
             "armed": self.armed,
             "revision": self.revision,
+            "activity_age": (round(now - self.last_edge_at, 2)
+                             if self.last_edge_at else None),
+            "recent_capture": (self.recent_capture is not None
+                               and now - self.recent_at <= 10.0),
             "latest_edges": latest.edges if latest else 0,
             "latest_length": latest.length_us if latest else 0.0,
             "latest_protocol": latest.protocol if latest else "",
@@ -906,10 +917,18 @@ class SubGhzSession:
 
     # ------------------------------------------------------------------
     def save_latest(self, label: str = "") -> Path:
-        if self.latest is None:
-            raise SubGhzError("no signal locked yet; hold the remote")
-        self.latest.label = label
-        return CaptureStore(self.paths).save(self.latest)
+        capture = self.latest
+        if capture is None:
+            # A signal that has not decoded yet can still be saved as a raw
+            # pulse train while the reader is armed.
+            if (self.recent_capture is not None
+                    and time.monotonic() - self.recent_at <= 10.0):
+                capture = self.recent_capture
+                label = label or "raw"
+            else:
+                raise SubGhzError("no signal detected yet; hold the remote")
+        capture.label = label
+        return CaptureStore(self.paths).save(capture)
 
     def replay(self, capture: Capture) -> None:
         if not self.ready:
@@ -1013,6 +1032,7 @@ class _ListenThread:
                             peak_rssi = (session.rssi
                                          if session.rssi is not None else -120.0)
                         session.edges += 1
+                        session.last_edge_at = time.monotonic()
                         burst.append((previous_level, round(duration, 1)))
                         if duration > BURST_GAP_US and len(burst) >= MIN_BURST_EDGES:
                             # Arm once, keep the first frame that repeats like a
@@ -1025,6 +1045,9 @@ class _ListenThread:
                                 strong = (peak_rssi >= -78 or
                                           (noise_floor is not None
                                            and peak_rssi >= noise_floor + 10))
+                                if strong:
+                                    session.recent_capture = capture
+                                    session.recent_at = time.monotonic()
                                 signature = _burst_signature(capture)
                                 stable = _stable_burst(capture, recent, strong)
                                 now = time.monotonic()

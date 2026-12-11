@@ -287,7 +287,16 @@ class SubGhzListenScreen(Screen):
             else:
                 state_label, detail, hint = "STOPPED", "s save", "r again"
         elif snap["status"] == "listening":
-            state_label, detail, hint = f"{elapsed:.1f} s", "", "hold remote"
+            rssi_now = snap.get("rssi")
+            strong_now = rssi_now is not None and rssi_now >= -78
+            activity_now = (strong_now
+                            and (snap.get("activity_age") or 99) < 1.0)
+            if snap.get("recent_capture"):
+                state_label, detail, hint = "SIGNAL", "s saves raw", "r again"
+            elif activity_now:
+                state_label, detail, hint = "SIGNAL", "analyzing", "hold remote"
+            else:
+                state_label, detail, hint = f"{elapsed:.1f} s", "", "hold remote"
         elif snap["status"] == "no signal":
             state_label, detail, hint = "NO SIGNAL", "r to retry", "r again"
         elif snap["status"] == "error":
@@ -315,7 +324,18 @@ class SubGhzListenScreen(Screen):
         status = snap["status"]
         rssi = snap.get("rssi")
         colour = self._rssi_colour(rssi)
-        if status == "listening":
+        strong_now = rssi is not None and rssi >= -78
+        activity_now = (strong_now
+                        and (snap.get("activity_age") or 99) < 1.0)
+        if status == "listening" and snap.get("recent_capture"):
+            title = "SIGNAL READY"
+            sub = "s saves this burst · r again"
+            title_colour = theme.ACID
+        elif status == "listening" and activity_now:
+            title = "SIGNAL DETECTED"
+            sub = "analyzing · hold it steady"
+            title_colour = theme.ACID
+        elif status == "listening":
             title, sub, title_colour = "LISTENING", "Hold the remote near the cap", theme.TEXT
         elif status == "error":
             title = "ERROR"
@@ -329,7 +349,8 @@ class SubGhzListenScreen(Screen):
         if status == "listening":
             c.draw.ellipse((mid - 3, top + 33, mid + 3, top + 39),
                            fill=theme.ACID)
-        c.text((mid, top + 51), title, 16, title_colour, bold=True, anchor="mm")
+        c.text((mid, top + 51), c.fit(title, x1 - x0 - 24, 16, bold=True),
+               16, title_colour, bold=True, anchor="mm")
         c.text((mid, top + 68), c.fit(sub, x1 - x0 - 30, 9), 9,
                theme.TEXT_DIM, anchor="mm")
         base = top + 86

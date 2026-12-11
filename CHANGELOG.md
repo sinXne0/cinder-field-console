@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.59.22 — 2026-12-10
+
+### Live capture feedback
+
+- While listening, a strong burst now changes the screen to `SIGNAL DETECTED`
+  and then `SIGNAL READY` instead of leaving a static panel.
+- `SIGNAL READY` means the burst is held; `s` saves it even when the protocol
+  did not decode, as a raw pulse train.
+- The reading screen keeps running during capture; no service pause or frozen
+  display.
+- Recent strong bursts are kept for 10 seconds for saving.
+
 ## 0.59.21 — 2026-12-10
 
 ### Re-arm window
