@@ -882,22 +882,22 @@ class SubGhzFrequencyScreen(ListScreen):
         self.session = getattr(app, "subghz", None)
         items = []
         for band in subghz.BANDS:
-            detail = ("315 MHz antenna" if band == 315 else
-                      "433 MHz antenna" if band == 433 else
+            detail = ("315 MHz antenna" if band < 374 else
+                      "433 MHz antenna" if band < 650 else
                       "868/915 MHz antenna")
-            items.append(MenuItem(f"{band} MHz", detail, status="available",
-                                  icon="wifi"))
+            items.append(MenuItem(f"{band:g} MHz", detail,
+                                  status="available", icon="wifi"))
         self.set_items(items)
 
     def on_activate(self, item: MenuItem) -> None:
         if self.session is None:
             return
         try:
-            band = int(item.label.split()[0])
+            band = float(item.label.split()[0])
         except (ValueError, IndexError):
             return
         self.session.set_frequency(band)
-        self.app.toast(f"band {band} MHz")
+        self.app.toast(f"band {band:g} MHz")
         self.app.back()
 
 

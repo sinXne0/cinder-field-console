@@ -46,8 +46,10 @@ RF_SW0 = 14
 POWER_EN = 26
 EXT5V = "/sys/class/leds/ext_5v_out/brightness"
 
-BANDS = (315, 433, 868, 915)
-DEFAULT_FREQ = 433
+#: Common remote-control centre frequencies.  433.92 MHz is the most common
+#: fixed-code fob band; 433.0 MHz is kept for older devices.
+BANDS = (315.0, 433.0, 433.42, 433.92, 868.35, 915.0)
+DEFAULT_FREQ = 433.92
 DEFAULT_POWER = 10
 
 #: Long low gap that ends one OOK burst.

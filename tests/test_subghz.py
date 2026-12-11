@@ -579,3 +579,19 @@ def test_rearm_ignores_the_weak_signal_it_cleared():
     assert subghz._should_lock(session, fob_sig, False, True, 10.0, -75)
     # The ignore window expires.
     assert subghz._should_lock(session, ambient_sig, False, True, 16.0, -89)
+
+
+def test_frequency_presets_include_433_92(tmp_path):
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        session = FakeSession()
+        app.subghz = session
+        screen = SubGhzFrequencyScreen(app)
+        labels = [item.label for item in screen.all_items]
+        assert "433.92 MHz" in labels
+        item = next(row for row in screen.all_items
+                    if row.label == "433.92 MHz")
+        screen.on_activate(item)
+        assert session.freq_mhz == 433.92
+    finally:
+        app.shutdown()

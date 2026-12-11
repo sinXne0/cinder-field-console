@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.59.23 — 2026-12-10
+
+### Correct fob band
+
+- The default sub-GHz frequency is now **433.92 MHz**, the common fob band.
+- Added 433.92 and 433.42 presets alongside 315, 433, 868.35 and 915.
+- The frequency picker accepts fractional presets; the CC1101 filter is only
+  58 kHz wide, so receiving 433.92 while tuned to 433.0 was impossible.
+
 ## 0.59.22 — 2026-12-10
 
 ### Live capture feedback
