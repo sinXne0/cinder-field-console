@@ -1040,35 +1040,30 @@ class _ListenThread:
                             # Arm once, keep the first frame that repeats like a
                             # real remote, and hold it until the operator asks
                             # for another read.  The radio keeps listening.
-                            if session.armed or not session.strong:
-                                capture = _make_capture(session, burst)
-                                if peak_rssi > -120:
-                                    capture.rssi = int(round(peak_rssi))
-                                strong = (peak_rssi >= -78 or
-                                          (noise_floor is not None
-                                           and peak_rssi >= noise_floor + 10))
-                                if strong:
-                                    session.recent_capture = capture
-                                    session.recent_at = time.monotonic()
-                                signature = _burst_signature(capture)
-                                stable = _stable_burst(capture, recent, strong)
-                                now = time.monotonic()
-                                accept = _should_lock(session, signature, strong,
-                                                      stable, now, capture.rssi)
-                                if accept:
-                                    session.latest = capture
-                                    session.held_signature = signature
-                                    session.ignore_signature = None
-                                    session.strong = strong
-                                    session.status = "detected"
-                                    session.armed = False
-                                    session.detected_at = now
-                                    session.revision += 1
-                                    session.bursts += 1
-                                if session.armed or not session.strong:
-                                    recent.append(signature)
-                                    if len(recent) > RECENT_BURSTS:
-                                        recent.pop(0)
+                            capture = _make_capture(session, burst)
+                            if peak_rssi > -120:
+                                capture.rssi = int(round(peak_rssi))
+                            strong = (peak_rssi >= -78 or
+                                      (noise_floor is not None
+                                       and peak_rssi >= noise_floor + 10))
+                            if strong:
+                                session.recent_capture = capture
+                                session.recent_at = time.monotonic()
+                            signature = _burst_signature(capture)
+                            stable = _stable_burst(capture, recent, strong)
+                            now = time.monotonic()
+                            if _should_lock(session, signature, strong, stable,
+                                            now, capture.rssi):
+                                session.latest = capture
+                                session.held_signature = signature
+                                session.ignore_signature = None
+                                session.strong = strong
+                                session.detected_at = now
+                                session.revision += 1
+                                session.bursts += 1
+                            recent.append(signature)
+                            if len(recent) > RECENT_BURSTS:
+                                recent.pop(0)
                             burst = []
                         if len(burst) > MAX_DURATIONS:
                             burst = burst[-MAX_DURATIONS:]
@@ -1087,8 +1082,10 @@ class _ListenThread:
                 session.status = "idle"
             elif session.latest is None:
                 session.status = "no signal"
-            else:
+            elif self.duration:
                 session.status = "detected"
+            else:
+                session.status = "listening"
         except Exception as exc:
             session.error = str(exc)
             session.status = "error"
@@ -1140,22 +1137,20 @@ def _stable_burst(capture: Capture, recent: list[tuple],
 
 def _should_lock(session, signature: tuple, strong: bool,
                  stable: bool, now: float, rssi: int | None = None) -> bool:
-    """Decide whether a burst replaces the held result.
+    """Decide whether the live view should switch to this burst.
 
-    A clearly stronger press takes over after a short settle so a nearby fob
-    can displace a background device.  A strong held result otherwise stays
-    until the operator presses ``r``.
+    The reader stays live: a stronger fob press always takes over, and a
+    different confirmed signal replaces a weak background result after a
+    short hold.  ``r`` ignores the old code for a few seconds.
     """
     if not stable:
         return False
     ignore = getattr(session, "ignore_signature", None)
-    if (session.armed and ignore is not None
+    if (ignore is not None
             and now < getattr(session, "ignore_until", 0.0)
             and _same_frame(signature, ignore)):
         return False
-    if session.armed:
-        return True
-    if session.held_signature is None:
+    if session.latest is None or session.held_signature is None:
         return True
     if _same_frame(signature, session.held_signature):
         return False
@@ -1163,12 +1158,10 @@ def _should_lock(session, signature: tuple, strong: bool,
             if getattr(session, "latest", None) is not None
             and session.latest.rssi is not None else -120)
     new = rssi if rssi is not None else -120
-    if new >= held + 3 and now - session.detected_at >= 0.4:
+    if strong and new >= held + 3 and now - session.detected_at >= 0.4:
         return True
-    if session.strong:
-        return False
-    if held < -80:
-        return (now - session.detected_at) >= REPLACE_HOLD_S
+    if not session.strong and now - session.detected_at >= REPLACE_HOLD_S:
+        return True
     return False
 
 

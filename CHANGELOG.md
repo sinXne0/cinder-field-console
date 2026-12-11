@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.59.24 — 2026-12-10
+
+### Live reader, no frozen result
+
+- The reader no longer stops on the first background signal. It stays live
+  and keeps the last strong burst visible while updating RSSI and level.
+- A stronger fob press replaces the displayed result immediately; `r` clears
+  the old code and ignores it for 12 seconds.
+- The status row shows `SIGNAL · live · s saves` while a new signal is being
+  received, and `HELD · s save · r again` when it has settled.
+- Saving uses the latest strong burst, so the fob can be saved even when a
+  background device was shown first.
+
 ## 0.59.23 — 2026-12-10
 
 ### Correct fob band

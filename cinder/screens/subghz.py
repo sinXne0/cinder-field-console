@@ -272,8 +272,7 @@ class SubGhzListenScreen(Screen):
                theme.TEXT_FAINT, anchor="ra", mono=True)
         c.rect((x0, top + 25, x1, top + 25), fill=theme.LINE_SOFT)
 
-        detected = (bool(snap.get("latest"))
-                    and snap["status"] in ("detected", "idle"))
+        detected = bool(snap.get("latest")) and snap["status"] != "error"
         if detected:
             self._draw_result(c, snap, top, x0, x1)
         else:
@@ -282,7 +281,17 @@ class SubGhzListenScreen(Screen):
         # status row -----------------------------------------------------
         elapsed = snap.get("elapsed", 0.0)
         if detected:
-            if snap["status"] == "detected":
+            live_age = snap.get("activity_age")
+            live_now = (snap["status"] == "listening"
+                        and live_age is not None and live_age < 1.0
+                        and snap.get("rssi") is not None
+                        and snap["rssi"] >= -78)
+            if snap["status"] == "listening":
+                if live_now:
+                    state_label, detail, hint = "SIGNAL", "live · s saves", "hold remote"
+                else:
+                    state_label, detail, hint = "HELD", "s save · r again", "x stop"
+            elif snap["status"] == "detected":
                 state_label, detail, hint = "SIGNAL HELD", "s save · r again", "x stop"
             else:
                 state_label, detail, hint = "STOPPED", "s save", "r again"
@@ -370,7 +379,10 @@ class SubGhzListenScreen(Screen):
     def _draw_result(self, c: Canvas, snap: dict, top: int,
                      x0: int, x1: int) -> None:
         self._wave(c, snap, (x0, top + 27, x1, top + 79))
-        rssi = snap.get("latest_rssi")
+        live_age = snap.get("activity_age")
+        live = (snap["status"] == "listening"
+                and live_age is not None and live_age < 1.0)
+        rssi = snap.get("rssi") if live else snap.get("latest_rssi")
         if rssi is None:
             rssi = snap.get("rssi")
         self._signal_card(c, (x0, top + 82, x0 + 112, top + 119),
