@@ -211,7 +211,7 @@ class SubGhzListenScreen(Screen):
                 self.app.toast("no CC1101 session")
                 return True
             self.session.start_listen(0.0)
-            self.app.toast("listening again")
+            self.app.toast("listening again · old signal ignored")
             self.app.invalidate()
             return True
         if event.key == "f":

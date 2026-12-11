@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.59.21 — 2026-12-10
+
+### Re-arm window
+
+- Pressing `r` now ignores the held code for 12 seconds, giving the operator
+  time to press the real remote. A different code locks immediately, even if
+  it is weaker than the background signal.
+- The re-arm toast says the old signal is ignored.
+
 ## 0.59.20 — 2026-12-10
 
 ### Stronger press wins

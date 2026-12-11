@@ -60,6 +60,7 @@ MAX_DURATIONS = 4000
 DISPLAY_MIN_BITS = 10
 RECENT_BURSTS = 12
 REPLACE_HOLD_S = 1.2
+REARM_IGNORE_S = 12.0
 MAX_TX_SECONDS = 5.0
 
 KNOWN_VERSIONS = (0x04, 0x14, 0x20, 0x3F, 0x94, 0xBF, 0xFC)
@@ -843,7 +844,7 @@ class SubGhzSession:
         # screen back immediately.
         self.ignore_signature = (self.held_signature
                                  if self.latest is not None else None)
-        self.ignore_until = (time.monotonic() + 1.5
+        self.ignore_until = (time.monotonic() + REARM_IGNORE_S
                              if self.ignore_signature is not None else 0.0)
         self.latest = None
         self.bursts = 0
