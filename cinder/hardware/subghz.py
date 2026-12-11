@@ -766,6 +766,8 @@ class SubGhzSession:
         self.armed = False
         self.strong = False
         self.held_signature: tuple | None = None
+        self.ignore_signature: tuple | None = None
+        self.ignore_until = 0.0
         self.detected_at = 0.0
         self.revision = 0
         self._ready = False
@@ -836,6 +838,13 @@ class SubGhzSession:
         self._stop = False
         self.status = "listening"
         self.error = ""
+        # Clearing a held result should give the operator a moment to press
+        # the actual remote without the same background signal stealing the
+        # screen back immediately.
+        self.ignore_signature = (self.held_signature
+                                 if self.latest is not None else None)
+        self.ignore_until = (time.monotonic() + 1.5
+                             if self.ignore_signature is not None else 0.0)
         self.latest = None
         self.bursts = 0
         self.armed = True
@@ -1019,10 +1028,11 @@ class _ListenThread:
                                 stable = _stable_burst(capture, recent, strong)
                                 now = time.monotonic()
                                 accept = _should_lock(session, signature, strong,
-                                                      stable, now)
+                                                      stable, now, capture.rssi)
                                 if accept:
                                     session.latest = capture
                                     session.held_signature = signature
+                                    session.ignore_signature = None
                                     session.strong = strong
                                     session.status = "detected"
                                     session.armed = False
@@ -1103,19 +1113,37 @@ def _stable_burst(capture: Capture, recent: list[tuple],
 
 
 def _should_lock(session, signature: tuple, strong: bool,
-                 stable: bool, now: float) -> bool:
-    """Decide whether a burst replaces the held result."""
+                 stable: bool, now: float, rssi: int | None = None) -> bool:
+    """Decide whether a burst replaces the held result.
+
+    A clearly stronger press takes over after a short settle so a nearby fob
+    can displace a background device.  A strong held result otherwise stays
+    until the operator presses ``r``.
+    """
     if not stable:
+        return False
+    ignore = getattr(session, "ignore_signature", None)
+    if (session.armed and ignore is not None
+            and now < getattr(session, "ignore_until", 0.0)
+            and _same_frame(signature, ignore)):
         return False
     if session.armed:
         return True
-    if session.strong:
-        return False
     if session.held_signature is None:
         return True
     if _same_frame(signature, session.held_signature):
         return False
-    return strong or (now - session.detected_at) >= REPLACE_HOLD_S
+    held = (session.latest.rssi
+            if getattr(session, "latest", None) is not None
+            and session.latest.rssi is not None else -120)
+    new = rssi if rssi is not None else -120
+    if new >= held + 3 and now - session.detected_at >= 0.4:
+        return True
+    if session.strong:
+        return False
+    if held < -80:
+        return (now - session.detected_at) >= REPLACE_HOLD_S
+    return False
 
 
 def _make_capture(session: SubGhzSession,

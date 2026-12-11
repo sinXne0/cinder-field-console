@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.59.20 — 2026-12-10
+
+### Stronger press wins
+
+- A stronger fob press replaces a background lock after a 0.4 s settle.
+- `r` clears the result and ignores that held code for 1.5 s, so the
+  background signal cannot steal the screen back before the fob is pressed.
+- A weak background result can still be replaced by a different confirmed
+  signal after the short hold.
+- Peak RSSI is stored with the locked capture and used for the strength
+  comparison.
+
 ## 0.59.19 — 2026-12-10
 
 ### Fob press takes over

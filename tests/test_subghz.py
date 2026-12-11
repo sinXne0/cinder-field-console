@@ -536,19 +536,46 @@ def test_weak_ambient_lock_can_be_replaced():
                          durations_us=_ev1527(0xABCDEF))
     ambient_sig = subghz._burst_signature(ambient)
     fob_sig = subghz._burst_signature(fob)
-    session = SimpleNamespace(armed=True, strong=False,
+    ambient.rssi = -89
+    fob.rssi = -60
+    session = SimpleNamespace(armed=True, strong=False, latest=None,
                               held_signature=None, detected_at=0.0)
     assert subghz._should_lock(session, ambient_sig, False, True, 10.0)
     session.armed = False
+    session.latest = ambient
     session.held_signature = ambient_sig
     session.detected_at = 10.0
     # The same ambient frame does not redraw the held result.
     assert not subghz._should_lock(session, ambient_sig, False, True, 11.0)
-    # A strong fob press takes over at once.
-    assert subghz._should_lock(session, fob_sig, True, True, 10.5)
-    # A weak but different fob waits for the short hold.
-    assert not subghz._should_lock(session, fob_sig, False, True, 10.5)
-    assert subghz._should_lock(session, fob_sig, False, True, 11.3)
+    # A clearly stronger fob press takes over after the settle.
+    assert not subghz._should_lock(session, fob_sig, True, True, 10.2, -60)
+    assert subghz._should_lock(session, fob_sig, True, True, 10.5, -60)
+    # A weak but different signal replaces a very weak background lock later.
+    assert not subghz._should_lock(session, fob_sig, False, True, 10.5, -90)
+    assert subghz._should_lock(session, fob_sig, False, True, 11.3, -90)
     # A strong result stays locked until the operator asks again.
     session.strong = True
-    assert not subghz._should_lock(session, fob_sig, True, True, 20.0)
+    session.latest = fob
+    assert not subghz._should_lock(session, ambient_sig, True, True, 20.0, -70)
+
+
+def test_rearm_ignores_the_weak_signal_it_cleared():
+    from types import SimpleNamespace
+
+    ambient = subghz.Capture(freq_mhz=433, bits=13, code="1037",
+                             protocol="PWM13", rssi=-89,
+                             durations_us=_ev1527(0x1037))
+    fob = subghz.Capture(freq_mhz=433, bits=24, code="ABCDEF",
+                         protocol="EV1527", rssi=-75,
+                         durations_us=_ev1527(0xABCDEF))
+    ambient_sig = subghz._burst_signature(ambient)
+    fob_sig = subghz._burst_signature(fob)
+    session = SimpleNamespace(armed=True, strong=False, latest=None,
+                              held_signature=ambient_sig,
+                              detected_at=0.0,
+                              ignore_signature=ambient_sig,
+                              ignore_until=15.0)
+    assert not subghz._should_lock(session, ambient_sig, False, True, 10.0, -89)
+    assert subghz._should_lock(session, fob_sig, False, True, 10.0, -75)
+    # The ignore window expires.
+    assert subghz._should_lock(session, ambient_sig, False, True, 16.0, -89)
