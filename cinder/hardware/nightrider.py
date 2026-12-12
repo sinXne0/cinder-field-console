@@ -310,9 +310,11 @@ class NightriderRecorder:
         mac = str(getattr(device, "address", "") or "")
         if not mac:
             return
+        name = str(getattr(device, "display", "") or "")
+        if not name or name == "<unnamed>":
+            name = f"BLE {mac[-5:]}"
         self.ble_seen.add(mac)
-        self._feed_append("BLE", str(getattr(device, "display", "") or ""), mac,
-                          getattr(device, "rssi", None), "", "")
+        self._feed_append("BLE", name, mac, getattr(device, "rssi", None), "", "")
 
     def _record_wifi(self, writer, ap, fix) -> bool:
         mac = str(getattr(ap, "bssid", "") or "")

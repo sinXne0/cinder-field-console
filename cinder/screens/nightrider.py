@@ -324,7 +324,7 @@ class NightriderScreen(Screen):
 
         # status line ----------------------------------------------------
         y = top + 116
-        error = stats.get("error") or stats.get("wifi_error") or stats.get("ble_error")
+        error = stats.get("wifi_error") or stats.get("ble_error")
         if error:
             c.text((x0, y), c.fit(str(error), x1 - x0, 7), 7, theme.RED)
         elif self._stopping:

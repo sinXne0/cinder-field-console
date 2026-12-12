@@ -167,7 +167,7 @@ class WardriveScreen(ListScreen):
 
 
 class WardriveQRCodeScreen(Screen):
-    breadcrumb = "Recon / Wardrive / QR"
+    breadcrumb = "Field / Wardrive / QR"
 
     def __init__(self, app, title: str, url: str, hint: str = ""):
         super().__init__(app)

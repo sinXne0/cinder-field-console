@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.59.26 — 2026-12-11
+
+### Nightrider polish
+
+- Unnamed BLE devices show a short MAC suffix instead of `<unnamed>`.
+- The phone/web QR breadcrumb now points at Field / Wardrive.
+- A missing phone fix no longer paints the dashboard error line red; the GPS
+  line already shows the lock/stale state.
+
 ## 0.59.25 — 2026-12-11
 
 ### Nightrider wardriving
