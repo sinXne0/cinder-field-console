@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.59.34 — 2026-12-11
+
+### Wardrive files hotfix
+
+- `f` is no longer eaten by the arrow-key alias, so the wardrive file library
+  opens on the device.
+- Per-file upload/delete remains available from the Cinder web UI as well.
+
 ## 0.59.33 — 2026-12-11
 
 ### Select and manage each wardrive

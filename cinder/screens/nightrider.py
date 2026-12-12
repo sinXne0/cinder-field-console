@@ -67,6 +67,7 @@ addresses and your location history.
 class NightriderScreen(Screen):
     title = "Nightrider"
     breadcrumb = "Field / Wardrive"
+    arrow_aliases = False
     subtitle = "Wi-Fi + BLE wardrive · phone GPS · WiGLE CSV"
 
     def __init__(self, app):

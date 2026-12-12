@@ -269,6 +269,26 @@ def test_nightrider_gps_shortcut_and_session_source(tmp_path):
         app.shutdown()
 
 
+def test_nightrider_f_key_opens_files(tmp_path):
+    from cinder.app import App
+    from cinder.hardware import wardrive
+    from cinder.input.keys import KeyEvent
+    from cinder.screens.home import HomeScreen, _make_screen
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        root = wardrive.wardrive_dir(app.paths)
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "wardrive-20260101-000000.csv").write_text("x")
+        app.replace_root(HomeScreen(app))
+        screen = _make_screen(app, "nightrider")
+        app.push(screen)
+        assert app.handle_key(KeyEvent("f")) is True
+        assert app.screen.title == "Wardrive files"
+    finally:
+        app.shutdown()
+
+
 def test_files_screen_lists_and_deletes(tmp_path):
     from cinder.app import App
     from cinder.hardware import wardrive
