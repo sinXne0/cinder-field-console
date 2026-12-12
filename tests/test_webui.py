@@ -779,7 +779,8 @@ def test_nightrider_keys_are_in_the_cinder_web_ui(tmp_path, monkeypatch):
         assert not ui.save_nightrider_gps("bogus")[0]
 
         monkeypatch.setattr(
-            wardrive, "ensure_gpsd", lambda: (True, "gpsd started"))
+            wardrive, "ensure_gpsd",
+            lambda restart=False: (True, "gpsd started"))
         ok, message = ui.start_nightrider_gpsd()
         assert ok and "gpsd" in message
 

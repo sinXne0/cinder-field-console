@@ -256,11 +256,30 @@ def gps_dongle_status() -> dict:
     }
 
 
-def ensure_gpsd() -> tuple[bool, str]:
-    """Start gpsd on the first USB GPS receiver if it is not already up."""
-    if gpsd_running():
-        return True, "gpsd is running"
+def ensure_gpsd(restart: bool = False) -> tuple[bool, str]:
+    """Start gpsd on the first USB GPS receiver.
+
+    ``restart`` stops a gpsd that is already running on another receiver
+    (for example the Cap LoRa GPS) so the plugged-in USB dongle is used.
+    """
     devices = serial_gps_devices()
+    if gpsd_running():
+        if not (restart and devices):
+            return True, "gpsd is running"
+        for command in (["systemctl", "stop", "gpsd.socket", "gpsd.service"],
+                        ["pkill", "-x", "gpsd"]):
+            try:
+                subprocess.run(command, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=8,
+                               check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        for _ in range(30):
+            if not gpsd_running():
+                break
+            time.sleep(0.1)
+        if gpsd_running():
+            return False, "gpsd is still running; stop it manually"
     if not devices:
         return False, "no USB GPS dongle found (/dev/ttyUSB* or /dev/ttyACM*)"
     if tool("gpsd") is None:

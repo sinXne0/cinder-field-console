@@ -1064,7 +1064,7 @@ class VirtualWebUI:
 
     def start_nightrider_gpsd(self) -> tuple[bool, str]:
         from .hardware import wardrive
-        ok, message = wardrive.ensure_gpsd()
+        ok, message = wardrive.ensure_gpsd(restart=True)
         if ok:
             self.save_nightrider_gps("dongle")
         return ok, message

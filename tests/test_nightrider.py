@@ -149,6 +149,7 @@ def test_gps_dongle_helpers(monkeypatch):
     from cinder.hardware import wardrive
     monkeypatch.setattr(wardrive, "serial_gps_devices", lambda: [])
     assert wardrive.ensure_gpsd()[0] is False
+    assert wardrive.ensure_gpsd(restart=True)[0] is False
     status = wardrive.gps_dongle_status()
     assert "gpsd" in status and "devices" in status
 

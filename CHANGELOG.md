@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.59.32 — 2026-12-11
+
+### Dongle handoff
+
+- `START DONGLE` now switches gpsd to the plugged-in USB receiver even when
+  gpsd was already running on another GPS (for example the Cap LoRa GPS).
+- The existing gpsd service/socket is stopped, gpsd is started on the first
+  `/dev/ttyUSB*` or `/dev/ttyACM*` receiver, and the GPS source is set to
+  Dongle.
+- No USB receiver is reported clearly; gpsd is never restarted on a guess.
+
 ## 0.59.31 — 2026-12-11
 
 ### GPS dongle support
