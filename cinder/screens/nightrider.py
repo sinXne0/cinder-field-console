@@ -178,23 +178,30 @@ class NightriderScreen(Screen):
 
     def _upload(self) -> None:
         self.app.require_active(
-            "", "Upload the latest Nightrider CSV to api.wigle.net. This sends "
-                "SSID/BSSID/BLE/GPS observations using the saved API key.",
+            "", "Upload the latest Nightrider CSV to WiGLE and WDGWars using "
+                "the API keys saved in the Nightrider web page. This sends "
+                "SSID/BSSID/BLE/GPS observations to both services.",
             self._do_upload)
 
     def _do_upload(self) -> None:
         def work(job):
-            ok, message = wardrive.upload(self.app.paths,
-                                          wardrive.latest_file(self.app.paths),
-                                          job)
-            job.log(("+ " if ok else "!") + message)
+            ok, message = wardrive.upload_both(
+                self.app.paths, wardrive.latest_file(self.app.paths), job)
             job.progress(1.0, "done")
-            return ok
+            return ok, message
 
-        self.start("WiGLE upload", work,
-                   on_done=lambda ok: self.app.toast(
-                       "WiGLE upload accepted" if ok else "WiGLE upload failed"),
-                   timeout=220)
+        def done(job):
+            if job.error:
+                self.app.toast("upload failed: " + job.error[:40])
+                return
+            result = job.result or (False, "")
+            ok, message = result if isinstance(result, tuple) else (bool(result), "")
+            parts = [line.split(" — ", 1)[0]
+                     for line in str(message).splitlines() if line.strip()]
+            summary = " · ".join(parts) or ("upload OK" if ok else "upload failed")
+            self.app.toast(summary[:64])
+
+        self.app.start_job("Nightrider upload", work, timeout=220, on_done=done)
 
     def _files(self) -> None:
         rows = wardrive.files(self.app.paths)

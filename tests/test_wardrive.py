@@ -67,3 +67,65 @@ def test_wardrive_screens_construct(tmp_path):
         app.pop()
     finally:
         app.shutdown()
+
+
+def test_wdgwars_key_round_trip(tmp_path):
+    paths = SimpleNamespace(data=tmp_path)
+    key = "a" * 64
+    target = wardrive.save_wdgwars_key(paths, key)
+    assert target.exists()
+    assert (target.stat().st_mode & 0o777) == 0o600
+    assert wardrive.load_wdgwars_key(paths) == key
+
+
+def test_wdgwars_upload_requires_a_key(tmp_path):
+    paths = SimpleNamespace(data=tmp_path)
+    ok, message = wardrive.upload_wdgwars(paths)
+    assert not ok
+    assert "key not set" in message.lower()
+
+
+def test_wdgwars_rejects_a_short_key(tmp_path):
+    paths = SimpleNamespace(data=tmp_path)
+    wardrive.save_wdgwars_key(paths, "abc")
+    ok, message = wardrive.upload_wdgwars(paths)
+    assert not ok
+    assert "64 hex" in message
+
+
+def test_wifi_only_csv_filters_ble_rows(tmp_path):
+    csv_path = tmp_path / "mixed.csv"
+    csv_path.write_text(
+        "WigleWifi-1.6,appRelease=test\n"
+        "MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,CurrentLatitude,"
+        "CurrentLongitude,AltitudeMeters,AccuracyMeters,RCOIs,MfgrId,Type\n"
+        "02:11:22:33:44:55,LAB,[ESS],2026-01-01 00:00:00,6,2437,-42,"
+        "40.0,-75.0,0,5,,,WIFI\n"
+        "AA:BB:CC:DD:EE:FF,Watch,,2026-01-01 00:00:00,,,-55,"
+        "40.0,-75.0,0,5,,,BLE\n", encoding="utf-8")
+    filtered, temporary = wardrive._wifi_only_csv(csv_path)
+    assert temporary and filtered is not None
+    text = filtered.read_text()
+    assert ",WIFI" in text and ",BLE" not in text
+    filtered.unlink()
+
+
+def test_upload_both_tries_both_services(monkeypatch, tmp_path):
+    paths = SimpleNamespace(data=tmp_path)
+    calls = []
+
+    def wigle(_paths, _csv, _job=None):
+        calls.append("wigle")
+        return True, "wigle accepted"
+
+    def wdg(_paths, _csv, _job=None):
+        calls.append("wdg")
+        return False, "wdg rejected"
+
+    monkeypatch.setattr(wardrive, "upload", wigle)
+    monkeypatch.setattr(wardrive, "upload_wdgwars", wdg)
+    ok, summary = wardrive.upload_both(paths, None)
+    assert calls == ["wigle", "wdg"]
+    assert ok
+    assert "WiGLE: OK" in summary
+    assert "WDGWars: FAIL" in summary

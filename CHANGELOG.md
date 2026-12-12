@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.59.27 — 2026-12-11
+
+### GPS upload fix + WiGLE/WDGWars keys
+
+- Phone GPS updates now use a GET request with an image-beacon fallback
+  instead of a JSON POST, fixing `SEND FAILED` on stricter mobile browsers.
+  Errors now include the actual HTTP status.
+- The Nightrider web page stores both WiGLE API name/token and a 64-hex
+  WDGWars API key; the WDGWars key is written mode 600 and never shown back.
+- `Upload to WiGLE + WDGWars` is available on the web dashboard and from the
+  device with `u`.
+- WDGWars uses `https://wdgwars.pl/api/upload-csv` with `X-API-Key` and a
+  Wi-Fi-only copy of the CSV (BLE rows are filtered out); WiGLE keeps the full
+  mixed CSV.
+- Each upload reports its own result, so one service failing does not hide the
+  other.
+
 ## 0.59.26 — 2026-12-11
 
 ### Nightrider polish

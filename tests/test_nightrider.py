@@ -135,6 +135,20 @@ def test_nightrider_screen_and_pages(tmp_path):
         gps_page = wardrive._gps_page(web)
         assert "Nightrider" in keys_page
         assert "FIELD-LAB" in keys_page
+        assert "WDGWars" in keys_page
+        assert "Upload to WiGLE + WDGWars" in keys_page
         assert "START GPS" in gps_page
     finally:
         app.shutdown()
+
+
+def test_gps_query_parser():
+    lat, lon, acc, alt, manual = wardrive._gps_values({
+        "lat": ["40.1"], "lon": ["-75.2"], "accuracy": ["6"],
+        "altitude": ["12"], "manual": ["1"],
+    })
+    assert (lat, lon, acc, alt, manual) == (40.1, -75.2, 6.0, 12.0, True)
+    lat, lon, acc, alt, manual = wardrive._gps_values({
+        "lat": ["40"], "lon": ["-75"],
+    })
+    assert (acc, alt, manual) == (0.0, 0.0, False)

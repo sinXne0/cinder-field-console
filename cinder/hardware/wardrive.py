@@ -12,9 +12,11 @@ import datetime as dt
 import html
 import json
 import os
+import re
 import secrets
 import socket
 import ssl
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -25,6 +27,7 @@ from pathlib import Path
 from .capability import run, tool
 
 WIGLE_URL = "https://api.wigle.net/api/v2/file/upload"
+WDGWARS_URL = "https://wdgwars.pl/api/upload-csv"
 CSV_HEADER = ("MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,"
               "CurrentLatitude,CurrentLongitude,AltitudeMeters,"
               "AccuracyMeters,RCOIs,MfgrId,Type")
@@ -193,6 +196,31 @@ def save_credentials(paths, name: str, token: str, donate: bool = False) -> Path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps({"name": name, "token": token,
                                   "donate": bool(donate)}, indent=2) + "\n",
+                      encoding="utf-8")
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    return target
+
+
+def wdgwars_credentials_path(paths) -> Path:
+    return wardrive_dir(paths) / "wdgwars.json"
+
+
+def load_wdgwars_key(paths) -> str:
+    try:
+        raw = json.loads(wdgwars_credentials_path(paths).read_text(
+            encoding="utf-8"))
+        return str(raw.get("key") or "").strip() if isinstance(raw, dict) else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def save_wdgwars_key(paths, key: str) -> Path:
+    target = wdgwars_credentials_path(paths)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"key": str(key).strip()}, indent=2) + "\n",
                       encoding="utf-8")
     try:
         os.chmod(target, 0o600)
@@ -386,6 +414,105 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
     return False, str(data.get("message") or data)
 
 
+def _wifi_only_csv(path: Path) -> tuple[Path | None, bool]:
+    """Return (file, temporary) containing only WIFI rows for WDGWars.
+
+    WDGWars rejects BLE-only files; a mixed WiGLE CSV is reduced to its Wi-Fi
+    rows in a private temporary file.  The caller deletes it when temporary.
+    """
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None, False
+    body = lines[2:] if len(lines) > 2 else []
+    has_wifi = any(line.endswith(",WIFI") for line in body)
+    has_ble = any(line.endswith(",BLE") for line in body)
+    if not has_wifi:
+        return None, False
+    if not has_ble:
+        return path, False
+    fd, name = tempfile.mkstemp(prefix="wdgwars-", suffix=".csv",
+                                dir=str(path.parent))
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            for index, line in enumerate(lines):
+                if index < 2 or line.endswith(",WIFI"):
+                    handle.write(line + "\n")
+        try:
+            os.chmod(temp, 0o600)
+        except OSError:
+            pass
+        return temp, True
+    except OSError:
+        try:
+            temp.unlink()
+        except OSError:
+            pass
+        return None, False
+
+
+def upload_wdgwars(paths, csv_path: Path | None = None,
+                   job=None) -> tuple[bool, str]:
+    key = load_wdgwars_key(paths)
+    if not key:
+        return False, "WDGWars API key not set (open the web UI)"
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", key):
+        return False, "WDGWars key must be 64 hex characters"
+    target = csv_path or latest_file(paths)
+    if target is None or not target.exists():
+        return False, "no wardrive CSV to upload"
+    wifi_csv, temporary = _wifi_only_csv(target)
+    if wifi_csv is None:
+        return False, "WDGWars needs a CSV with Wi-Fi rows"
+    if tool("curl") is None:
+        if temporary:
+            wifi_csv.unlink(missing_ok=True)
+        return False, "curl is not installed"
+    if job:
+        job.log(f"$ upload wdgwars {wifi_csv.name} "
+                f"({wifi_csv.stat().st_size} bytes)")
+    argv = ["curl", "-sS", "--max-time", "180",
+            "-H", f"X-API-Key: {key}",
+            "-F", f"file=@{wifi_csv};type=text/csv",
+            WDGWARS_URL]
+    try:
+        rc, out, err = run(argv, timeout=190)
+        text = (out or err).strip()
+        if job and text:
+            job.log(text[:4000])
+        if rc != 0:
+            return False, text or f"curl exited {rc}"
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return False, text or "invalid WDGWars response"
+        if data.get("ok") is True:
+            return True, str(data.get("message") or "upload accepted")
+        return False, str(data.get("message") or data.get("error") or data)
+    finally:
+        if temporary:
+            wifi_csv.unlink(missing_ok=True)
+
+
+def upload_both(paths, csv_path: Path | None = None,
+                job=None) -> tuple[bool, str]:
+    """Upload to WiGLE and WDGWars, reporting each result separately."""
+    results = []
+    for name, fn in (("WiGLE", upload), ("WDGWars", upload_wdgwars)):
+        try:
+            ok, message = fn(paths, csv_path, job)
+        except Exception as exc:
+            ok, message = False, str(exc)
+        results.append((name, ok, message))
+        if job:
+            job.log(f"{'+' if ok else '!'}{name}: {message}")
+    summary = "\n".join(
+        f"{name}: {'OK' if ok else 'FAIL'} — {message}"
+        for name, ok, message in results)
+    return any(ok for _name, ok, _message in results), summary
+
+
 # ---------------------------------------------------------------------------
 # local web UI and phone GPS
 
@@ -505,6 +632,15 @@ class WardriveWeb:
         }
 
 
+def _gps_values(query: dict) -> tuple[float, float, float, float, bool]:
+    lat = float(query["lat"][0])
+    lon = float(query["lon"][0])
+    accuracy = float(query.get("acc", query.get("accuracy", ["0"]))[0] or 0)
+    altitude = float(query.get("alt", query.get("altitude", ["0"]))[0] or 0)
+    manual = str(query.get("manual", ["0"])[0]).lower() in ("1", "true", "yes")
+    return lat, lon, accuracy, altitude, manual
+
+
 def _handler_for(web: WardriveWeb):
     class Handler(BaseHTTPRequestHandler):
         server_version = "CinderWardrive/1.0"
@@ -534,7 +670,35 @@ def _handler_for(web: WardriveWeb):
             if not self._token_ok():
                 self._send(403, "<h1>token required</h1>")
                 return
+            if path == "/gps/update":
+                query = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query)
+                try:
+                    lat, lon, accuracy, altitude, manual = _gps_values(query)
+                    web.gps.phone_update(lat, lon, accuracy, altitude,
+                                         manual=manual)
+                except (KeyError, IndexError, TypeError, ValueError):
+                    self._send(400, '{"ok":false}', "application/json")
+                    return
+                if query.get("beacon"):
+                    self.send_response(204)
+                    self.end_headers()
+                    return
+                self._send(200, '{"ok":true}', "application/json")
+                return
             if path == "/gps":
+                query = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query)
+                if "lat" in query and "lon" in query:
+                    try:
+                        lat, lon, accuracy, altitude, manual = _gps_values(query)
+                        web.gps.phone_update(lat, lon, accuracy, altitude,
+                                             manual=manual)
+                    except (KeyError, IndexError, TypeError, ValueError):
+                        self._send(400, "bad coordinates", "text/plain")
+                        return
+                    self._send(200, "OK", "text/plain")
+                    return
                 self._send(200, _gps_page(web))
             elif path == "/status":
                 self._send(200, json.dumps(web.status()), "application/json")
@@ -563,15 +727,19 @@ def _handler_for(web: WardriveWeb):
                 form = urllib.parse.parse_qs(body.decode("utf-8", "replace"))
                 name = form.get("name", [""])[0].strip()
                 token = form.get("token", [""])[0].strip()
+                wdgwars = form.get("wdgwars_key", [""])[0].strip()
                 donate = form.get("donate", [""])[0] in ("on", "1", "yes")
-                save_credentials(web.paths, name, token, donate)
+                if name or token:
+                    save_credentials(web.paths, name, token, donate)
+                if wdgwars:
+                    save_wdgwars_key(web.paths, wdgwars)
                 self.send_response(303)
                 self.send_header("Location", web.base("/"))
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
             if path == "/upload":
-                ok, message = upload(web.paths, latest_file(web.paths))
+                ok, message = upload_both(web.paths, latest_file(web.paths))
                 self._send(200, _result_page(ok, message))
                 return
             self._send(404, "not found")
@@ -640,6 +808,7 @@ def _keys_page(web: WardriveWeb) -> str:
     gps_text = html.escape(str(stats.get("gps") or web.gps.status()))
     feed = _feed_html(stats.get("feed", []))
     filename = html.escape(str(stats.get("file") or last))
+    wdgwars_set = bool(load_wdgwars_key(web.paths))
     body = f"""
 <div class='grid'>
  <div class='stat'><span>Wi-Fi</span><b id='wifi'>{wifi_count}</b></div>
@@ -655,16 +824,19 @@ def _keys_page(web: WardriveWeb) -> str:
 <tbody id='feed'>{feed}</tbody></table>
 <p class='muted'>Phone GPS: <a href='/gps?token={web.token}'>open the GPS page</a>.
 Keep it in the foreground while driving.</p>
-<h2>WiGLE keys</h2>
+<h2>Upload keys</h2>
 <form method='post' action='/keys?token={web.token}'>
-<label>API name</label><input name='name' value='{html.escape(str(creds.get("name", "")))}'>
-<label>API token</label><input name='token' type='password'
+<label>WiGLE API name</label><input name='name' value='{html.escape(str(creds.get("name", "")))}'>
+<label>WiGLE API token</label><input name='token' type='password'
  value='{html.escape(str(creds.get("token", "")))}'>
+<label>WDGWars API key {("<span class='ok'>SET</span>" if wdgwars_set else "<span class='warn'>not set</span>")} (64 hex; leave blank to keep)</label>
+<input name='wdgwars_key' type='password' autocomplete='off'
+ placeholder='{'saved — leave blank' if wdgwars_set else '64 hex key'}'>
 <label><input type='checkbox' name='donate' value='on'
  {'checked' if creds.get('donate') else ''}> donate data (public WiGLE)</label>
 <button>Save keys</button></form>
 <p>Latest file: <code>{html.escape(last)}</code></p>
-<form method='post' action='/upload?token={web.token}'><button>Upload latest</button></form>
+<form method='post' action='/upload?token={web.token}'><button>Upload to WiGLE + WDGWars</button></form>
 <script>
 const TOKEN='{web.token}';
 function esc(value){{return String(value??'').replace(/[&<>"']/g,
@@ -712,22 +884,34 @@ function status(text, cls){{
  const el=document.getElementById('live');
  if(el){{el.textContent=text;el.className='chip '+(cls||'');}}
 }}
+function gpsQuery(lat,lon,acc,alt,manual){{
+ return new URLSearchParams({{token:TOKEN,lat:lat,lon:lon,
+  accuracy:acc||0,altitude:alt||0,manual:manual?'1':'0'}}).toString();
+}}
 function post(lat,lon,acc,alt,manual){{
- return fetch('/gps/update?token='+encodeURIComponent(TOKEN),{{
-  method:'POST',headers:{{'Content-Type':'application/json'}},
-  body:JSON.stringify({{lat:lat,lon:lon,accuracy:acc||0,altitude:alt||0,manual:!!manual}})
- }}).then(r=>r.json()).then(d=>{{
-  if(!d.ok) throw new Error('send failed');
+ const qs=gpsQuery(lat,lon,acc,alt,manual);
+ return fetch('/gps/update?'+qs,{{cache:'no-store'}}).then(async r=>{{
+  const text=await r.text();
+  let data={{}}; try{{data=JSON.parse(text);}}catch(e){{}}
+  if(!r.ok || data.ok===false){{
+   throw new Error((r.status||'')+' '+(data.error||text.slice(0,60)));
+  }}
   document.getElementById('coords').textContent=
    lat.toFixed(6)+', '+lon.toFixed(6)+' ±'+Math.round(acc||0)+'m';
  }});
+}}
+function beacon(lat,lon,acc,alt,manual){{
+ const img=new Image();
+ img.src='/gps/update?'+gpsQuery(lat,lon,acc,alt,manual)+
+  '&beacon=1&r='+Math.random();
 }}
 function sendPos(p){{
  const c=p.coords;
  status('SENDING','live');
  post(c.latitude,c.longitude,c.accuracy,c.altitude,false)
   .then(()=>status('LOCKED','live'))
-  .catch(e=>status('SEND FAILED','bad'));
+  .catch(e=>{{ beacon(c.latitude,c.longitude,c.accuracy,c.altitude,false);
+            status('SENT · '+e.message,'warn'); }});
 }}
 function start(){{
  if(!navigator.geolocation){{status('NO GEOLOCATION','bad');return;}}
@@ -750,15 +934,16 @@ document.getElementById('send').onclick=function(){{
  const lon=parseFloat(document.getElementById('mlon').value);
  if(!isFinite(lat)||!isFinite(lon)){{status('BAD COORDS','bad');return;}}
  post(lat,lon,0,0,true).then(()=>status('MANUAL','warn'))
-  .catch(()=>status('SEND FAILED','bad'));
+  .catch(e=>status('SEND FAILED · '+e.message,'bad'));
 }};
 </script>""")
 
 
 def _result_page(ok: bool, message: str) -> str:
-    return _html("CINDER WiGLE upload",
+    lines = "<br>".join(html.escape(line) for line in message.splitlines())
+    return _html("CINDER upload",
                  f"<p><strong>{'OK' if ok else 'FAILED'}</strong></p>"
-                 f"<p><code>{html.escape(message)}</code></p>"
+                 f"<p><code>{lines}</code></p>"
                  f"<p><a style='color:#3ee0c2' href='/'>Back</a></p>")
 
 
