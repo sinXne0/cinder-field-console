@@ -119,6 +119,40 @@ def test_gps_page_keeps_watch_alive(tmp_path):
     assert "NO UPDATES" in page
 
 
+def test_gps_source_policy(monkeypatch):
+    from cinder.hardware import wardrive
+
+    def dongle_fix():
+        return wardrive.GpsFix(41.0, -76.0, 10.0, 4.0, "gpsd")
+
+    monkeypatch.setattr(wardrive, "_gpsd_fix", dongle_fix)
+    gps = wardrive.GpsReader(max_age=0.1, source="phone")
+    gps.phone_update(40.0, -75.0, 5.0)
+    assert gps.fix().source == "phone"
+    time.sleep(0.2)
+    assert gps.fix() is None  # phone-only never falls back to gpsd
+
+    gps = wardrive.GpsReader(max_age=30.0, source="dongle")
+    gps.phone_update(40.0, -75.0, 5.0)
+    assert gps.fix().source == "gpsd"
+    assert gps.fresh()
+    assert "dongle" in gps.status()
+
+    gps = wardrive.GpsReader(max_age=0.1, source="auto")
+    gps.phone_update(40.0, -75.0, 5.0)
+    assert gps.fix().source == "phone"
+    time.sleep(0.2)
+    assert gps.fix().source == "gpsd"
+
+
+def test_gps_dongle_helpers(monkeypatch):
+    from cinder.hardware import wardrive
+    monkeypatch.setattr(wardrive, "serial_gps_devices", lambda: [])
+    assert wardrive.ensure_gpsd()[0] is False
+    status = wardrive.gps_dongle_status()
+    assert "gpsd" in status and "devices" in status
+
+
 def test_gps_staleness_and_manual_fix():
     gps = wardrive.GpsReader(max_age=0.1)
     gps.phone_update(40.0, -75.0, 5.0)
@@ -210,3 +244,25 @@ def test_gps_query_parser():
         "lat": ["40"], "lon": ["-75"],
     })
     assert (acc, alt, manual) == (0.0, 0.0, False)
+
+
+def test_nightrider_gps_shortcut_and_session_source(tmp_path):
+    from cinder.app import App
+    from cinder.input.keys import KeyEvent
+    from cinder.screens.home import HomeScreen
+    from cinder.screens.nightrider import NightriderScreen
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.replace_root(HomeScreen(app))
+        screen = NightriderScreen(app)
+        app.push(screen)
+        before = app.settings.gps_source
+        assert screen.on_key(KeyEvent("g")) is True
+        assert app.settings.gps_source != before
+        session = nightrider.NightriderSession(
+            _paths(tmp_path / "data"), wifi_iface="wlan0", gps_source="dongle")
+        assert session.status()["gps_source"] == "dongle"
+        session.stop()
+    finally:
+        app.shutdown()

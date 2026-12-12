@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.59.31 — 2026-12-11
+
+### GPS dongle support
+
+- Nightrider GPS source is now selectable: **Auto** (phone first, then dongle),
+  **Phone only**, or **GPS dongle** (gpsd).
+- The Cinder web UI → Nightrider keys panel has the GPS source selector,
+  dongle/gpsd status, and a **Start dongle** action that starts gpsd on the
+  first `/dev/ttyUSB*` or `/dev/ttyACM*` receiver.
+- The native Nightrider screen shows the active source; `g` cycles
+  Auto → Phone → Dongle.
+- The choice is saved in Settings and applied immediately to a running
+  Nightrider session.
+- Phone-only ignores gpsd; dongle-only ignores phone fixes; Auto falls back
+  from a stale phone fix to the dongle.
+
 ## 0.59.30 — 2026-12-11
 
 ### Moving wardrive GPS

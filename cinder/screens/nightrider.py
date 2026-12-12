@@ -23,10 +23,18 @@ HTTPS page and a WiGLE CSV.
 
 Press q and scan the QR code.
 Tap START GPS, allow location and
-keep the page open. A stale or
-backgrounded tab is ignored, so
-observations are never tagged with
-an old position.
+keep the page open and awake. A
+stale or backgrounded tab is
+ignored, so observations are never
+tagged with an old position.
+
+## GPS source
+
+Press g to cycle Auto / Phone /
+Dongle. Auto uses the phone while
+fresh, then gpsd. Dongle uses gpsd
+on a USB receiver (start gpsd from
+the Cinder web UI if needed).
 
 ## Web UI and keys
 
@@ -107,6 +115,9 @@ class NightriderScreen(Screen):
         if key == "f":
             self._files()
             return True
+        if key == "g":
+            self._cycle_gps()
+            return True
         if key in ("h", "?"):
             self.app.push(TextScreen(self.app, "Nightrider help", _HELP,
                                      "Field / Nightrider / Help"))
@@ -129,7 +140,9 @@ class NightriderScreen(Screen):
             self._start, confirm_label="Start")
 
     def _start(self) -> None:
-        self.session = nightrider.NightriderSession(self.app.paths)
+        self.session = nightrider.NightriderSession(
+            self.app.paths,
+            gps_source=getattr(self.app.settings, "gps_source", "auto"))
         self._stopping = False
         if not self.session.start():
             self.app.toast(f"nightrider failed: {self.session.error}")
@@ -159,6 +172,24 @@ class NightriderScreen(Screen):
             self.app.invalidate()
 
         self.app.start_job("Nightrider stop", work, timeout=20, on_done=done)
+
+    def _cycle_gps(self) -> None:
+        from ..config import save_settings
+        order = ("auto", "phone", "dongle")
+        current = getattr(self.app.settings, "gps_source", "auto")
+        try:
+            value = order[(order.index(current) + 1) % len(order)]
+        except ValueError:
+            value = "auto"
+        self.app.settings.gps_source = value
+        try:
+            save_settings(self.app.paths, self.app.settings)
+        except OSError:
+            pass
+        if self.session is not None:
+            self.session.set_gps_source(value)
+        self.app.toast(f"GPS source: {value}")
+        self.app.invalidate()
 
     def _qr(self) -> None:
         web = getattr(self.session, "web", None)
@@ -247,6 +278,7 @@ class NightriderScreen(Screen):
             label, colour = "READY", theme.AMBER
         self._pill(c, x1, top + 1, label, colour)
 
+        source = getattr(self.app.settings, "gps_source", "auto")
         gps_text = "press q for phone GPS"
         gps_colour = theme.TEXT_FAINT
         if session is not None:
@@ -261,7 +293,7 @@ class NightriderScreen(Screen):
                 gps_text = "NO FIX · press q"
                 gps_colour = theme.RED if running else theme.TEXT_FAINT
         c.text((x0, top + 17), "GPS", 7, theme.TEXT_FAINT, bold=True)
-        c.text((x0 + 24, top + 16), gps_text, 8, gps_colour)
+        c.text((x0 + 24, top + 16), f"{gps_text} · {source}", 8, gps_colour)
         if web is not None:
             url = web.base("/").split("?", 1)[0].rstrip("/")
             c.text((x1, top + 16), c.fit(url, 120, 7), 7, theme.TEXT_FAINT,
@@ -346,7 +378,7 @@ class NightriderScreen(Screen):
         else:
             c.text((x0, y), "s start · q phone QR · w web dashboard", 7,
                    theme.TEXT_FAINT)
-        c.text((x1, y), "u upload · f files", 7, theme.TEXT_FAINT, anchor="ra")
+        c.text((x1, y), "u upload · g GPS", 7, theme.TEXT_FAINT, anchor="ra")
         draw_bottom_bar(c, self)
 
     @staticmethod

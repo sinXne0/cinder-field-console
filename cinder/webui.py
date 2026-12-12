@@ -546,7 +546,7 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(403, {"ok": False, "error": "cross-origin request"})
         content_type = self.headers.get("Content-Type", "")
         if path in ("/api/login", "/api/key", "/api/terminal/input",
-                    "/api/nightrider/keys") and                 "application/json" not in content_type.lower():
+                    "/api/nightrider/keys", "/api/nightrider/gps") and                 "application/json" not in content_type.lower():
             self._discard(length)
             return self._json(415, {"ok": False, "error": "json content-type required"})
         if path == "/api/subghz/upload" and                 "application/octet-stream" not in content_type.lower():
@@ -581,6 +581,24 @@ class WebHandler(BaseHTTPRequestHandler):
             self._discard(length)
             ok, message = self.server.ui.start_nightrider_upload()
             return self._json(200 if ok else 409,
+                              {"ok": ok, "message": message})
+        if path == "/api/nightrider/gps":
+            if length <= 0 or length > MAX_BODY:
+                self.close_connection = True
+                return self._json(400, {"ok": False, "error": "bad body"})
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("body must be an object")
+            except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                return self._json(400, {"ok": False, "error": str(exc)})
+            ok, message = self.server.ui.save_nightrider_gps(payload.get("source"))
+            return self._json(200 if ok else 400,
+                              {"ok": ok, "message": message})
+        if path == "/api/nightrider/gps/start":
+            self._discard(length)
+            ok, message = self.server.ui.start_nightrider_gpsd()
+            return self._json(200 if ok else 400,
                               {"ok": ok, "message": message})
         # Drain the body on routes that do not consume it so the HTTP/1.1
         # connection stays in sync.
@@ -1001,6 +1019,9 @@ class VirtualWebUI:
                 "url": web.base("/"),
                 "gps_url": web.gps_url(),
             } if web is not None else {}),
+            "gps_source": live.get(
+                "gps_source", getattr(self.app.settings, "gps_source", "auto")),
+            "dongle": live.get("dongle") or wardrive.gps_dongle_status(),
             "upload": upload,
         }
 
@@ -1025,6 +1046,28 @@ class VirtualWebUI:
         if wdg:
             wardrive.save_wdgwars_key(self.paths, wdg)
         return True, "keys saved"
+
+    def save_nightrider_gps(self, source) -> tuple[bool, str]:
+        from .config import save_settings
+        value = str(source or "").strip().lower()
+        if value not in ("auto", "phone", "dongle"):
+            return False, "GPS source must be auto, phone or dongle"
+        self.app.settings.gps_source = value
+        try:
+            save_settings(self.paths, self.app.settings)
+        except OSError as exc:
+            return False, str(exc)
+        session = getattr(self.app, "nightrider_session", None)
+        if session is not None:
+            session.set_gps_source(value)
+        return True, f"GPS source: {value}"
+
+    def start_nightrider_gpsd(self) -> tuple[bool, str]:
+        from .hardware import wardrive
+        ok, message = wardrive.ensure_gpsd()
+        if ok:
+            self.save_nightrider_gps("dongle")
+        return ok, message
 
     def start_nightrider_upload(self) -> tuple[bool, str]:
         from .hardware import wardrive
@@ -1489,7 +1532,12 @@ main{
   border:1px solid var(--line);background:#080d0f;color:var(--text);
   padding:0 9px;font:12px ui-monospace,monospace;outline:none;
 }
-.field input:focus{border-color:var(--accent)}
+.field input:focus,.field select:focus{border-color:var(--accent)}
+.field select{
+  width:100%;box-sizing:border-box;min-height:32px;margin-top:3px;border-radius:5px;
+  border:1px solid var(--line);background:#080d0f;color:var(--text);
+  padding:0 9px;font:12px ui-monospace,monospace;outline:none;
+}
 #nrResult{white-space:pre-line}
 #flash{
   position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(10px);
@@ -1628,10 +1676,20 @@ main{
         type="password" autocomplete="off" placeholder="leave blank to keep"></label>
       <label class="field">WDGWars API key (64 hex)<input id="nrWdgKey"
         type="password" autocomplete="off" placeholder="leave blank to keep"></label>
+      <label class="field">GPS source<select id="nrGpsSource">
+        <option value="auto">Auto — phone, then dongle</option>
+        <option value="phone">Phone GPS only</option>
+        <option value="dongle">GPS dongle (gpsd)</option>
+      </select></label>
       <div class="row">
         <button class="act" id="nrSave" type="button">SAVE KEYS</button>
         <button class="act" id="nrUpload" type="button">UPLOAD BOTH</button>
       </div>
+      <div class="row">
+        <button class="act" id="nrGpsSave" type="button">SAVE GPS</button>
+        <button class="act" id="nrGpsStart" type="button">START DONGLE</button>
+      </div>
+      <p class="note" id="nrGpsStatus"></p>
       <p class="note" id="nrResult"></p>
       <p class="note" id="nrLink"></p>
     </section>
@@ -2193,6 +2251,8 @@ const nrWdg = document.getElementById('nrWdgKey');
 const nrStatus = document.getElementById('nrStatus');
 const nrResult = document.getElementById('nrResult');
 const nrLink = document.getElementById('nrLink');
+const nrGpsSource = document.getElementById('nrGpsSource');
+const nrGpsStatus = document.getElementById('nrGpsStatus');
 
 async function nrRefresh(){
   try {
@@ -2213,6 +2273,16 @@ async function nrRefresh(){
     }
     if (nrWdg) {
       nrWdg.placeholder = wdg.set ? 'saved — leave blank to keep' : '64 hex key';
+    }
+    if (nrGpsSource && document.activeElement !== nrGpsSource) {
+      nrGpsSource.value = data.gps_source || 'auto';
+    }
+    if (nrGpsStatus) {
+      const dongle = data.dongle || {};
+      const devices = dongle.devices || [];
+      nrGpsStatus.textContent = 'Dongle: ' +
+        (dongle.gpsd ? 'gpsd running' : 'gpsd stopped') + ' · ' +
+        (devices.length ? devices.join(', ') : 'no USB GPS device');
     }
     const bits = ['WiGLE ' + (wigle.set ? 'SET' : 'not set'),
                   'WDGWars ' + (wdg.set ? 'SET' : 'not set')];
@@ -2274,6 +2344,33 @@ async function nrSave(){
   } catch (_) { flash('link down', true); }
 }
 
+async function nrGpsSave(){
+  try {
+    const response = await post('/api/nightrider/gps',
+      {source: nrGpsSource ? nrGpsSource.value : 'auto'});
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      flash(data.error || data.message || 'GPS source failed', true); return;
+    }
+    flash(data.message || 'GPS source saved');
+    nrRefresh();
+  } catch (_) { flash('link down', true); }
+}
+
+async function nrGpsStart(){
+  try {
+    const response = await post('/api/nightrider/gps/start', {});
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      flash(data.error || data.message || 'dongle start failed', true); return;
+    }
+    flash(data.message || 'gpsd started');
+    nrRefresh();
+  } catch (_) { flash('link down', true); }
+}
+
 async function nrUpload(){
   if (!confirm('Upload the latest Nightrider CSV to WiGLE and WDGWars?')) return;
   try {
@@ -2293,6 +2390,12 @@ if (document.getElementById('nrSave')) {
 }
 if (document.getElementById('nrUpload')) {
   document.getElementById('nrUpload').addEventListener('click', nrUpload);
+}
+if (document.getElementById('nrGpsSave')) {
+  document.getElementById('nrGpsSave').addEventListener('click', nrGpsSave);
+}
+if (document.getElementById('nrGpsStart')) {
+  document.getElementById('nrGpsStart').addEventListener('click', nrGpsStart);
 }
 
 function boot(){

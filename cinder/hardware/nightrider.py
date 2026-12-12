@@ -407,15 +407,19 @@ class NightriderRecorder:
 class NightriderSession:
     """Owns Wi-Fi, BLE, GPS and the phone-facing web UI for one drive."""
 
-    def __init__(self, paths, wifi_iface: str | None = None):
+    def __init__(self, paths, wifi_iface: str | None = None,
+                 gps_source: str = "auto"):
         self.paths = paths
-        self.gps = wardrive.GpsReader(max_age=30.0)
+        self.gps = wardrive.GpsReader(max_age=30.0, source=gps_source)
         self.wifi = WifiSource(wifi_iface)
         self.ble = BleSource()
         self.recorder = NightriderRecorder(paths, self.wifi, self.ble, self.gps)
         self.web: wardrive.WardriveWeb | None = None
         self.error = ""
         self.started_at = 0.0
+
+    def set_gps_source(self, source: str) -> None:
+        self.gps.set_source(source)
 
     @property
     def running(self) -> bool:
@@ -455,6 +459,8 @@ class NightriderSession:
             "wifi_error": self.wifi.error,
             "ble_error": self.ble.error,
             "web": web,
+            "gps_source": self.gps.source,
+            "dongle": wardrive.gps_dongle_status(),
             "error": self.error or base.get("error", ""),
             "running": self.recorder.running,
         })

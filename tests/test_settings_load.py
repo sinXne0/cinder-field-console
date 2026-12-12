@@ -41,3 +41,11 @@ def test_bad_types_are_coerced_to_safe_defaults(tmp_path):
     assert settings.scope_allow == Settings().scope_allow
     assert settings.display_invert is True
     assert settings.payload_memory_mb == 2048
+
+
+def test_gps_source_is_validated(tmp_path):
+    paths = _paths(tmp_path)
+    paths.settings.write_text(json.dumps({"gps_source": "satellite"}))
+    assert load_settings(paths).gps_source == "auto"
+    paths.settings.write_text(json.dumps({"gps_source": "dongle"}))
+    assert load_settings(paths).gps_source == "dongle"

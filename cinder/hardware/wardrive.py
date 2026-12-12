@@ -16,6 +16,7 @@ import re
 import secrets
 import socket
 import ssl
+import subprocess
 import tempfile
 import threading
 import time
@@ -94,28 +95,54 @@ def _gpsd_fix(timeout: float = 1.2) -> GpsFix | None:
 
 
 class GpsReader:
-    """Phone/gpsd fixes with explicit staleness protection.
+    """Phone/gpsd/dongle fixes with explicit source and staleness policy.
 
-    A backgrounded phone tab silently stops sending fixes.  Treating an old
-    position as current would stamp new observations with a place we have
-    already left, so rows are only written while a fix is fresh.
+    ``source`` is ``auto`` (phone first, then gpsd), ``phone`` (QR page only),
+    or ``dongle`` (gpsd on a USB GPS).  Old fixes are never used for captures.
     """
 
-    def __init__(self, max_age: float = 30.0) -> None:
+    SOURCES = ("auto", "phone", "dongle")
+
+    def __init__(self, max_age: float = 30.0, source: str = "auto") -> None:
         self._lock = threading.Lock()
         self._phone: GpsFix | None = None
         self._last: GpsFix | None = None
+        self._last_fix: GpsFix | None = None
         self._manual = False
+        self._last_manual = False
         self.max_age = max(0.1, float(max_age))
+        self.source = self.normalize_source(source)
         self.last_error = ""
+
+    @classmethod
+    def normalize_source(cls, source) -> str:
+        value = str(source or "").strip().lower()
+        return value if value in cls.SOURCES else "auto"
+
+    def set_source(self, source: str) -> None:
+        self.source = self.normalize_source(source)
+        with self._lock:
+            fix = self._last_fix
+            if fix is not None:
+                if self.source == "phone" and fix.source == "gpsd":
+                    self._last_fix = None
+                elif (self.source == "dongle"
+                      and fix.source in ("phone", "manual")):
+                    self._last_fix = None
+
+    def source_label(self) -> str:
+        return {"auto": "auto", "phone": "phone",
+                "dongle": "dongle"}.get(self.source, "auto")
 
     def phone_update(self, lat: float, lon: float, accuracy: float = 0,
                      altitude: float = 0, manual: bool = False) -> None:
         with self._lock:
             self._phone = GpsFix(lat, lon, altitude, accuracy, "manual" if manual
                                  else "phone", time.time())
-            self._last = self._phone
             self._manual = bool(manual)
+            if self.source != "dongle":
+                self._last_fix = self._phone
+                self._last_manual = self._manual
 
     def manual_update(self, lat: float, lon: float, accuracy: float = 0,
                       altitude: float = 0) -> None:
@@ -129,46 +156,128 @@ class GpsReader:
 
     def age(self) -> float | None:
         with self._lock:
-            fix = self._phone or self._last
-            manual = self._manual
+            fix = self._last_fix
+            manual = self._last_manual
         if fix is None:
             return None
         if manual:
             return 0.0
         return max(0.0, time.time() - fix.ts)
 
+    def _allowed(self, fix: GpsFix) -> bool:
+        if self.source == "phone":
+            return fix.source != "gpsd"
+        if self.source == "dongle":
+            return fix.source not in ("phone", "manual")
+        return True
+
     def fresh(self) -> bool:
         with self._lock:
-            fix = self._phone or self._last
-            manual = self._manual
-        if fix is None:
+            fix = self._last_fix
+            manual = self._last_manual
+        if fix is None or not self._allowed(fix):
             return False
         return manual or (time.time() - fix.ts) <= self.max_age
 
     def fix(self) -> GpsFix | None:
+        now = time.time()
         with self._lock:
             phone = self._phone
             manual = self._manual
-        if phone is not None and (manual or time.time() - phone.ts <= self.max_age):
-            return phone
+            last = self._last
+        if self.source in ("auto", "phone"):
+            if phone is not None and (manual or now - phone.ts <= self.max_age):
+                self._set_active(phone, manual)
+                self.last_error = ""
+                return phone
+            if self.source == "phone":
+                if phone is not None:
+                    self._set_active(phone, manual)
+                self.last_error = "no phone GPS fix (open the QR page)"
+                return None
+        if (last is not None and last.source != "phone"
+                and now - last.ts <= self.max_age):
+            self._set_active(last, False)
+            self.last_error = ""
+            return last
         found = _gpsd_fix()
-        if found is not None and time.time() - found.ts <= self.max_age:
+        if found is not None and now - found.ts <= self.max_age:
             with self._lock:
                 self._last = found
+            self._set_active(found, False)
             self.last_error = ""
             return found
-        self.last_error = "stale or missing GPS fix (keep the phone page open or use gpsd)"
+        self.last_error = ("no GPS dongle fix (is gpsd running?)"
+                           if self.source == "dongle" else
+                           "stale or missing GPS fix (phone or dongle)")
         return None
+
+    def _set_active(self, fix: GpsFix, manual: bool) -> None:
+        with self._lock:
+            self._last_fix = fix
+            self._last_manual = manual
 
     def status(self) -> str:
         with self._lock:
-            fix = self._phone or self._last
-            manual = self._manual
+            fix = self._last_fix
+            manual = self._last_manual
+        label = self.source_label()
         if fix is None:
-            return "NO FIX"
+            return f"NO FIX · {label}"
+        if not self._allowed(fix):
+            return f"NO FIX · {label}"
         age = 0 if manual else int(max(0, time.time() - fix.ts))
         state = "LOCK" if (manual or age <= self.max_age) else "STALE"
-        return f"{fix.lat:.5f},{fix.lon:.5f} {fix.source} {age}s {state}"
+        return (f"{fix.lat:.5f},{fix.lon:.5f} {fix.source} {age}s "
+                f"{state} [{label}]")
+
+
+# ---------------------------------------------------------------------------
+# GPS dongle helpers
+
+
+def serial_gps_devices() -> list[str]:
+    """USB GPS receivers typically appear as ttyUSB* or ttyACM*."""
+    found: list[str] = []
+    for pattern in ("ttyUSB*", "ttyACM*"):
+        found.extend(str(path) for path in sorted(Path("/dev").glob(pattern)))
+    return found
+
+
+def gpsd_running() -> bool:
+    return GPSD_SOCKET.exists()
+
+
+def gps_dongle_status() -> dict:
+    return {
+        "gpsd": gpsd_running(),
+        "gpsd_tool": tool("gpsd") is not None,
+        "devices": serial_gps_devices(),
+    }
+
+
+def ensure_gpsd() -> tuple[bool, str]:
+    """Start gpsd on the first USB GPS receiver if it is not already up."""
+    if gpsd_running():
+        return True, "gpsd is running"
+    devices = serial_gps_devices()
+    if not devices:
+        return False, "no USB GPS dongle found (/dev/ttyUSB* or /dev/ttyACM*)"
+    if tool("gpsd") is None:
+        return False, "gpsd is not installed (sudo apt install gpsd)"
+    device = devices[0]
+    try:
+        subprocess.Popen(["gpsd", "-n", device],
+                         stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    except OSError as exc:
+        return False, str(exc)
+    for _ in range(30):
+        if gpsd_running():
+            return True, f"gpsd started on {device}"
+        time.sleep(0.1)
+    return False, f"gpsd did not create {GPSD_SOCKET}"
 
 
 # ---------------------------------------------------------------------------
@@ -806,6 +915,7 @@ def _keys_page(web: WardriveWeb) -> str:
     open_count = stats.get("open", 0)
     row_count = stats.get("rows", 0)
     gps_text = html.escape(str(stats.get("gps") or web.gps.status()))
+    gps_source = html.escape(str(stats.get("gps_source", "auto")))
     feed = _feed_html(stats.get("feed", []))
     filename = html.escape(str(stats.get("file") or last))
     wdgwars_set = bool(load_wdgwars_key(web.paths))
@@ -819,6 +929,8 @@ def _keys_page(web: WardriveWeb) -> str:
 <p><span class='chip live' id='live'>LIVE</span>
 <span class='chip' id='gps'>{gps_text}</span></p>
 <p class='muted'>File: <code id='file'>{filename}</code></p>
+<p class='muted'>GPS source: <code>{gps_source}</code> · change it in the
+Cinder web UI → Nightrider keys.</p>
 <h2>Live feed</h2>
 <table><thead><tr><th>Type</th><th>Name</th><th>MAC</th><th>RSSI</th><th>Ch</th><th>Security</th></tr></thead>
 <tbody id='feed'>{feed}</tbody></table>

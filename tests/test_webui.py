@@ -746,6 +746,8 @@ def test_nightrider_keys_are_in_the_cinder_web_ui(tmp_path, monkeypatch):
         page = _dashboard_html(ui)
         assert "Nightrider keys" in page
         assert "WDGWars API key" in page
+        assert "GPS source" in page
+        assert "START DONGLE" in page
         assert "UPLOAD BOTH" in page
 
         key = "a" * 64
@@ -769,6 +771,17 @@ def test_nightrider_keys_are_in_the_cinder_web_ui(tmp_path, monkeypatch):
         ok, _message = ui.save_nightrider_keys({
             "name": "x", "token": "y", "wdgwars_key": "short"})
         assert not ok
+
+        ok, message = ui.save_nightrider_gps("dongle")
+        assert ok, message
+        assert app.settings.gps_source == "dongle"
+        assert ui.nightrider_status()["gps_source"] == "dongle"
+        assert not ui.save_nightrider_gps("bogus")[0]
+
+        monkeypatch.setattr(
+            wardrive, "ensure_gpsd", lambda: (True, "gpsd started"))
+        ok, message = ui.start_nightrider_gpsd()
+        assert ok and "gpsd" in message
 
         monkeypatch.setattr(
             wardrive, "upload_both",

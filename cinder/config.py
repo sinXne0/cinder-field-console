@@ -104,6 +104,8 @@ class Settings:
     privacy_hostnames: bool = True
     privacy_auto_webui: bool = True
     start_screen: str = "home"  # "home" | "wifi"
+    # Nightrider / wardrive GPS preference: auto, phone or dongle (gpsd).
+    gps_source: str = "auto"
     webui_autostart: bool = False
     webui_port: int = 8081
     # Open access is the default: no login is needed for the web UI or Store.
@@ -192,6 +194,8 @@ def load_settings(paths: Paths) -> Settings:
         values[key] = _coerce(raw.get(key, default), default)
     if values.get("start_screen") not in ("home", "wifi"):
         values["start_screen"] = "home"
+    if values.get("gps_source") not in ("auto", "phone", "dongle"):
+        values["gps_source"] = "auto"
     try:
         return Settings(**values)
     except TypeError:
