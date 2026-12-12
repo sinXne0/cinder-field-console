@@ -386,7 +386,7 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
     name = str(creds.get("name") or "").strip()
     token = str(creds.get("token") or "").strip()
     if not name or not token:
-        return False, "WiGLE API name/token not set (open the wardrive web UI)"
+        return False, "WiGLE API name/token not set (Cinder web UI → Nightrider keys)"
     target = csv_path or latest_file(paths)
     if target is None or not target.exists():
         return False, "no wardrive CSV to upload"
@@ -456,7 +456,7 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
                    job=None) -> tuple[bool, str]:
     key = load_wdgwars_key(paths)
     if not key:
-        return False, "WDGWars API key not set (open the web UI)"
+        return False, "WDGWars API key not set (Cinder web UI → Nightrider keys)"
     if not re.fullmatch(r"[0-9a-fA-F]{64}", key):
         return False, "WDGWars key must be 64 hex characters"
     target = csv_path or latest_file(paths)
@@ -825,6 +825,7 @@ def _keys_page(web: WardriveWeb) -> str:
 <p class='muted'>Phone GPS: <a href='/gps?token={web.token}'>open the GPS page</a>.
 Keep it in the foreground while driving.</p>
 <h2>Upload keys</h2>
+<p class='muted'>The same keys are available in the Cinder web UI → Nightrider keys.</p>
 <form method='post' action='/keys?token={web.token}'>
 <label>WiGLE API name</label><input name='name' value='{html.escape(str(creds.get("name", "")))}'>
 <label>WiGLE API token</label><input name='token' type='password'

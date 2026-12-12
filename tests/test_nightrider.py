@@ -142,6 +142,24 @@ def test_nightrider_screen_and_pages(tmp_path):
         app.shutdown()
 
 
+def test_nightrider_w_opens_the_cinder_web_ui(tmp_path):
+    from cinder.app import App
+    from cinder.input.keys import KeyEvent
+    from cinder.screens.home import HomeScreen, _make_screen
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.replace_root(HomeScreen(app))
+        app.webui = SimpleNamespace(running=True, primary_url="http://192.168.1.2:8081",
+                                    stop=lambda: None)
+        screen = _make_screen(app, "nightrider")
+        app.push(screen)
+        assert screen.on_key(KeyEvent("w")) is True
+        assert app.screen.title == "Cinder web UI"
+    finally:
+        app.shutdown()
+
+
 def test_gps_query_parser():
     lat, lon, acc, alt, manual = wardrive._gps_values({
         "lat": ["40.1"], "lon": ["-75.2"], "accuracy": ["6"],

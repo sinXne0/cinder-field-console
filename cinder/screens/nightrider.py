@@ -175,7 +175,7 @@ class NightriderScreen(Screen):
             self.app.toast("start the Cinder web UI in Settings")
             return
         self.app.push(WardriveQRCodeScreen(
-            self.app, "Cinder web UI", ui.primary_url(),
+            self.app, "Cinder web UI", ui.primary_url,
             "Enter WiGLE + WDGWars keys and upload from the Nightrider panel."))
 
     def _upload(self) -> None:

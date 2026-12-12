@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.59.29 — 2026-12-11
+
+### Nightrider web UI hotfix
+
+- Fixed the `w` shortcut crash: `primary_url` is a property, not a method.
+- Missing-key messages now point to the Cinder web UI → Nightrider keys.
+- The Nightrider page notes that its key form shares the same credentials.
+
 ## 0.59.28 — 2026-12-11
 
 ### Nightrider keys in the Cinder web UI
