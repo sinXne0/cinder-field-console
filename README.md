@@ -4,8 +4,8 @@ This branch is the release feed for CINDER.
 
 - `version.json` — current version, artifact name and SHA-256
 - `version.json.sig` — detached signature made by the CINDER Hub key
-- `cinder-0.59.24-source.tar.gz` — source archive for CINDER 0.59.24
-- `cinder-0.59.24-source.tar.gz.sha256` — checksum
+- `cinder-0.59.25-source.tar.gz` — source archive for CINDER 0.59.25
+- `cinder-0.59.25-source.tar.gz.sha256` — checksum
 
 On the device:
 
