@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.59.28 — 2026-12-11
+
+### Nightrider keys in the Cinder web UI
+
+- The main Cinder web UI now has a **Nightrider keys** panel for WiGLE API
+  name/token and the WDGWars 64-hex key.
+- Keys are saved to the same device credential files used by Nightrider and
+  the native `u` upload; secrets are never returned to the browser.
+- The panel shows WiGLE/WDGWars set status, live Nightrider counts, a link to
+  the Nightrider dashboard/phone GPS, and **Upload both**.
+- Uploads run in the background and report WiGLE and WDGWars separately.
+- Nightrider's `w` key now opens the Cinder web UI directly for keys/upload;
+  the live dashboard is linked from that page.
+
 ## 0.59.27 — 2026-12-11
 
 ### GPS upload fix + WiGLE/WDGWars keys

@@ -28,11 +28,13 @@ backgrounded tab is ignored, so
 observations are never tagged with
 an old position.
 
-## Web dashboard
+## Web UI and keys
 
-Press w for a QR to the live web
-dashboard: counts, feed, WiGLE keys
-and upload.
+Press w for the Cinder web UI:
+enter WiGLE and WDGWars API
+keys, then upload. The same page
+links to the Nightrider live
+dashboard and phone GPS page.
 
 ## Data
 
@@ -168,13 +170,13 @@ class NightriderScreen(Screen):
             "Tap START GPS, allow location, and keep this page open."))
 
     def _web(self) -> None:
-        web = getattr(self.session, "web", None)
-        if web is None:
-            self.app.toast("start Nightrider first")
+        ui = getattr(self.app, "webui", None)
+        if ui is None or not getattr(ui, "running", False):
+            self.app.toast("start the Cinder web UI in Settings")
             return
         self.app.push(WardriveQRCodeScreen(
-            self.app, "Nightrider web", web.base("/"),
-            "Open on a phone or laptop for the live feed, keys and upload."))
+            self.app, "Cinder web UI", ui.primary_url(),
+            "Enter WiGLE + WDGWars keys and upload from the Nightrider panel."))
 
     def _upload(self) -> None:
         self.app.require_active(

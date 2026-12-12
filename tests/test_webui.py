@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.cookiejar
 import json
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -14,6 +15,7 @@ from PIL import Image
 from cinder.webui import (
     FrameMirror,
     VirtualWebUI,
+    _dashboard_html,
     hash_password,
     parse_key,
     verify_password,
@@ -731,4 +733,53 @@ def test_webui_subghz_zip_upload(tmp_path):
     finally:
         if ui is not None:
             ui.stop()
+        app.shutdown()
+
+
+def test_nightrider_keys_are_in_the_cinder_web_ui(tmp_path, monkeypatch):
+    from cinder.app import App
+    from cinder.hardware import wardrive
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        ui = VirtualWebUI(app.paths, app, port=0, host="127.0.0.1")
+        page = _dashboard_html(ui)
+        assert "Nightrider keys" in page
+        assert "WDGWars API key" in page
+        assert "UPLOAD BOTH" in page
+
+        key = "a" * 64
+        ok, message = ui.save_nightrider_keys({
+            "name": "api-name", "token": "api-token", "wdgwars_key": key})
+        assert ok, message
+        status = ui.nightrider_status()
+        assert status["wigle"]["set"] is True
+        assert status["wigle"]["name"] == "api-name"
+        assert "token" not in status["wigle"]
+        assert status["wdgwars"]["set"] is True
+        assert wardrive.load_wdgwars_key(app.paths) == key
+
+        # Leaving the token/key blank keeps the saved values.
+        ok, message = ui.save_nightrider_keys({
+            "name": "renamed", "token": "", "wdgwars_key": ""})
+        assert ok, message
+        creds = wardrive.load_credentials(app.paths)
+        assert creds["name"] == "renamed" and creds["token"] == "api-token"
+
+        ok, _message = ui.save_nightrider_keys({
+            "name": "x", "token": "y", "wdgwars_key": "short"})
+        assert not ok
+
+        monkeypatch.setattr(
+            wardrive, "upload_both",
+            lambda paths, csv, job=None: (True, "WiGLE: OK\nWDGWars: OK"))
+        ok, message = ui.start_nightrider_upload()
+        assert ok, message
+        for _ in range(40):
+            if not ui._nr_upload["running"]:
+                break
+            time.sleep(0.05)
+        assert ui._nr_upload["ok"] is True
+        assert "WiGLE: OK" in ui._nr_upload["message"]
+    finally:
         app.shutdown()

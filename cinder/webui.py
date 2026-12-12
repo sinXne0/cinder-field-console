@@ -527,6 +527,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._send(200, data, "image/png", {"X-Cinder-Seq": str(seq)})
         if path == "/api/status":
             return self._json(200, ui.status())
+        if path == "/api/nightrider":
+            return self._json(200, ui.nightrider_status())
         return self._send(404, "not found\n", "text/plain; charset=utf-8")
 
     def do_POST(self):  # noqa: N802
@@ -543,7 +545,8 @@ class WebHandler(BaseHTTPRequestHandler):
             self._discard(length)
             return self._json(403, {"ok": False, "error": "cross-origin request"})
         content_type = self.headers.get("Content-Type", "")
-        if path in ("/api/login", "/api/key", "/api/terminal/input") and                 "application/json" not in content_type.lower():
+        if path in ("/api/login", "/api/key", "/api/terminal/input",
+                    "/api/nightrider/keys") and                 "application/json" not in content_type.lower():
             self._discard(length)
             return self._json(415, {"ok": False, "error": "json content-type required"})
         if path == "/api/subghz/upload" and                 "application/octet-stream" not in content_type.lower():
@@ -561,6 +564,24 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(401, {"ok": False, "error": "unauthorized"})
         if path == "/api/subghz/upload":
             return self._upload_subghz(length)
+        if path == "/api/nightrider/keys":
+            if length <= 0 or length > MAX_BODY:
+                self.close_connection = True
+                return self._json(400, {"ok": False, "error": "bad body"})
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("body must be an object")
+            except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                return self._json(400, {"ok": False, "error": str(exc)})
+            ok, message = self.server.ui.save_nightrider_keys(payload)
+            return self._json(200 if ok else 400,
+                              {"ok": ok, "message": message})
+        if path == "/api/nightrider/upload":
+            self._discard(length)
+            ok, message = self.server.ui.start_nightrider_upload()
+            return self._json(200 if ok else 409,
+                              {"ok": ok, "message": message})
         # Drain the body on routes that do not consume it so the HTTP/1.1
         # connection stays in sync.
         if path not in ("/api/key", "/api/terminal/input"):
@@ -790,6 +811,9 @@ class VirtualWebUI:
         self.sessions: dict[str, float] = {}
         self._login_failures: dict[str, list[float]] = {}
         self._login_locked: dict[str, float] = {}
+        self._nr_lock = threading.Lock()
+        self._nr_upload = {"running": False, "ok": None, "message": "",
+                           "at": 0.0}
 
     # -- authentication --------------------------------------------------
     @property
@@ -946,6 +970,83 @@ class VirtualWebUI:
                     terminal.close()
                 except Exception:
                     pass
+
+    # -- Nightrider keys and uploads ------------------------------------
+    def nightrider_status(self) -> dict:
+        from .hardware import wardrive
+        creds = wardrive.load_credentials(self.paths)
+        wdg = wardrive.load_wdgwars_key(self.paths)
+        session = getattr(self.app, "nightrider_session", None)
+        live = session.status() if session is not None else {}
+        web = getattr(session, "web", None) if session is not None else None
+        with self._nr_lock:
+            upload = dict(self._nr_upload)
+        return {
+            "ok": True,
+            "wigle": {
+                "name": str(creds.get("name") or ""),
+                "set": bool(creds.get("name") and creds.get("token")),
+                "donate": bool(creds.get("donate")),
+            },
+            "wdgwars": {"set": bool(wdg)},
+            "session": {
+                "running": bool(session is not None and session.running),
+                "wifi": live.get("wifi", 0),
+                "ble": live.get("ble", 0),
+                "open": live.get("open", 0),
+                "rows": live.get("rows", 0),
+                "file": live.get("file", ""),
+            },
+            "web": ({
+                "url": web.base("/"),
+                "gps_url": web.gps_url(),
+            } if web is not None else {}),
+            "upload": upload,
+        }
+
+    def save_nightrider_keys(self, payload: dict) -> tuple[bool, str]:
+        from .hardware import wardrive
+        name = str(payload.get("name") or "").strip()
+        token = str(payload.get("token") or "").strip()
+        wdg = str(payload.get("wdgwars_key") or "").strip()
+        if not name and not token and not wdg:
+            return False, "enter a WiGLE or WDGWars key"
+        existing = wardrive.load_credentials(self.paths)
+        final_name = name or str(existing.get("name") or "")
+        final_token = token or str(existing.get("token") or "")
+        if (name or token) and not (final_name and final_token):
+            return False, "WiGLE needs both the API name and token"
+        if wdg and not (len(wdg) == 64
+                        and all(ch in "0123456789abcdefABCDEF" for ch in wdg)):
+            return False, "WDGWars key must be 64 hex characters"
+        if final_name and final_token:
+            wardrive.save_credentials(self.paths, final_name, final_token,
+                                      bool(existing.get("donate")))
+        if wdg:
+            wardrive.save_wdgwars_key(self.paths, wdg)
+        return True, "keys saved"
+
+    def start_nightrider_upload(self) -> tuple[bool, str]:
+        from .hardware import wardrive
+        with self._nr_lock:
+            if self._nr_upload.get("running"):
+                return False, "upload already running"
+            self._nr_upload = {"running": True, "ok": None, "message": "",
+                               "at": time.time()}
+
+        def work():
+            try:
+                ok, message = wardrive.upload_both(
+                    self.paths, wardrive.latest_file(self.paths))
+            except Exception as exc:  # a broken network must not kill the UI
+                ok, message = False, str(exc)
+            with self._nr_lock:
+                self._nr_upload = {"running": False, "ok": bool(ok),
+                                   "message": str(message), "at": time.time()}
+
+        threading.Thread(target=work, name="cinder-nightrider-upload",
+                         daemon=True).start()
+        return True, "upload started"
 
     def stop(self) -> None:
         self.running = False
@@ -1382,6 +1483,14 @@ main{
 .chip.on{color:var(--accent);border-color:var(--accent-dim)}
 .note{color:var(--faint);font-size:10.5px;margin:9px 0 0}
 .note b{color:var(--dim);font-weight:600}
+.field{display:block;margin-top:8px;color:var(--faint);font-size:9.5px;letter-spacing:.08em;text-transform:uppercase}
+.field input{
+  width:100%;box-sizing:border-box;min-height:32px;margin-top:3px;border-radius:5px;
+  border:1px solid var(--line);background:#080d0f;color:var(--text);
+  padding:0 9px;font:12px ui-monospace,monospace;outline:none;
+}
+.field input:focus{border-color:var(--accent)}
+#nrResult{white-space:pre-line}
 #flash{
   position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(10px);
   background:#0d1719;border:1px solid var(--accent-dim);color:var(--accent);
@@ -1509,6 +1618,22 @@ main{
         <button class="act danger" id="panic">Panic stop</button>
         <button class="act" id="logout">Log out</button>
       </div>
+    </section>
+    <section class="panel">
+      <h2>Nightrider keys</h2>
+      <p class="note" id="nrStatus">checking&hellip;</p>
+      <label class="field">WiGLE API name<input id="nrWigleName" type="text"
+        autocomplete="off" spellcheck="false"></label>
+      <label class="field">WiGLE API token<input id="nrWigleToken"
+        type="password" autocomplete="off" placeholder="leave blank to keep"></label>
+      <label class="field">WDGWars API key (64 hex)<input id="nrWdgKey"
+        type="password" autocomplete="off" placeholder="leave blank to keep"></label>
+      <div class="row">
+        <button class="act" id="nrSave" type="button">SAVE KEYS</button>
+        <button class="act" id="nrUpload" type="button">UPLOAD BOTH</button>
+      </div>
+      <p class="note" id="nrResult"></p>
+      <p class="note" id="nrLink"></p>
     </section>
     <section class="panel">
       <h2>Sub-GHz import</h2>
@@ -2062,9 +2187,119 @@ async function uploadSubGhz(){
 }
 document.getElementById('sgUpload').addEventListener('click', uploadSubGhz);
 
+const nrName = document.getElementById('nrWigleName');
+const nrToken = document.getElementById('nrWigleToken');
+const nrWdg = document.getElementById('nrWdgKey');
+const nrStatus = document.getElementById('nrStatus');
+const nrResult = document.getElementById('nrResult');
+const nrLink = document.getElementById('nrLink');
+
+async function nrRefresh(){
+  try {
+    const response = await fetch('/api/nightrider', {cache:'no-store',
+      credentials:'same-origin'});
+    if (response.status === 401) { showLock('Session expired. Sign in again.'); return; }
+    if (!response.ok) return;
+    const data = await response.json();
+    const wigle = data.wigle || {};
+    const wdg = data.wdgwars || {};
+    const session = data.session || {};
+    const upload = data.upload || {};
+    if (nrName && document.activeElement !== nrName && !nrName.value) {
+      nrName.value = wigle.name || '';
+    }
+    if (nrToken) {
+      nrToken.placeholder = wigle.set ? 'saved — leave blank to keep' : 'WiGLE API token';
+    }
+    if (nrWdg) {
+      nrWdg.placeholder = wdg.set ? 'saved — leave blank to keep' : '64 hex key';
+    }
+    const bits = ['WiGLE ' + (wigle.set ? 'SET' : 'not set'),
+                  'WDGWars ' + (wdg.set ? 'SET' : 'not set')];
+    if (session.running) {
+      bits.push('LIVE ' + (session.wifi || 0) + ' AP · ' +
+                (session.ble || 0) + ' BLE · ' + (session.rows || 0) + ' rows');
+    } else {
+      bits.push('Nightrider stopped');
+    }
+    if (nrStatus) nrStatus.textContent = bits.join(' · ');
+    if (nrResult) {
+      if (upload.running) nrResult.textContent = 'uploading to WiGLE + WDGWars…';
+      else if (upload.message) nrResult.textContent = upload.message;
+    }
+    if (nrLink) {
+      nrLink.replaceChildren();
+      const web = data.web || {};
+      if (web.url) {
+        const a = document.createElement('a');
+        a.href = web.url; a.target = '_blank'; a.rel = 'noopener';
+        a.textContent = 'Open Nightrider live dashboard';
+        a.style.color = 'var(--accent)';
+        nrLink.appendChild(a);
+        if (web.gps_url) {
+          nrLink.appendChild(document.createTextNode(' · '));
+          const g = document.createElement('a');
+          g.href = web.gps_url; g.target = '_blank'; g.rel = 'noopener';
+          g.textContent = 'phone GPS page';
+          g.style.color = 'var(--accent)';
+          nrLink.appendChild(g);
+        }
+      } else {
+        nrLink.textContent = 'Start Nightrider on the device (s) to enable the live dashboard and phone GPS.';
+      }
+    }
+  } catch (_) {}
+}
+
+async function nrSave(){
+  const payload = {
+    name: nrName ? nrName.value.trim() : '',
+    token: nrToken ? nrToken.value.trim() : '',
+    wdgwars_key: nrWdg ? nrWdg.value.trim() : ''
+  };
+  if (!payload.name && !payload.token && !payload.wdgwars_key) {
+    flash('enter a key first', true); return;
+  }
+  try {
+    const response = await post('/api/nightrider/keys', payload);
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      flash(data.error || data.message || 'save failed', true); return;
+    }
+    if (nrToken) nrToken.value = '';
+    if (nrWdg) nrWdg.value = '';
+    flash('Nightrider keys saved');
+    nrRefresh();
+  } catch (_) { flash('link down', true); }
+}
+
+async function nrUpload(){
+  if (!confirm('Upload the latest Nightrider CSV to WiGLE and WDGWars?')) return;
+  try {
+    const response = await post('/api/nightrider/upload', {});
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      flash(data.error || data.message || 'upload failed', true); return;
+    }
+    flash('upload started');
+    nrRefresh();
+  } catch (_) { flash('link down', true); }
+}
+
+if (document.getElementById('nrSave')) {
+  document.getElementById('nrSave').addEventListener('click', nrSave);
+}
+if (document.getElementById('nrUpload')) {
+  document.getElementById('nrUpload').addEventListener('click', nrUpload);
+}
+
 function boot(){
   renderKeys();
   poll();
+  nrRefresh();
+  setInterval(nrRefresh, 3000);
 }
 
 function setLayer(name){
