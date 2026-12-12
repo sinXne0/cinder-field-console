@@ -80,6 +80,45 @@ def test_recorder_writes_wifi_and_ble(tmp_path):
     assert {row["type"] for row in feed} == {"WIFI", "BLE"}
 
 
+def test_moving_wardrive_ignores_stale_observations(tmp_path):
+    from cinder.hardware import wifi
+
+    paths = _paths(tmp_path)
+    gps = FakeGps()
+    recorder = nightrider.NightriderRecorder(paths, FakeWifi(), FakeBle(), gps)
+    target = tmp_path / "moving.csv"
+    with target.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        old_ap = wifi.ScanEntry("02:11:22:33:44:55", "OLD", -80, "6",
+                                "2437", "WPA2",
+                                last_seen=time.monotonic() - 30)
+        assert not recorder._record_wifi(writer, old_ap, gps.fix_value)
+        live_ap = wifi.ScanEntry("02:11:22:33:44:66", "LIVE", -42, "6",
+                                 "2437", "WPA2",
+                                 last_seen=time.monotonic())
+        assert recorder._record_wifi(writer, live_ap, gps.fix_value)
+        old_ble = nightrider.BleObservation(
+            "AA:BB:CC:DD:EE:01", "Old", -70,
+            last_seen=time.time() - 90)
+        assert not recorder._record_ble(writer, old_ble, gps.fix_value)
+        live_ble = nightrider.BleObservation(
+            "AA:BB:CC:DD:EE:02", "Live", -55, last_seen=time.time())
+        assert recorder._record_ble(writer, live_ble, gps.fix_value)
+    assert recorder.rows == 2
+    assert len(recorder.wifi_seen) == 1
+    assert len(recorder.ble_seen) == 1
+
+
+def test_gps_page_keeps_watch_alive(tmp_path):
+    paths = _paths(tmp_path)
+    gps = wardrive.GpsReader()
+    page = wardrive._gps_page(wardrive.WardriveWeb(paths, gps))
+    assert "wakeLock" in page
+    assert "watchPosition" in page
+    assert "visibilitychange" in page
+    assert "NO UPDATES" in page
+
+
 def test_gps_staleness_and_manual_fix():
     gps = wardrive.GpsReader(max_age=0.1)
     gps.phone_update(40.0, -75.0, 5.0)
@@ -138,6 +177,7 @@ def test_nightrider_screen_and_pages(tmp_path):
         assert "WDGWars" in keys_page
         assert "Upload to WiGLE + WDGWars" in keys_page
         assert "START GPS" in gps_page
+        assert "wakeLock" in gps_page
     finally:
         app.shutdown()
 

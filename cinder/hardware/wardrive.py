@@ -866,8 +866,9 @@ setInterval(refresh,2000); refresh();
 
 def _gps_page(web: WardriveWeb) -> str:
     return _html("Phone GPS", f"""
-<p>Keep this page in the foreground while driving. Cinder only tags
-observations while the fix is fresh.</p>
+<p>Keep this page open and the screen awake while driving. Cinder only tags
+observations while the fix is fresh; it stops tagging after 30 seconds without
+an update.</p>
 <p><span class='chip' id='live'>WAITING</span>
 <span class='muted' id='coords'>no fix yet</span></p>
 <p><button id='start'>START GPS</button>
@@ -880,7 +881,7 @@ use the manual fields below.</p>
 <button class='ghost' id='send'>Send manual</button>
 <script>
 const TOKEN='{web.token}';
-let watch=null;
+let watch=null, wake=null, started=false, lastFixAt=0, restartTimer=null;
 function status(text, cls){{
  const el=document.getElementById('live');
  if(el){{el.textContent=text;el.className='chip '+(cls||'');}}
@@ -906,29 +907,67 @@ function beacon(lat,lon,acc,alt,manual){{
  img.src='/gps/update?'+gpsQuery(lat,lon,acc,alt,manual)+
   '&beacon=1&r='+Math.random();
 }}
+async function keepAwake(){{
+ try {{
+  if ('wakeLock' in navigator) {{
+   wake = await navigator.wakeLock.request('screen');
+   wake.addEventListener('release', ()=>{{ wake=null; }});
+  }}
+ }} catch(e) {{}}
+}}
+function stopWatch(){{
+ if(watch!==null){{navigator.geolocation.clearWatch(watch);watch=null;}}
+}}
+function onGeoError(e){{
+ status('GPS: '+e.message,'bad');
+}}
 function sendPos(p){{
  const c=p.coords;
+ lastFixAt=Date.now();
  status('SENDING','live');
  post(c.latitude,c.longitude,c.accuracy,c.altitude,false)
-  .then(()=>status('LOCKED','live'))
+  .then(()=>status('LIVE','live'))
   .catch(e=>{{ beacon(c.latitude,c.longitude,c.accuracy,c.altitude,false);
             status('SENT · '+e.message,'warn'); }});
 }}
-function start(){{
+function startWatch(){{
  if(!navigator.geolocation){{status('NO GEOLOCATION','bad');return;}}
- navigator.geolocation.getCurrentPosition(p=>{{
-  sendPos(p);
-  watch=navigator.geolocation.watchPosition(sendPos,
-   e=>status('GPS: '+e.message,'bad'),
-   {{enableHighAccuracy:true,maximumAge:1000,timeout:15000}});
- }}, e=>status('GPS: '+e.message,'bad'),
- {{enableHighAccuracy:true,timeout:15000}});
+ started=true;
+ keepAwake();
+ stopWatch();
+ watch=navigator.geolocation.watchPosition(sendPos,onGeoError,
+  {{enableHighAccuracy:true,maximumAge:0,timeout:20000}});
+ navigator.geolocation.getCurrentPosition(sendPos,()=>{{}},
+  {{enableHighAccuracy:true,timeout:20000}});
+ if(restartTimer) clearInterval(restartTimer);
+ restartTimer=setInterval(()=>{{
+  if(!started || document.visibilityState!=='visible') return;
+  const age=lastFixAt?(Date.now()-lastFixAt)/1000:999;
+  if(age>25) startWatch();
+ }}, 15000);
 }}
 function stop(){{
- if(watch!==null){{navigator.geolocation.clearWatch(watch);watch=null;}}
+ started=false;
+ stopWatch();
+ if(restartTimer){{clearInterval(restartTimer);restartTimer=null;}}
  status('STOPPED','warn');
 }}
-document.getElementById('start').onclick=start;
+setInterval(()=>{{
+ if(!started) return;
+ const age=lastFixAt?Math.round((Date.now()-lastFixAt)/1000):null;
+ if(age===null) status('WAITING FOR GPS','warn');
+ else if(age<=10) status('LIVE · '+age+'s','live');
+ else if(age<=30) status('STALE · '+age+'s','warn');
+ else status('NO UPDATES · '+age+'s','bad');
+}},1000);
+document.addEventListener('visibilitychange',()=>{{
+ if(document.visibilityState==='visible' && started){{
+  keepAwake();
+  const age=lastFixAt?(Date.now()-lastFixAt)/1000:999;
+  if(age>10) startWatch();
+ }}
+}});
+document.getElementById('start').onclick=startWatch;
 document.getElementById('stop').onclick=stop;
 document.getElementById('send').onclick=function(){{
  const lat=parseFloat(document.getElementById('mlat').value);

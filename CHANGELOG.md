@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.59.30 — 2026-12-11
+
+### Moving wardrive GPS
+
+- The phone GPS page now takes a screen wake lock, starts watchPosition
+  immediately, restarts it when the page becomes visible again, and restarts
+  a stalled watch after 25 s. It shows LIVE / STALE / NO UPDATES with the fix
+  age.
+- Phone location updates are sent on every watch fix; the server still
+  refuses to tag observations after 30 s without a fresh fix.
+- Only recently seen radios are written while moving: Wi-Fi APs within 8 s and
+  BLE devices within 15 s. Cached APs/devices are no longer stamped with a new
+  location as the vehicle moves.
+- The BLE scan cycle is faster (5 s scan, 2 s pause).
+
 ## 0.59.29 — 2026-12-11
 
 ### Nightrider web UI hotfix

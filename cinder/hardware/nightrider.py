@@ -18,6 +18,9 @@ from pathlib import Path
 from . import bluetooth, radio, wardrive, wifi
 
 APP_RELEASE = "CINDER Nightrider"
+#: Only tag observations the radios actually saw near the current fix.
+WIFI_FRESH_S = 8.0
+BLE_FRESH_S = 15.0
 
 
 def _stamp_name() -> str:
@@ -109,7 +112,7 @@ class WifiSource:
 class BleSource:
     """Periodic BlueZ scan; keeps the strongest/latest observation per device."""
 
-    def __init__(self, duration: int = 6, interval: float = 6.0):
+    def __init__(self, duration: int = 5, interval: float = 2.0):
         self.duration = max(2, min(20, int(duration)))
         self.interval = max(2.0, float(interval))
         self._devices: dict[str, BleObservation] = {}
@@ -292,7 +295,19 @@ class NightriderRecorder:
             self._seen.add(key)
         return True
 
+    @staticmethod
+    def _wifi_fresh(ap) -> bool:
+        seen = getattr(ap, "last_seen", 0.0) or 0.0
+        return not seen or (time.monotonic() - float(seen)) <= WIFI_FRESH_S
+
+    @staticmethod
+    def _ble_fresh(device) -> bool:
+        seen = getattr(device, "last_seen", 0.0) or 0.0
+        return not seen or (time.time() - float(seen)) <= BLE_FRESH_S
+
     def _observe_wifi(self, ap) -> None:
+        if not self._wifi_fresh(ap):
+            return
         mac = str(getattr(ap, "bssid", "") or "")
         if not mac:
             return
@@ -307,6 +322,8 @@ class NightriderRecorder:
                           channel)
 
     def _observe_ble(self, device) -> None:
+        if not self._ble_fresh(device):
+            return
         mac = str(getattr(device, "address", "") or "")
         if not mac:
             return
@@ -317,6 +334,8 @@ class NightriderRecorder:
         self._feed_append("BLE", name, mac, getattr(device, "rssi", None), "", "")
 
     def _record_wifi(self, writer, ap, fix) -> bool:
+        if not self._wifi_fresh(ap):
+            return False
         mac = str(getattr(ap, "bssid", "") or "")
         if not mac:
             return False
@@ -328,6 +347,8 @@ class NightriderRecorder:
         return True
 
     def _record_ble(self, writer, device, fix) -> bool:
+        if not self._ble_fresh(device):
+            return False
         mac = str(getattr(device, "address", "") or "")
         if not mac:
             return False
