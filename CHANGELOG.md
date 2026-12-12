@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.59.33 — 2026-12-11
+
+### Select and manage each wardrive
+
+- Added a wardrive file library on the Nightrider screen (`f`): select a CSV,
+  **Enter/u** uploads that file to WiGLE + WDGWars, **d** deletes it.
+- The Cinder web UI → Nightrider keys panel lists every wardrive with
+  per-file **UP** and **DEL** actions.
+- The active recording file is protected: upload/delete are refused until the
+  drive is stopped.
+- File names are validated against the wardrive directory; path traversal and
+  non-wardrive files are rejected.
+- Deletions require a confirmation on both the device and the web UI.
+
 ## 0.59.32 — 2026-12-11
 
 ### Dongle handoff

@@ -784,6 +784,9 @@ def test_nightrider_keys_are_in_the_cinder_web_ui(tmp_path, monkeypatch):
         ok, message = ui.start_nightrider_gpsd()
         assert ok and "gpsd" in message
 
+        root = wardrive.wardrive_dir(app.paths)
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "wardrive-20260101-000000.csv").write_text("x")
         monkeypatch.setattr(
             wardrive, "upload_both",
             lambda paths, csv, job=None: (True, "WiGLE: OK\nWDGWars: OK"))
@@ -795,5 +798,44 @@ def test_nightrider_keys_are_in_the_cinder_web_ui(tmp_path, monkeypatch):
             time.sleep(0.05)
         assert ui._nr_upload["ok"] is True
         assert "WiGLE: OK" in ui._nr_upload["message"]
+    finally:
+        app.shutdown()
+
+
+def test_nightrider_select_upload_and_delete_files(tmp_path, monkeypatch):
+    from cinder.app import App
+    from cinder.hardware import wardrive
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        ui = VirtualWebUI(app.paths, app, port=0, host="127.0.0.1")
+        root = wardrive.wardrive_dir(app.paths)
+        root.mkdir(parents=True, exist_ok=True)
+        first = root / "wardrive-20260101-000000.csv"
+        second = root / "wardrive-20260102-000000.csv"
+        first.write_text("one")
+        second.write_text("two")
+        rows = ui.nightrider_status()["files"]
+        assert {row["name"] for row in rows} >= {first.name, second.name}
+
+        captured = {}
+
+        def fake_upload(paths, csv_path, job=None):
+            captured["file"] = csv_path.name
+            return True, "WiGLE: OK\nWDGWars: OK"
+
+        monkeypatch.setattr(wardrive, "upload_both", fake_upload)
+        ok, message = ui.start_nightrider_upload(first.name)
+        assert ok, message
+        for _ in range(40):
+            if not ui._nr_upload["running"]:
+                break
+            time.sleep(0.05)
+        assert captured["file"] == first.name
+
+        ok, message = ui.delete_nightrider_file(second.name)
+        assert ok, message
+        assert not second.exists()
+        assert ui.delete_nightrider_file("../wigle.json")[0] is False
     finally:
         app.shutdown()

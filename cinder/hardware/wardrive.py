@@ -370,6 +370,35 @@ def latest_file(paths) -> Path | None:
     return rows[0] if rows else None
 
 
+def find_file(paths, name: str) -> Path | None:
+    """Resolve a single wardrive CSV name without allowing path traversal."""
+    raw = str(name or "").strip()
+    if not raw or Path(raw).name != raw:
+        return None
+    if not raw.startswith("wardrive-") or not raw.endswith(".csv"):
+        return None
+    root = wardrive_dir(paths)
+    target = root / raw
+    try:
+        if target.parent.resolve() != root.resolve() or not target.is_file():
+            return None
+    except OSError:
+        return None
+    return target
+
+
+def file_rows(paths, limit: int = 50) -> list[dict]:
+    rows = []
+    for path in files(paths)[:max(1, limit)]:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        rows.append({"name": path.name, "size": stat.st_size,
+                     "mtime": stat.st_mtime})
+    return rows
+
+
 def auth_mode(security: str) -> str:
     value = (security or "").upper()
     if "WPA3" in value or "SAE" in value:

@@ -129,3 +129,17 @@ def test_upload_both_tries_both_services(monkeypatch, tmp_path):
     assert ok
     assert "WiGLE: OK" in summary
     assert "WDGWars: FAIL" in summary
+
+
+def test_wardrive_file_lookup_rejects_traversal(tmp_path):
+    paths = SimpleNamespace(data=tmp_path)
+    root = wardrive.wardrive_dir(paths)
+    root.mkdir(parents=True, exist_ok=True)
+    good = root / "wardrive-20260101-000000.csv"
+    good.write_text("x")
+    assert wardrive.find_file(paths, good.name) == good
+    assert wardrive.find_file(paths, "../wigle.json") is None
+    assert wardrive.find_file(paths, "wigle.json") is None
+    assert wardrive.find_file(paths, str(good)) is None
+    rows = wardrive.file_rows(paths)
+    assert rows and rows[0]["name"] == good.name and rows[0]["size"] == 1

@@ -546,7 +546,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(403, {"ok": False, "error": "cross-origin request"})
         content_type = self.headers.get("Content-Type", "")
         if path in ("/api/login", "/api/key", "/api/terminal/input",
-                    "/api/nightrider/keys", "/api/nightrider/gps") and                 "application/json" not in content_type.lower():
+                    "/api/nightrider/keys", "/api/nightrider/gps",
+                    "/api/nightrider/delete") and                 "application/json" not in content_type.lower():
             self._discard(length)
             return self._json(415, {"ok": False, "error": "json content-type required"})
         if path == "/api/subghz/upload" and                 "application/octet-stream" not in content_type.lower():
@@ -578,9 +579,31 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(200 if ok else 400,
                               {"ok": ok, "message": message})
         if path == "/api/nightrider/upload":
-            self._discard(length)
-            ok, message = self.server.ui.start_nightrider_upload()
+            payload = {}
+            if length:
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("body must be an object")
+                except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                    return self._json(400, {"ok": False, "error": str(exc)})
+            ok, message = self.server.ui.start_nightrider_upload(
+                payload.get("file"))
             return self._json(200 if ok else 409,
+                              {"ok": ok, "message": message})
+        if path == "/api/nightrider/delete":
+            if length <= 0 or length > MAX_BODY:
+                self.close_connection = True
+                return self._json(400, {"ok": False, "error": "bad body"})
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("body must be an object")
+            except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                return self._json(400, {"ok": False, "error": str(exc)})
+            ok, message = self.server.ui.delete_nightrider_file(
+                payload.get("file"))
+            return self._json(200 if ok else 400,
                               {"ok": ok, "message": message})
         if path == "/api/nightrider/gps":
             if length <= 0 or length > MAX_BODY:
@@ -999,6 +1022,12 @@ class VirtualWebUI:
         web = getattr(session, "web", None) if session is not None else None
         with self._nr_lock:
             upload = dict(self._nr_upload)
+        active = (live.get("file", "")
+                  if session is not None and session.running else "")
+        files = []
+        for row in wardrive.file_rows(self.paths, 50):
+            row["active"] = bool(active and row["name"] == active)
+            files.append(row)
         return {
             "ok": True,
             "wigle": {
@@ -1022,6 +1051,7 @@ class VirtualWebUI:
             "gps_source": live.get(
                 "gps_source", getattr(self.app.settings, "gps_source", "auto")),
             "dongle": live.get("dongle") or wardrive.gps_dongle_status(),
+            "files": files,
             "upload": upload,
         }
 
@@ -1069,27 +1099,53 @@ class VirtualWebUI:
             self.save_nightrider_gps("dongle")
         return ok, message
 
-    def start_nightrider_upload(self) -> tuple[bool, str]:
+    def start_nightrider_upload(self, file_name=None) -> tuple[bool, str]:
         from .hardware import wardrive
+        target = (wardrive.find_file(self.paths, file_name)
+                  if file_name else wardrive.latest_file(self.paths))
+        if target is None:
+            return False, ("no wardrive CSV selected" if file_name
+                           else "no wardrive CSV to upload")
+        session = getattr(self.app, "nightrider_session", None)
+        if session is not None and session.running:
+            active = str(session.status().get("file") or "")
+            if target.name == active:
+                return False, "stop Nightrider before uploading the active file"
         with self._nr_lock:
             if self._nr_upload.get("running"):
                 return False, "upload already running"
             self._nr_upload = {"running": True, "ok": None, "message": "",
-                               "at": time.time()}
+                               "file": target.name, "at": time.time()}
 
         def work():
             try:
-                ok, message = wardrive.upload_both(
-                    self.paths, wardrive.latest_file(self.paths))
+                ok, message = wardrive.upload_both(self.paths, target)
             except Exception as exc:  # a broken network must not kill the UI
                 ok, message = False, str(exc)
             with self._nr_lock:
                 self._nr_upload = {"running": False, "ok": bool(ok),
-                                   "message": str(message), "at": time.time()}
+                                   "message": str(message),
+                                   "file": target.name, "at": time.time()}
 
         threading.Thread(target=work, name="cinder-nightrider-upload",
                          daemon=True).start()
-        return True, "upload started"
+        return True, f"upload started: {target.name}"
+
+    def delete_nightrider_file(self, file_name) -> tuple[bool, str]:
+        from .hardware import wardrive
+        target = wardrive.find_file(self.paths, file_name)
+        if target is None:
+            return False, "select a valid wardrive CSV"
+        session = getattr(self.app, "nightrider_session", None)
+        if session is not None and session.running:
+            active = str(session.status().get("file") or "")
+            if target.name == active:
+                return False, "stop Nightrider before deleting the active file"
+        try:
+            target.unlink()
+        except OSError as exc:
+            return False, str(exc)
+        return True, f"deleted {target.name}"
 
     def stop(self) -> None:
         self.running = False
@@ -1539,6 +1595,14 @@ main{
   padding:0 9px;font:12px ui-monospace,monospace;outline:none;
 }
 #nrResult{white-space:pre-line}
+.fileitem{display:flex;align-items:center;gap:6px;padding:5px 0;
+  border-bottom:1px solid #1c2429;font-size:10px}
+.fileitem .name{flex:1 1 auto;min-width:0;overflow-wrap:anywhere;
+  font-family:ui-monospace,monospace;color:var(--text)}
+.fileitem .meta{flex:0 0 auto;color:var(--faint);font-size:9px}
+.fileitem .actions{display:flex;gap:3px;flex:0 0 auto}
+.fileitem button{padding:2px 5px;min-height:20px;font-size:8.5px;margin:0}
+#nrFiles{max-height:190px;overflow:auto;margin-top:4px}
 #flash{
   position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(10px);
   background:#0d1719;border:1px solid var(--accent-dim);color:var(--accent);
@@ -1690,6 +1754,8 @@ main{
         <button class="act" id="nrGpsStart" type="button">START DONGLE</button>
       </div>
       <p class="note" id="nrGpsStatus"></p>
+      <p class="note" id="nrFileTitle">Wardrive files</p>
+      <div id="nrFiles"></div>
       <p class="note" id="nrResult"></p>
       <p class="note" id="nrLink"></p>
     </section>
@@ -2253,6 +2319,7 @@ const nrResult = document.getElementById('nrResult');
 const nrLink = document.getElementById('nrLink');
 const nrGpsSource = document.getElementById('nrGpsSource');
 const nrGpsStatus = document.getElementById('nrGpsStatus');
+const nrFiles = document.getElementById('nrFiles');
 
 async function nrRefresh(){
   try {
@@ -2293,8 +2360,10 @@ async function nrRefresh(){
       bits.push('Nightrider stopped');
     }
     if (nrStatus) nrStatus.textContent = bits.join(' · ');
+    renderFiles(data.files || []);
     if (nrResult) {
-      if (upload.running) nrResult.textContent = 'uploading to WiGLE + WDGWars…';
+      if (upload.running) nrResult.textContent =
+        'uploading ' + (upload.file || 'latest') + ' to WiGLE + WDGWars…';
       else if (upload.message) nrResult.textContent = upload.message;
     }
     if (nrLink) {
@@ -2340,6 +2409,78 @@ async function nrSave(){
     if (nrToken) nrToken.value = '';
     if (nrWdg) nrWdg.value = '';
     flash('Nightrider keys saved');
+    nrRefresh();
+  } catch (_) { flash('link down', true); }
+}
+
+function nrSize(bytes){
+  const n = Number(bytes || 0);
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+  return n + ' B';
+}
+
+function renderFiles(files){
+  if (!nrFiles) return;
+  nrFiles.replaceChildren();
+  if (!files || !files.length) {
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = 'No wardrive CSV files yet.';
+    nrFiles.appendChild(p);
+    return;
+  }
+  for (const file of files) {
+    const item = document.createElement('div');
+    item.className = 'fileitem';
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = file.name + (file.active ? ' (recording)' : '');
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = nrSize(file.size);
+    const actions = document.createElement('div');
+    actions.className = 'actions';
+    const up = document.createElement('button');
+    up.className = 'act'; up.type = 'button'; up.textContent = 'UP';
+    up.disabled = !!file.active;
+    up.title = file.active ? 'Stop Nightrider first' : 'Upload to WiGLE + WDGWars';
+    up.addEventListener('click', () => nrUploadFile(file.name));
+    const del = document.createElement('button');
+    del.className = 'act danger'; del.type = 'button'; del.textContent = 'DEL';
+    del.disabled = !!file.active;
+    del.title = file.active ? 'Stop Nightrider first' : 'Delete this wardrive';
+    del.addEventListener('click', () => nrDeleteFile(file.name));
+    actions.appendChild(up); actions.appendChild(del);
+    item.appendChild(name); item.appendChild(meta); item.appendChild(actions);
+    nrFiles.appendChild(item);
+  }
+}
+
+async function nrUploadFile(fileName){
+  if (!confirm('Upload ' + fileName + ' to WiGLE and WDGWars?')) return;
+  try {
+    const response = await post('/api/nightrider/upload', {file:fileName});
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      flash(data.error || data.message || 'upload failed', true); return;
+    }
+    flash('upload started: ' + fileName);
+    nrRefresh();
+  } catch (_) { flash('link down', true); }
+}
+
+async function nrDeleteFile(fileName){
+  if (!confirm('Delete ' + fileName + '? This cannot be undone.')) return;
+  try {
+    const response = await post('/api/nightrider/delete', {file:fileName});
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      flash(data.error || data.message || 'delete failed', true); return;
+    }
+    flash('deleted ' + fileName);
     nrRefresh();
   } catch (_) { flash('link down', true); }
 }

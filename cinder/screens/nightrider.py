@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import datetime as dt
+
 from .. import theme
 from ..hardware import nightrider, wardrive
 from ..ui.canvas import Canvas
-from ..ui.widgets import draw_bottom_bar, draw_top_bar
-from .base import Screen, TextScreen
+from ..ui.widgets import MenuItem, draw_bottom_bar, draw_top_bar
+from .base import ListScreen, Screen, TextScreen
 from .wardrive import WardriveQRCodeScreen
 
 _HELP = """# Nightrider
@@ -44,12 +46,17 @@ keys, then upload. The same page
 links to the Nightrider live
 dashboard and phone GPS page.
 
-## Data
+## Files
+
+Press f on the dashboard to pick a
+saved CSV. Enter uploads it to
+WiGLE + WDGWars; d deletes it. The
+active recording file is protected.
 
 CSV files live under:
   /var/lib/cinder/wardrive
-Uploads need your own WiGLE API
-name/token and a separate confirm.
+Uploads need your own WiGLE and
+WDGWars keys and a separate confirm.
 
 Only record where you are allowed
 to be. A wardrive stores MAC
@@ -237,17 +244,7 @@ class NightriderScreen(Screen):
         self.app.start_job("Nightrider upload", work, timeout=220, on_done=done)
 
     def _files(self) -> None:
-        rows = wardrive.files(self.app.paths)
-        lines = ["# Nightrider CSV files", ""]
-        for path in rows[:20]:
-            try:
-                lines.append(f"{path.name}  {path.stat().st_size} bytes")
-            except OSError:
-                lines.append(path.name)
-        if not rows:
-            lines.append("No wardrive CSV files yet.")
-        self.app.push(TextScreen(self.app, "Nightrider files", lines,
-                                 "Field / Nightrider / Files"))
+        self.app.push(NightriderFilesScreen(self.app))
 
     # -- drawing ---------------------------------------------------------
     def _pill(self, c: Canvas, right: int, y: int, text: str, fill) -> None:
@@ -378,7 +375,7 @@ class NightriderScreen(Screen):
         else:
             c.text((x0, y), "s start · q phone QR · w web dashboard", 7,
                    theme.TEXT_FAINT)
-        c.text((x1, y), "u upload · g GPS", 7, theme.TEXT_FAINT, anchor="ra")
+        c.text((x1, y), "u upload · f files", 7, theme.TEXT_FAINT, anchor="ra")
         draw_bottom_bar(c, self)
 
     @staticmethod
@@ -399,3 +396,131 @@ class NightriderScreen(Screen):
         if dbm >= -75:
             return theme.AMBER
         return theme.RED
+
+
+def _file_label(name: str) -> str:
+    try:
+        stamp = name[len("wardrive-"):-len(".csv")]
+        return dt.datetime.strptime(stamp, "%Y%m%d-%H%M%S").strftime(
+            "%Y-%m-%d %H:%M")
+    except (ValueError, TypeError):
+        return name
+
+
+def _file_size(size: int) -> str:
+    if size >= 1024 * 1024:
+        return f"{size / (1024 * 1024):.1f} MB"
+    if size >= 1024:
+        return f"{size / 1024:.1f} KB"
+    return f"{size} B"
+
+
+class NightriderFilesScreen(ListScreen):
+    title = "Wardrive files"
+    breadcrumb = "Field / Nightrider / Files"
+    empty_text = "No wardrive CSV files yet."
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.session = getattr(app, "nightrider_session", None)
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def hints(self):
+        return [("enter", "Upload"), ("d", "Delete"), ("esc", "Back")]
+
+    def _active(self) -> str:
+        if self.session is None or not self.session.running:
+            return ""
+        try:
+            return str(self.session.status().get("file") or "")
+        except Exception:
+            return ""
+
+    def refresh(self) -> None:
+        active = self._active()
+        items = []
+        for path in wardrive.files(self.app.paths):
+            try:
+                size = path.stat().st_size
+            except OSError:
+                continue
+            detail = _file_size(size)
+            if path.name == active:
+                detail += " · recording"
+            items.append(MenuItem(
+                _file_label(path.name), detail,
+                status="current" if path.name == active else "available",
+                icon="logs", data=path))
+        self.set_items(items, keep=True)
+
+    def _selected(self):
+        if not self.menu.items:
+            return None
+        index = max(0, min(self.menu.index, len(self.menu.items) - 1))
+        return self.menu.items[index]
+
+    def on_key(self, event) -> bool:
+        if event.key == "esc":
+            self.app.back()
+            return True
+        if event.key == "d":
+            item = self._selected()
+            if item is not None:
+                self._delete(item.data)
+            return True
+        if event.key == "u":
+            item = self._selected()
+            if item is not None:
+                self._upload(item.data)
+            return True
+        return super().on_key(event)
+
+    def on_activate(self, item: MenuItem) -> None:
+        self._upload(item.data)
+
+    def _upload(self, path) -> None:
+        if path is None:
+            return
+        if path.name == self._active():
+            self.app.toast("stop Nightrider before uploading the active file")
+            return
+        self.app.require_active(
+            "", f"Upload {path.name} to WiGLE and WDGWars using the saved "
+                "API keys. This sends the observations in this CSV to both "
+                "services.", lambda: self._do_upload(path))
+
+    def _do_upload(self, path) -> None:
+        def work(job):
+            ok, message = wardrive.upload_both(self.app.paths, path, job)
+            return ok, message
+
+        def done(result):
+            ok, message = result if isinstance(result, tuple) else (bool(result), "")
+            parts = [line.split(" — ", 1)[0]
+                     for line in str(message).splitlines() if line.strip()]
+            summary = " · ".join(parts) or ("upload OK" if ok else "upload failed")
+            self.app.toast(summary[:64])
+
+        self.start(f"Upload {path.name}", work, on_done=done, timeout=300)
+
+    def _delete(self, path) -> None:
+        if path is None:
+            return
+        if path.name == self._active():
+            self.app.toast("stop Nightrider before deleting the active file")
+            return
+        self.app.confirm(
+            "Delete wardrive",
+            f"Delete {path.name}? This cannot be undone.",
+            "Delete", lambda: self._do_delete(path), danger=True)
+
+    def _do_delete(self, path) -> None:
+        try:
+            path.unlink()
+        except OSError as exc:
+            self.app.toast(str(exc)[:60])
+            return
+        self.app.toast(f"deleted {path.name}")
+        self.refresh()
