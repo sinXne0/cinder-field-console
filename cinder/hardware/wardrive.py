@@ -33,7 +33,9 @@ CSV_HEADER = ("MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,"
               "CurrentLatitude,CurrentLongitude,AltitudeMeters,"
               "AccuracyMeters,RCOIs,MfgrId,Type")
 APP_VERSION = "0.1"
-GPSD_SOCKET = Path("/var/run/gpsd.sock")
+GPSD_SOCKET = Path("/run/gpsd.sock")
+GPSD_SOCKETS = (GPSD_SOCKET, Path("/var/run/gpsd.sock"))
+GPSD_TCP = ("127.0.0.1", 2947)
 
 
 # ---------------------------------------------------------------------------
@@ -54,13 +56,32 @@ class GpsFix:
             self.ts = time.time()
 
 
-def _gpsd_fix(timeout: float = 1.2) -> GpsFix | None:
-    if not GPSD_SOCKET.exists():
-        return None
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(0.4)
+def _gpsd_connect(timeout: float = 0.4):
+    """Connect to gpsd over its Unix socket or the local TCP fallback."""
+    for path in GPSD_SOCKETS:
+        if not path.exists():
+            continue
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        try:
+            sock.connect(str(path))
+            return sock
+        except OSError:
+            try:
+                sock.close()
+            except OSError:
+                pass
     try:
-        sock.connect(str(GPSD_SOCKET))
+        return socket.create_connection(GPSD_TCP, timeout=timeout)
+    except OSError:
+        return None
+
+
+def _gpsd_fix(timeout: float = 1.2) -> GpsFix | None:
+    sock = _gpsd_connect()
+    if sock is None:
+        return None
+    try:
         sock.sendall(b'?WATCH={"enable":true,"json":true}\n')
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -245,7 +266,14 @@ def serial_gps_devices() -> list[str]:
 
 
 def gpsd_running() -> bool:
-    return GPSD_SOCKET.exists()
+    sock = _gpsd_connect(0.3)
+    if sock is None:
+        return False
+    try:
+        sock.close()
+    except OSError:
+        pass
+    return True
 
 
 def gps_dongle_status() -> dict:
@@ -280,23 +308,28 @@ def ensure_gpsd(restart: bool = False) -> tuple[bool, str]:
             time.sleep(0.1)
         if gpsd_running():
             return False, "gpsd is still running; stop it manually"
+        for path in GPSD_SOCKETS:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
     if not devices:
         return False, "no USB GPS dongle found (/dev/ttyUSB* or /dev/ttyACM*)"
     if tool("gpsd") is None:
         return False, "gpsd is not installed (sudo apt install gpsd)"
     device = devices[0]
     try:
-        subprocess.Popen(["gpsd", "-n", device],
+        subprocess.Popen(["gpsd", "-n", "-F", str(GPSD_SOCKET), device],
                          stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL,
                          start_new_session=True)
     except OSError as exc:
         return False, str(exc)
-    for _ in range(30):
+    for _ in range(40):
         if gpsd_running():
             return True, f"gpsd started on {device}"
         time.sleep(0.1)
-    return False, f"gpsd did not create {GPSD_SOCKET}"
+    return False, f"gpsd did not become ready on {device}"
 
 
 # ---------------------------------------------------------------------------

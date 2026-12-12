@@ -28,18 +28,43 @@ STRIDE = WIDTH * 2
 BAUD = 921600
 
 BY_ID = "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0"
+GPS_MARKERS = (b"$GP", b"$GN", b"$GL", b"$GA", b"$BD", b"\xb5\x62")
+
+
+def looks_like_gps(port: str) -> bool:
+    """Read-only probe so a CH340 GPS is never mistaken for the CYD display."""
+    for baud in (9600, 38400, 4800, 115200):
+        try:
+            ser = serial.Serial(port, baud, timeout=0.4)
+            try:
+                data = ser.read(256)
+            finally:
+                ser.close()
+        except (serial.SerialException, OSError):
+            continue
+        if any(marker in data for marker in GPS_MARKERS):
+            return True
+    return False
+
+
+def _candidates() -> list[str]:
+    found: list[str] = []
+    if Path(BY_ID).exists():
+        found.append(BY_ID)
+    for info in list_ports.comports():
+        if info.vid == 0x1A86 and info.pid == 0x7523:
+            found.append(info.device)
+    for pattern in ("/dev/ttyUSB*", "/dev/ttyACM*"):
+        found.extend(sorted(glob.glob(pattern)))
+    return list(dict.fromkeys(found))
 
 
 def find_port() -> str | None:
-    if Path(BY_ID).exists():
-        return BY_ID
-    for info in list_ports.comports():
-        if info.vid == 0x1A86 and info.pid == 0x7523:
-            return info.device
-    for pattern in ("/dev/ttyUSB*", "/dev/ttyACM*"):
-        found = sorted(glob.glob(pattern))
-        if found:
-            return found[0]
+    for port in _candidates():
+        if looks_like_gps(port):
+            print(f"cyd-usb: skipping GPS/NMEA on {port}", flush=True)
+            continue
+        return port
     return None
 
 

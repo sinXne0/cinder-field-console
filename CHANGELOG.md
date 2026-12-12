@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.59.35 — 2026-12-11
+
+### GPS dongle fixes
+
+- The CYD USB mirror no longer grabs a CH340 GPS. It probes candidate serial
+  ports read-only for NMEA/UBX and skips receivers like the Quectel LC86.
+- gpsd is started with an explicit `/run/gpsd.sock`, removes stale sockets,
+  and Cinder can also read gpsd over its local TCP fallback.
+- Dongle detection now works with the CH340-attached Quectel LC86 at 9600.
+- GPS source can remain Phone, Auto, or Dongle; the dongle is used when
+  selected or when Auto has no fresh phone fix.
+
 ## 0.59.34 — 2026-12-11
 
 ### Wardrive files hotfix
