@@ -1,0 +1,360 @@
+"""Nightrider: live Wi-Fi + BLE wardriving dashboard."""
+
+from __future__ import annotations
+
+from .. import theme
+from ..hardware import nightrider, wardrive
+from ..ui.canvas import Canvas
+from ..ui.widgets import draw_bottom_bar, draw_top_bar
+from .base import Screen, TextScreen
+from .wardrive import WardriveQRCodeScreen
+
+_HELP = """# Nightrider
+
+Wi-Fi + BLE wardriving with phone GPS.
+
+## Start
+
+Press s. Cinder starts a managed
+Wi-Fi scan, a BLE scan, the local
+HTTPS page and a WiGLE CSV.
+
+## Phone GPS
+
+Press q and scan the QR code.
+Tap START GPS, allow location and
+keep the page open. A stale or
+backgrounded tab is ignored, so
+observations are never tagged with
+an old position.
+
+## Web dashboard
+
+Press w for a QR to the live web
+dashboard: counts, feed, WiGLE keys
+and upload.
+
+## Data
+
+CSV files live under:
+  /var/lib/cinder/wardrive
+Uploads need your own WiGLE API
+name/token and a separate confirm.
+
+Only record where you are allowed
+to be. A wardrive stores MAC
+addresses and your location history.
+"""
+
+
+class NightriderScreen(Screen):
+    title = "Nightrider"
+    breadcrumb = "Field / Wardrive"
+    subtitle = "Wi-Fi + BLE wardrive · phone GPS · WiGLE CSV"
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.session = getattr(app, "nightrider_session", None)
+        self._last = 0.0
+        self._last_running = None
+        self._stopping = False
+
+    def on_enter(self) -> None:
+        self.session = getattr(self.app, "nightrider_session", None)
+        self._last_running = (self.session.running
+                              if self.session is not None else False)
+        self.app.invalidate()
+
+    def on_tick(self, now: float) -> bool:
+        if self.session is None:
+            return False
+        running = bool(self.session.running)
+        if running != self._last_running:
+            self._last_running = running
+            self._last = now
+            return True
+        if not running:
+            return False
+        if now - self._last < 1.0:
+            return False
+        self._last = now
+        return True
+
+    def hints(self):
+        start = "Stop" if (self.session is not None
+                           and self.session.running) else "Start"
+        return [("s", start), ("q", "QR"), ("w", "Web"), ("esc", "Back")]
+
+    def on_key(self, event) -> bool:
+        key = event.key
+        if key == "esc":
+            self.app.back()
+            return True
+        if key in ("s", "enter", " "):
+            self._toggle()
+            return True
+        if key == "q":
+            self._qr()
+            return True
+        if key == "w":
+            self._web()
+            return True
+        if key == "u":
+            self._upload()
+            return True
+        if key == "f":
+            self._files()
+            return True
+        if key in ("h", "?"):
+            self.app.push(TextScreen(self.app, "Nightrider help", _HELP,
+                                     "Field / Nightrider / Help"))
+            return True
+        return False
+
+    # -- actions ---------------------------------------------------------
+    def _toggle(self) -> None:
+        if self._stopping:
+            return
+        if self.session is not None and self.session.running:
+            self._stop()
+            return
+        self.app.require_active(
+            "",
+            "Start Nightrider. It performs active Wi-Fi and BLE scans, opens a "
+            "local HTTPS page for phone GPS and WiGLE keys, and records "
+            "observations to a local WiGLE CSV. Nothing is uploaded without a "
+            "separate confirmation.",
+            self._start, confirm_label="Start")
+
+    def _start(self) -> None:
+        self.session = nightrider.NightriderSession(self.app.paths)
+        self._stopping = False
+        if not self.session.start():
+            self.app.toast(f"nightrider failed: {self.session.error}")
+            self.app.nightrider_session = self.session
+            self.app.invalidate()
+            return
+        self.app.nightrider_session = self.session
+        self._last_running = True
+        self.app.toast("Nightrider running · q for phone GPS")
+        self.app.invalidate()
+
+    def _stop(self) -> None:
+        if self.session is None:
+            return
+        self._stopping = True
+        self.app.invalidate()
+
+        def work(job):
+            self.session.stop()
+            job.progress(1.0, "stopped")
+            return True
+
+        def done(_job):
+            self._stopping = False
+            self._last_running = False
+            self.app.toast("Nightrider stopped")
+            self.app.invalidate()
+
+        self.app.start_job("Nightrider stop", work, timeout=20, on_done=done)
+
+    def _qr(self) -> None:
+        web = getattr(self.session, "web", None)
+        if web is None:
+            self.app.toast("start Nightrider first")
+            return
+        self.app.push(WardriveQRCodeScreen(
+            self.app, "Phone GPS", web.gps_url(),
+            "Tap START GPS, allow location, and keep this page open."))
+
+    def _web(self) -> None:
+        web = getattr(self.session, "web", None)
+        if web is None:
+            self.app.toast("start Nightrider first")
+            return
+        self.app.push(WardriveQRCodeScreen(
+            self.app, "Nightrider web", web.base("/"),
+            "Open on a phone or laptop for the live feed, keys and upload."))
+
+    def _upload(self) -> None:
+        self.app.require_active(
+            "", "Upload the latest Nightrider CSV to api.wigle.net. This sends "
+                "SSID/BSSID/BLE/GPS observations using the saved API key.",
+            self._do_upload)
+
+    def _do_upload(self) -> None:
+        def work(job):
+            ok, message = wardrive.upload(self.app.paths,
+                                          wardrive.latest_file(self.app.paths),
+                                          job)
+            job.log(("+ " if ok else "!") + message)
+            job.progress(1.0, "done")
+            return ok
+
+        self.start("WiGLE upload", work,
+                   on_done=lambda ok: self.app.toast(
+                       "WiGLE upload accepted" if ok else "WiGLE upload failed"),
+                   timeout=220)
+
+    def _files(self) -> None:
+        rows = wardrive.files(self.app.paths)
+        lines = ["# Nightrider CSV files", ""]
+        for path in rows[:20]:
+            try:
+                lines.append(f"{path.name}  {path.stat().st_size} bytes")
+            except OSError:
+                lines.append(path.name)
+        if not rows:
+            lines.append("No wardrive CSV files yet.")
+        self.app.push(TextScreen(self.app, "Nightrider files", lines,
+                                 "Field / Nightrider / Files"))
+
+    # -- drawing ---------------------------------------------------------
+    def _pill(self, c: Canvas, right: int, y: int, text: str, fill) -> None:
+        width = c.text_width(text, 8, bold=True) + 12
+        c.draw.rounded_rectangle((right - width, y, right, y + 14),
+                                 radius=7, fill=fill)
+        c.text((right - width // 2, y + 7), text, 8, theme.BLACK,
+               bold=True, anchor="mm")
+
+    def draw(self, c: Canvas) -> None:
+        draw_top_bar(c, self.app, self)
+        x0, x1 = theme.PAD, theme.WIDTH - theme.PAD
+        top = theme.CONTENT_TOP
+        session = self.session
+        running = bool(session is not None and session.running)
+        stats = session.status() if session is not None else {}
+        web = getattr(session, "web", None) if session is not None else None
+
+        # header ---------------------------------------------------------
+        c.text((x0, top), "NIGHTRIDER", 12, theme.ACCENT, bold=True)
+        if self._stopping:
+            label, colour = "STOPPING", theme.AMBER
+        elif running:
+            label, colour = "LIVE", theme.ACID
+        elif session is not None:
+            label, colour = "IDLE", theme.TEXT_DIM
+        else:
+            label, colour = "READY", theme.AMBER
+        self._pill(c, x1, top + 1, label, colour)
+
+        gps_text = "press q for phone GPS"
+        gps_colour = theme.TEXT_FAINT
+        if session is not None:
+            age = session.gps.age()
+            if session.gps.fresh():
+                gps_text = "LOCK" + (f" · {age:.0f}s" if age is not None else "")
+                gps_colour = theme.ACID
+            elif age is not None:
+                gps_text = "STALE" + (f" · {age:.0f}s" if age is not None else "")
+                gps_colour = theme.AMBER
+            else:
+                gps_text = "NO FIX · press q"
+                gps_colour = theme.RED if running else theme.TEXT_FAINT
+        c.text((x0, top + 17), "GPS", 7, theme.TEXT_FAINT, bold=True)
+        c.text((x0 + 24, top + 16), gps_text, 8, gps_colour)
+        if web is not None:
+            url = web.base("/").split("?", 1)[0].rstrip("/")
+            c.text((x1, top + 16), c.fit(url, 120, 7), 7, theme.TEXT_FAINT,
+                   anchor="ra", mono=True)
+
+        # counters -------------------------------------------------------
+        cards = [
+            ("WI-FI", stats.get("wifi", 0), theme.ACCENT),
+            ("BLE", stats.get("ble", 0), theme.BLUE),
+            ("OPEN", stats.get("open", 0), theme.AMBER),
+            ("ROWS", stats.get("rows", 0), theme.TEXT),
+        ]
+        gap = 5
+        width = (x1 - x0 - gap * 3) // 4
+        card_top = top + 26
+        for index, (label, value, colour) in enumerate(cards):
+            cx = x0 + index * (width + gap)
+            c.draw.rounded_rectangle((cx, card_top, cx + width, card_top + 28),
+                                     radius=5, fill=theme.PANEL,
+                                     outline=theme.LINE_SOFT)
+            c.text((cx + 7, card_top + 4), label, 7, theme.TEXT_FAINT,
+                   bold=True)
+            c.text((cx + 7, card_top + 12), str(value), 15, colour, bold=True)
+
+        # live feed ------------------------------------------------------
+        panel = (x0, top + 57, x1, top + 111)
+        c.draw.rounded_rectangle(panel, radius=5, fill=theme.PANEL,
+                                 outline=theme.LINE_SOFT)
+        c.text((x0 + 8, top + 61), "LIVE FEED", 7, theme.TEXT_FAINT, bold=True)
+        c.text((x1 - 8, top + 61), "Wi-Fi + BLE", 7, theme.TEXT_FAINT,
+               anchor="ra")
+        feed = stats.get("feed", []) if session is not None else []
+        if not running and session is None:
+            lines = [
+                "1. press s to start",
+                "2. press q and scan the phone QR",
+                "3. keep the GPS page open",
+                "rows save to a WiGLE CSV",
+            ]
+            for index, line in enumerate(lines):
+                c.text((x0 + 10, top + 75 + index * 9), line, 8,
+                       theme.TEXT_DIM)
+        elif not feed:
+            if session is not None and not session.gps.fresh():
+                text = "Waiting for phone GPS · press q"
+            else:
+                text = "Scanning Wi-Fi and BLE…"
+            c.text((x0 + 10, top + 80), text, 8, theme.TEXT_DIM)
+        else:
+            for index, row in enumerate(feed[:4]):
+                y = top + 75 + index * 9
+                kind = row.get("type", "WIFI")
+                badge_colour = (theme.BLUE if kind == "BLE" else theme.ACCENT)
+                c.text((x0 + 9, y), "B" if kind == "BLE" else "W",
+                       7, badge_colour, bold=True, anchor="lm")
+                c.text((x0 + 19, y), c.fit(str(row.get("name", "")), 118, 8,
+                                           bold=True), 8, theme.TEXT,
+                       bold=True, anchor="lm")
+                dbm = row.get("dbm")
+                c.text((x0 + 145, y), f"{dbm} dBm" if dbm is not None else "--",
+                       8, self._dbm_colour(dbm), anchor="lm", mono=True)
+                self._bars(c, x0 + 196, y, int(row.get("signal", 0)))
+                if kind == "BLE":
+                    right = "BLE"
+                else:
+                    right = f"ch{row.get('channel', '')} {row.get('security', '')}"
+                c.text((x1 - 8, y), c.fit(right, 72, 7), 7, theme.TEXT_FAINT,
+                       anchor="rm")
+
+        # status line ----------------------------------------------------
+        y = top + 116
+        error = stats.get("error") or stats.get("wifi_error") or stats.get("ble_error")
+        if error:
+            c.text((x0, y), c.fit(str(error), x1 - x0, 7), 7, theme.RED)
+        elif self._stopping:
+            c.text((x0, y), "stopping radios…", 7, theme.AMBER)
+        elif session is not None:
+            file_name = stats.get("file") or "-"
+            c.text((x0, y), c.fit(f"rows {stats.get('rows', 0)} · {file_name}",
+                                  x1 - x0 - 70, 7), 7, theme.TEXT_FAINT,
+                   mono=True)
+        else:
+            c.text((x0, y), "s start · q phone QR · w web dashboard", 7,
+                   theme.TEXT_FAINT)
+        c.text((x1, y), "u upload · f files", 7, theme.TEXT_FAINT, anchor="ra")
+        draw_bottom_bar(c, self)
+
+    @staticmethod
+    def _bars(c: Canvas, x: int, y: int, signal: int) -> None:
+        lit = max(0, min(4, 1 + int(signal // 25)))
+        colour = (theme.ACID if signal >= 70 else
+                  theme.AMBER if signal >= 35 else theme.RED)
+        for index in range(4):
+            c.rect((x + index * 4, y - 2, x + index * 4 + 3, y + 3),
+                   fill=colour if index < lit else theme.PANEL_HI)
+
+    @staticmethod
+    def _dbm_colour(dbm):
+        if dbm is None:
+            return theme.TEXT_FAINT
+        if dbm >= -55:
+            return theme.ACID
+        if dbm >= -75:
+            return theme.AMBER
+        return theme.RED

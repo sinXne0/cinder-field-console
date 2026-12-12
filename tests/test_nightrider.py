@@ -1,0 +1,140 @@
+"""Nightrider wardrive backend, CSV and screen tests."""
+
+from __future__ import annotations
+
+import csv
+import time
+from types import SimpleNamespace
+
+from cinder.hardware import nightrider, wardrive, wifi
+
+
+class FakeGps:
+    def __init__(self):
+        self.fix_value = wardrive.GpsFix(40.0, -75.0, 12.5, 4.0, "phone")
+        self.last_error = ""
+
+    def fix(self):
+        return self.fix_value
+
+    def fresh(self):
+        return True
+
+    def age(self):
+        return 2.0
+
+    def status(self):
+        return "LOCK 40.00000,-75.00000 phone 2s"
+
+
+class FakeWifi:
+    error = ""
+
+    def snapshot(self):
+        return []
+
+
+class FakeBle:
+    error = ""
+
+    def snapshot(self):
+        return []
+
+
+def _paths(tmp_path):
+    return SimpleNamespace(data=tmp_path)
+
+
+def test_ble_row_has_wigle_columns():
+    device = nightrider.BleObservation("AA:BB:CC:DD:EE:FF", "Watch", -55)
+    fix = wardrive.GpsFix(40.0, -75.0, 12.5, 4.0, "phone")
+    row = wardrive._ble_row(device, fix)
+    assert len(row) == 14
+    assert row[0] == "AA:BB:CC:DD:EE:FF"
+    assert row[1] == "Watch"
+    assert row[6] == "-55"
+    assert row[-1] == "BLE"
+
+
+def test_recorder_writes_wifi_and_ble(tmp_path):
+    paths = _paths(tmp_path)
+    gps = FakeGps()
+    recorder = nightrider.NightriderRecorder(paths, FakeWifi(), FakeBle(), gps)
+    target = tmp_path / "rows.csv"
+    with target.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        ap = wifi.ScanEntry("02:11:22:33:44:55", "FIELD-LAB", -42, "6",
+                            "2437", "WPA2")
+        assert recorder._record_wifi(writer, ap, gps.fix_value)
+        assert not recorder._record_wifi(writer, ap, gps.fix_value)
+        device = nightrider.BleObservation("AA:BB:CC:DD:EE:FF", "Watch", -55)
+        assert recorder._record_ble(writer, device, gps.fix_value)
+    lines = target.read_text().splitlines()
+    assert len(lines) == 2
+    assert lines[0].endswith("WIFI")
+    assert lines[1].endswith("BLE")
+    assert recorder.rows == 2
+    assert len(recorder.wifi_seen) == 1
+    assert len(recorder.ble_seen) == 1
+    feed = recorder.feed()
+    assert {row["type"] for row in feed} == {"WIFI", "BLE"}
+
+
+def test_gps_staleness_and_manual_fix():
+    gps = wardrive.GpsReader(max_age=0.1)
+    gps.phone_update(40.0, -75.0, 5.0)
+    assert gps.fresh()
+    time.sleep(0.2)
+    assert not gps.fresh()
+    assert gps.fix() is None
+    gps.manual_update(41.0, -76.0, 3.0)
+    assert gps.fresh()
+    assert gps.fix() is not None
+    assert "LOCK" in gps.status()
+    assert "manual" in gps.status()
+
+
+def test_nightrider_session_status_without_hardware(tmp_path):
+    session = nightrider.NightriderSession(_paths(tmp_path), wifi_iface="wlan0")
+    status = session.status()
+    assert status["wifi"] == 0
+    assert status["ble"] == 0
+    assert status["rows"] == 0
+    assert "gps" in status
+    assert status["iface"] == "wlan0"
+    session.stop()
+
+
+def test_nightrider_screen_and_pages(tmp_path):
+    from cinder.app import App
+    from cinder.screens.home import HomeScreen, _make_screen
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.replace_root(HomeScreen(app))
+        screen = _make_screen(app, "nightrider")
+        assert screen is not None
+        app.push(screen)
+        app.draw()
+        assert screen.title == "Nightrider"
+
+        paths = _paths(tmp_path / "data")
+        gps = wardrive.GpsReader()
+        gps.phone_update(40.0, -75.0, 6.0)
+        web = wardrive.WardriveWeb(
+            paths, gps, stats=lambda: {
+                "running": True, "wifi": 3, "ble": 2, "open": 1,
+                "rows": 9, "file": "wardrive-test.csv",
+                "gps": gps.status(), "feed": [
+                    {"type": "WIFI", "name": "FIELD-LAB",
+                     "mac": "02:11:22:33:44:55", "dbm": -42,
+                     "channel": "6", "security": "WPA2"},
+                ],
+            })
+        keys_page = wardrive._keys_page(web)
+        gps_page = wardrive._gps_page(web)
+        assert "Nightrider" in keys_page
+        assert "FIELD-LAB" in keys_page
+        assert "START GPS" in gps_page
+    finally:
+        app.shutdown()

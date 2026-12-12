@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.59.25 — 2026-12-11
+
+### Nightrider wardriving
+
+- Added Nightrider as a native field module: Wi-Fi + BLE scanning, phone GPS
+  over an HTTPS QR page, WiGLE CSV recording and upload.
+- The scanner is self-contained and no longer requires Recon to be running.
+  It uses managed `iw scan` for real dBm and falls back to `nmcli`.
+- BLE scanning uses BlueZ/`btmgmt`; the CSV carries both `WIFI` and `BLE` rows.
+- New dashboard: live AP/BLE/open/row counts, GPS lock/stale state, strongest
+  live feed, signal bars, web address and capture file.
+- New phone page with START/STOP, accuracy, stale protection and manual
+  coordinates; the web dashboard shows live counts, feed, WiGLE keys and
+  upload.
+- Access from Home -> Nightrider or Recon -> Nightrider wardrive.
+- Stale fixes never tag captures; the phone page must stay in the foreground.
+
 ## 0.59.24 — 2026-12-10
 
 ### Live reader, no frozen result

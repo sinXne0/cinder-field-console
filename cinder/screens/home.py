@@ -39,6 +39,7 @@ MODULES = [
     ("wifi", "Wi-Fi", "wifi", "passive scan", "field"),
     ("bluetooth", "Bluetooth", "bt", "recon", "field"),
     ("recon", "Recon", "net", "APs + clients", "field"),
+    ("nightrider", "Nightrider", "wifi", "WiFi + BLE wardrive", "field"),
     ("lora", "LoRa", "net", "APRS", "field"),
     ("rfops", "RF Ops", "net", "2 field tools", "field"),
     ("wififinder", "Wi-Fi Radar", "wifi", "signal + clicks", "field"),
@@ -638,6 +639,9 @@ def _make_screen(app, key: str):
     if key == "recon":
         from .recon import ReconScreen
         return ReconScreen(app)
+    if key == "nightrider":
+        from .nightrider import NightriderScreen
+        return NightriderScreen(app)
     if key == "lora":
         from .lora import LoraScreen
         return LoraScreen(app)

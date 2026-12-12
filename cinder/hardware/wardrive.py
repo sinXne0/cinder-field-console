@@ -91,17 +91,32 @@ def _gpsd_fix(timeout: float = 1.2) -> GpsFix | None:
 
 
 class GpsReader:
-    def __init__(self) -> None:
+    """Phone/gpsd fixes with explicit staleness protection.
+
+    A backgrounded phone tab silently stops sending fixes.  Treating an old
+    position as current would stamp new observations with a place we have
+    already left, so rows are only written while a fix is fresh.
+    """
+
+    def __init__(self, max_age: float = 30.0) -> None:
         self._lock = threading.Lock()
         self._phone: GpsFix | None = None
         self._last: GpsFix | None = None
+        self._manual = False
+        self.max_age = max(0.1, float(max_age))
         self.last_error = ""
 
     def phone_update(self, lat: float, lon: float, accuracy: float = 0,
-                     altitude: float = 0) -> None:
+                     altitude: float = 0, manual: bool = False) -> None:
         with self._lock:
-            self._phone = GpsFix(lat, lon, altitude, accuracy, "phone", time.time())
+            self._phone = GpsFix(lat, lon, altitude, accuracy, "manual" if manual
+                                 else "phone", time.time())
             self._last = self._phone
+            self._manual = bool(manual)
+
+    def manual_update(self, lat: float, lon: float, accuracy: float = 0,
+                      altitude: float = 0) -> None:
+        self.phone_update(lat, lon, accuracy, altitude, manual=True)
 
     def phone_age(self) -> float:
         with self._lock:
@@ -109,26 +124,48 @@ class GpsReader:
                 return 9999.0
             return time.time() - self._phone.ts
 
+    def age(self) -> float | None:
+        with self._lock:
+            fix = self._phone or self._last
+            manual = self._manual
+        if fix is None:
+            return None
+        if manual:
+            return 0.0
+        return max(0.0, time.time() - fix.ts)
+
+    def fresh(self) -> bool:
+        with self._lock:
+            fix = self._phone or self._last
+            manual = self._manual
+        if fix is None:
+            return False
+        return manual or (time.time() - fix.ts) <= self.max_age
+
     def fix(self) -> GpsFix | None:
         with self._lock:
-            if self._phone is not None and time.time() - self._phone.ts < 15:
-                return self._phone
+            phone = self._phone
+            manual = self._manual
+        if phone is not None and (manual or time.time() - phone.ts <= self.max_age):
+            return phone
         found = _gpsd_fix()
-        if found is not None:
-            self._last = found
+        if found is not None and time.time() - found.ts <= self.max_age:
+            with self._lock:
+                self._last = found
             self.last_error = ""
             return found
-        self.last_error = "no GPS fix (gpsd/serial or phone GPS)"
+        self.last_error = "stale or missing GPS fix (keep the phone page open or use gpsd)"
         return None
 
     def status(self) -> str:
         with self._lock:
-            fix = self._phone if (self._phone is not None
-                                  and time.time() - self._phone.ts < 15) else self._last
+            fix = self._phone or self._last
+            manual = self._manual
         if fix is None:
-            return "no fix"
-        age = int(max(0, time.time() - fix.ts))
-        return f"{fix.lat:.5f},{fix.lon:.5f} {fix.source} {age}s"
+            return "NO FIX"
+        age = 0 if manual else int(max(0, time.time() - fix.ts))
+        state = "LOCK" if (manual or age <= self.max_age) else "STALE"
+        return f"{fix.lat:.5f},{fix.lon:.5f} {fix.source} {age}s {state}"
 
 
 # ---------------------------------------------------------------------------
@@ -218,6 +255,16 @@ def _row(ap, fix: GpsFix) -> list[str]:
         str(ap.dbm if ap.dbm is not None else ""),
         f"{fix.lat:.8f}", f"{fix.lon:.8f}",
         f"{fix.altitude:.1f}", f"{fix.accuracy:.1f}", "", "", "WIFI",
+    ]
+
+
+def _ble_row(device, fix: GpsFix) -> list[str]:
+    return [
+        str(getattr(device, "address", "") or ""),
+        str(getattr(device, "display", "") or ""), "", _stamp(fix.ts),
+        "", "", str(getattr(device, "rssi", "") or ""),
+        f"{fix.lat:.8f}", f"{fix.lon:.8f}",
+        f"{fix.altitude:.1f}", f"{fix.accuracy:.1f}", "", "", "BLE",
     ]
 
 
@@ -368,9 +415,10 @@ def qr_matrix(text: str) -> list[list[bool]]:
 
 
 class WardriveWeb:
-    def __init__(self, paths, gps: GpsReader):
+    def __init__(self, paths, gps: GpsReader, stats=None):
         self.paths = paths
         self.gps = gps
+        self.stats = stats
         self.token = secrets.token_urlsafe(9)
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
@@ -452,6 +500,8 @@ class WardriveWeb:
             "port": self.port,
             "error": self.error,
             "token": self.token,
+            "gps": self.gps.status(),
+            "session": self.stats() if self.stats else {},
         }
 
 
@@ -487,7 +537,7 @@ def _handler_for(web: WardriveWeb):
             if path == "/gps":
                 self._send(200, _gps_page(web))
             elif path == "/status":
-                self._send(200, json.dumps(web.gps.status()), "application/json")
+                self._send(200, json.dumps(web.status()), "application/json")
             else:
                 self._send(200, _keys_page(web))
 
@@ -503,7 +553,8 @@ def _handler_for(web: WardriveWeb):
                     data = json.loads(body.decode("utf-8"))
                     web.gps.phone_update(float(data["lat"]), float(data["lon"]),
                                          float(data.get("accuracy") or 0),
-                                         float(data.get("altitude") or 0))
+                                         float(data.get("altitude") or 0),
+                                         manual=bool(data.get("manual")))
                     self._send(200, '{"ok":true}', "application/json")
                 except (ValueError, KeyError, TypeError):
                     self._send(400, '{"ok":false}', "application/json")
@@ -532,21 +583,79 @@ def _html(title: str, body: str) -> str:
     return ("<!doctype html><html><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width,initial-scale=1'>"
             f"<title>{html.escape(title)}</title><style>"
-            "body{background:#0d0f12;color:#eef2ee;font:16px system-ui;margin:0;padding:20px}"
-            "input{width:100%;padding:10px;margin:6px 0 14px;background:#15191d;"
+            ":root{color-scheme:dark}"
+            "body{background:#0b0e11;color:#eef2ee;font:16px system-ui;margin:0;padding:18px}"
+            "a{color:#3ee0c2}.box{max-width:720px;margin:auto}"
+            "h1{color:#3ee0c2;font-size:24px;margin:0 0 2px;letter-spacing:.04em}"
+            "h2{color:#aebbb3;font-size:13px;text-transform:uppercase;letter-spacing:.12em;margin:24px 0 8px}"
+            ".sub{color:#7a867e;font-size:12px;letter-spacing:.08em;text-transform:uppercase}"
+            ".grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:16px 0}"
+            ".stat{background:#15191d;border:1px solid #2a333a;border-radius:8px;padding:10px}"
+            ".stat span{display:block;color:#7a867e;font-size:10px;letter-spacing:.1em;text-transform:uppercase}"
+            ".stat b{display:block;font-size:24px;color:#eef2ee;margin-top:2px}"
+            ".chip{display:inline-block;border:1px solid #2a333a;border-radius:999px;padding:4px 10px;margin:2px 6px 2px 0;font-size:12px;color:#aebbb3}"
+            ".chip.live{border-color:#3ee0c2;color:#3ee0c2}.chip.warn{border-color:#e8b254;color:#e8b254}"
+            ".chip.bad{border-color:#e8645a;color:#e8645a}"
+            "table{width:100%;border-collapse:collapse;font-size:13px}"
+            "th,td{padding:7px 4px;border-bottom:1px solid #222a30;text-align:left}"
+            "th{color:#7a867e;font-size:10px;text-transform:uppercase;letter-spacing:.1em}"
+            "td.mono,code{font-family:ui-monospace,monospace;color:#3ee0c2;word-break:break-all}"
+            ".muted{color:#7a867e;font-size:12px}.ok{color:#3ee0c2}.warn{color:#e8b254}.bad{color:#e8645a}"
+            "label{display:block;color:#aebbb3;font-size:12px;margin-top:10px}"
+            "input{width:100%;box-sizing:border-box;padding:10px;margin:4px 0 10px;background:#15191d;"
             "color:#eef2ee;border:1px solid #3a444b;border-radius:6px}"
             "button{padding:10px 16px;background:#3ee0c2;color:#07110f;border:0;"
-            "border-radius:6px;font-weight:700}code{color:#3ee0c2;word-break:break-all}"
-            ".box{max-width:520px;margin:auto}h1{color:#3ee0c2}</style></head><body>"
-            f"<div class='box'><h1>{html.escape(title)}</h1>{body}</div></body></html>")
+            "border-radius:6px;font-weight:700;margin:4px 6px 4px 0}"
+            "button.ghost{background:#15191d;color:#eef2ee;border:1px solid #3a444b}"
+            "button.stop{background:#e8645a}"
+            "</style></head><body>"
+            f"<div class='box'><div class='sub'>CINDER · NIGHTRIDER</div>"
+            f"<h1>{html.escape(title)}</h1>{body}</div></body></html>")
+
+
+def _feed_html(feed: list) -> str:
+    out = []
+    for row in feed:
+        kind = str(row.get("type", ""))
+        colour = "ok" if kind == "BLE" else ""
+        out.append(
+            "<tr><td class='" + colour + "'>" + html.escape(kind) + "</td>"
+            "<td>" + html.escape(str(row.get("name", ""))) + "</td>"
+            "<td class='mono'>" + html.escape(str(row.get("mac", ""))) + "</td>"
+            "<td>" + html.escape(str(row.get("dbm", ""))) + " dBm</td>"
+            "<td>" + html.escape(str(row.get("channel", ""))) + "</td>"
+            "<td>" + html.escape(str(row.get("security", ""))) + "</td></tr>")
+    return "".join(out)
 
 
 def _keys_page(web: WardriveWeb) -> str:
     creds = load_credentials(web.paths)
     rows = files(web.paths)
     last = rows[0].name if rows else "none"
+    stats = web.stats() if web.stats else {}
+    wifi_count = stats.get("wifi", 0)
+    ble_count = stats.get("ble", 0)
+    open_count = stats.get("open", 0)
+    row_count = stats.get("rows", 0)
+    gps_text = html.escape(str(stats.get("gps") or web.gps.status()))
+    feed = _feed_html(stats.get("feed", []))
+    filename = html.escape(str(stats.get("file") or last))
     body = f"""
-<p>WiGLE API credentials are stored locally with mode 600.</p>
+<div class='grid'>
+ <div class='stat'><span>Wi-Fi</span><b id='wifi'>{wifi_count}</b></div>
+ <div class='stat'><span>BLE</span><b id='ble'>{ble_count}</b></div>
+ <div class='stat'><span>Open</span><b id='open'>{open_count}</b></div>
+ <div class='stat'><span>Rows</span><b id='rows'>{row_count}</b></div>
+</div>
+<p><span class='chip live' id='live'>LIVE</span>
+<span class='chip' id='gps'>{gps_text}</span></p>
+<p class='muted'>File: <code id='file'>{filename}</code></p>
+<h2>Live feed</h2>
+<table><thead><tr><th>Type</th><th>Name</th><th>MAC</th><th>RSSI</th><th>Ch</th><th>Security</th></tr></thead>
+<tbody id='feed'>{feed}</tbody></table>
+<p class='muted'>Phone GPS: <a href='/gps?token={web.token}'>open the GPS page</a>.
+Keep it in the foreground while driving.</p>
+<h2>WiGLE keys</h2>
 <form method='post' action='/keys?token={web.token}'>
 <label>API name</label><input name='name' value='{html.escape(str(creds.get("name", "")))}'>
 <label>API token</label><input name='token' type='password'
@@ -556,34 +665,94 @@ def _keys_page(web: WardriveWeb) -> str:
 <button>Save keys</button></form>
 <p>Latest file: <code>{html.escape(last)}</code></p>
 <form method='post' action='/upload?token={web.token}'><button>Upload latest</button></form>
-<p><a style='color:#3ee0c2' href='/gps?token={web.token}'>Phone GPS page</a></p>
+<script>
+const TOKEN='{web.token}';
+function esc(value){{return String(value??'').replace(/[&<>"']/g,
+ c=>({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));}}
+function feedRows(rows){{return (rows||[]).map(f=>'<tr><td>'+esc(f.type)+'</td><td>'+
+ esc(f.name)+'</td><td class="mono">'+esc(f.mac)+'</td><td>'+esc(f.dbm)+
+ ' dBm</td><td>'+esc(f.channel||'')+'</td><td>'+esc(f.security||'')+'</td></tr>').join('');}}
+async function refresh(){{try{{
+ const r=await fetch('/status?token='+encodeURIComponent(TOKEN),{{cache:'no-store'}});
+ const d=await r.json(); const s=d.session||{{}};
+ for (const key of ['wifi','ble','open','rows']) {{
+   const el=document.getElementById(key); if(el) el.textContent=s[key]??0;
+ }}
+ const g=document.getElementById('gps'); if(g) g.textContent=d.gps||s.gps||'NO FIX';
+ const file=document.getElementById('file'); if(file) file.textContent=s.file||'none';
+ const feed=document.getElementById('feed'); if(feed) feed.innerHTML=feedRows(s.feed);
+ const live=document.getElementById('live');
+ if(live){{ live.textContent=s.running?'LIVE':'IDLE';
+   live.className='chip '+(s.running?'live':''); }}
+}}catch(e){{}}}}
+setInterval(refresh,2000); refresh();
+</script>
 """
-    return _html("CINDER WiGLE", body)
+    return _html("Nightrider", body)
 
 
 def _gps_page(web: WardriveWeb) -> str:
-    return _html("CINDER phone GPS", f"""
-<p>Allow location access. This page sends your position to CINDER while open.</p>
-<p>Status: <code id='s'>waiting</code></p>
+    return _html("Phone GPS", f"""
+<p>Keep this page in the foreground while driving. Cinder only tags
+observations while the fix is fresh.</p>
+<p><span class='chip' id='live'>WAITING</span>
+<span class='muted' id='coords'>no fix yet</span></p>
+<p><button id='start'>START GPS</button>
+<button id='stop' class='ghost'>STOP</button></p>
+<p class='muted'>If the browser blocks location on a self-signed certificate,
+use the manual fields below.</p>
+<h2>Manual position</h2>
+<label>Latitude</label><input id='mlat' inputmode='decimal' placeholder='40.12345'>
+<label>Longitude</label><input id='mlon' inputmode='decimal' placeholder='-75.12345'>
+<button class='ghost' id='send'>Send manual</button>
 <script>
-const out=document.getElementById('s');
-function send(lat,lon,acc,alt){{
- fetch('/gps/update?token={web.token}',{{method:'POST',headers:{{'Content-Type':'application/json'}},
- body:JSON.stringify({{lat:lat,lon:lon,accuracy:acc||0,altitude:alt||0}})}})
- .then(r=>r.json()).then(()=>{{out.textContent=lat.toFixed(6)+', '+lon.toFixed(6)+
- ' ±'+Math.round(acc||0)+'m';}}).catch(()=>{{out.textContent='send failed';}});
+const TOKEN='{web.token}';
+let watch=null;
+function status(text, cls){{
+ const el=document.getElementById('live');
+ if(el){{el.textContent=text;el.className='chip '+(cls||'');}}
 }}
-function sendPos(p){{send(p.coords.latitude,p.coords.longitude,
- p.coords.accuracy,p.coords.altitude||0);}}
-navigator.geolocation.watchPosition(sendPos,e=>out.textContent='GPS: '+e.message,
- {{enableHighAccuracy:true,maximumAge:1000,timeout:15000}});
-</script>
-<hr>
-<p>If your browser blocks location over a self-signed certificate, enter it:</p>
-<label>Latitude</label><input id='lat' inputmode='decimal'>
-<label>Longitude</label><input id='lon' inputmode='decimal'>
-<button onclick="send(parseFloat(document.getElementById('lat').value),
- parseFloat(document.getElementById('lon').value),0,0)">Send</button>""")
+function post(lat,lon,acc,alt,manual){{
+ return fetch('/gps/update?token='+encodeURIComponent(TOKEN),{{
+  method:'POST',headers:{{'Content-Type':'application/json'}},
+  body:JSON.stringify({{lat:lat,lon:lon,accuracy:acc||0,altitude:alt||0,manual:!!manual}})
+ }}).then(r=>r.json()).then(d=>{{
+  if(!d.ok) throw new Error('send failed');
+  document.getElementById('coords').textContent=
+   lat.toFixed(6)+', '+lon.toFixed(6)+' ±'+Math.round(acc||0)+'m';
+ }});
+}}
+function sendPos(p){{
+ const c=p.coords;
+ status('SENDING','live');
+ post(c.latitude,c.longitude,c.accuracy,c.altitude,false)
+  .then(()=>status('LOCKED','live'))
+  .catch(e=>status('SEND FAILED','bad'));
+}}
+function start(){{
+ if(!navigator.geolocation){{status('NO GEOLOCATION','bad');return;}}
+ navigator.geolocation.getCurrentPosition(p=>{{
+  sendPos(p);
+  watch=navigator.geolocation.watchPosition(sendPos,
+   e=>status('GPS: '+e.message,'bad'),
+   {{enableHighAccuracy:true,maximumAge:1000,timeout:15000}});
+ }}, e=>status('GPS: '+e.message,'bad'),
+ {{enableHighAccuracy:true,timeout:15000}});
+}}
+function stop(){{
+ if(watch!==null){{navigator.geolocation.clearWatch(watch);watch=null;}}
+ status('STOPPED','warn');
+}}
+document.getElementById('start').onclick=start;
+document.getElementById('stop').onclick=stop;
+document.getElementById('send').onclick=function(){{
+ const lat=parseFloat(document.getElementById('mlat').value);
+ const lon=parseFloat(document.getElementById('mlon').value);
+ if(!isFinite(lat)||!isFinite(lon)){{status('BAD COORDS','bad');return;}}
+ post(lat,lon,0,0,true).then(()=>status('MANUAL','warn'))
+  .catch(()=>status('SEND FAILED','bad'));
+}};
+</script>""")
 
 
 def _result_page(ok: bool, message: str) -> str:

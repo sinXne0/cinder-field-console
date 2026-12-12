@@ -704,6 +704,10 @@ class WifiScanner:
         self._thread = None
         self._persist(force=True)
 
+    @property
+    def running(self) -> bool:
+        return (self._thread is not None and self._thread.is_alive())
+
     def elapsed(self) -> float:
         return time.monotonic() - self.started_at if self.started_at else 0.0
 

@@ -490,7 +490,8 @@ class ReconSettingsScreen(ListScreen):
             MenuItem("Probed SSIDs", f"{len(snap['ssids']) if snap else 0}",
                      status="available", icon="net"),
             MenuItem("Export snapshot", "JSON", status="available", icon="logs"),
-            MenuItem("WiGLE wardrive", "GPS + upload", status="available", icon="net"),
+            MenuItem("Nightrider wardrive", "WiFi + BLE + phone GPS",
+                     status="available", icon="net"),
             MenuItem("Adapter / status", "monitor / managed",
                      status="available", icon="shield"),
         ]
@@ -544,9 +545,9 @@ class ReconSettingsScreen(ListScreen):
             self.app.push(ReconSSIDScreen(self.app))
         elif item.label == "Export snapshot":
             self._export()
-        elif item.label == "WiGLE wardrive":
-            from .wardrive import WardriveScreen
-            self.app.push(WardriveScreen(self.app))
+        elif item.label == "Nightrider wardrive":
+            from .nightrider import NightriderScreen
+            self.app.push(NightriderScreen(self.app))
         elif item.label == "Adapter / status":
             self.app.push(TextScreen(self.app, "Recon status",
                                      _status_lines(self.app), "Recon / Status"))

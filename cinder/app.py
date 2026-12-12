@@ -108,6 +108,7 @@ class App:
         self.suspended_log = None
         self.suspended_argv: list[str] = []
         self.wardrive_session = None
+        self.nightrider_session = None
         self.lora_session = None
         self.tracker_monitor = None
         self.rfsurvey_session = None
@@ -146,6 +147,10 @@ class App:
             "recon": cap("recon", "Recon", ["iw"], hardware=True, verified=True,
                          note="passive AP/client/probe recon; cached AP fallback, "
                               "monitor adapter for full capture"),
+            "nightrider": cap("nightrider", "Nightrider", ["iw", "bluetoothctl"],
+                              hardware=True, verified=True,
+                              note="Wi-Fi + BLE wardrive; phone GPS over QR; "
+                                   "WiGLE CSV and upload"),
             "spectrum": cap("spectrum", "Spectrum", ["iw"], hardware=True,
                             note="Wi-Fi channel waterfall; a true spectrum needs "
                                  "rtl_power and an RTL-SDR dongle"),
@@ -653,8 +658,8 @@ class App:
                     job.cancel()
                 except Exception:
                     pass
-        for attr in ("wardrive_session", "lora_session", "tracker_monitor",
-                     "rfsurvey_session", "spectrum_session"):
+        for attr in ("wardrive_session", "nightrider_session", "lora_session",
+                     "tracker_monitor", "rfsurvey_session", "spectrum_session"):
             obj = getattr(self, attr, None)
             if obj is not None:
                 try:
@@ -668,6 +673,7 @@ class App:
             except Exception:
                 pass
         self.wardrive_session = None
+        self.nightrider_session = None
         self.lora_session = None
         self.tracker_monitor = None
         self.rfsurvey_session = None
@@ -1097,7 +1103,8 @@ class App:
             except Exception:
                 pass
             self.rfsurvey_session = None
-        for attr in ("spectrum_session", "people_radar", "wifi_finder", "subghz"):
+        for attr in ("spectrum_session", "people_radar", "wifi_finder",
+                     "subghz", "nightrider_session"):
             obj = getattr(self, attr, None)
             if obj is None:
                 continue
