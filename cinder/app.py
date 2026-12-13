@@ -833,7 +833,8 @@ class App:
                 webui = getattr(self, "webui", None)
                 mirror_active = (webui is not None and webui.running
                                  and now - webui.last_client < 3.0)
-                refresh = 0.10 if mirror_active else 0.5
+                refresh = (0.10 if mirror_active
+                           else getattr(screen, "refresh_interval", 0.5))
                 if self.dirty or now - last_draw > refresh:
                     self.draw()
                     last_draw = now

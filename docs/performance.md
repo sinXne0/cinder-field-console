@@ -63,7 +63,8 @@ Faster next start, less repeated compilation.
   particles, ripples, scanline updates or background frame timers.
 - The carousel only requests a redraw while it is moving. Cinder's normal clock
   refresh still updates the status bar, so the dashboard stays live without a
-  5 fps animation loop.
+  5 fps animation loop. Home's idle redraw interval is **1 second**; the
+  default for moving/status screens remains 0.5 seconds.
 - Rebuild the artwork with `tools/make_home_background.py`. A missing image
   falls back to a simple code-drawn grid instead of leaving the screen blank.
 - Live Scan and Spectrum share one ref-counted `iw scan` loop per interface,

@@ -15,6 +15,9 @@ class Screen:
     subtitle = ""
     # Text-entry screens set this to False so Z/X/C/F still type letters.
     arrow_aliases = True
+    #: Maximum time between idle redraws.  Screens with motion return True from
+    #: ``on_tick`` more often; static screens can stretch this out.
+    refresh_interval = 0.5
 
     def __init__(self, app):
         self.app = app

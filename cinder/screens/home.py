@@ -136,6 +136,8 @@ def _int(value, default: int) -> int:
 class HomeScreen(Screen):
     title = "Dashboard"
     breadcrumb = "Home"
+    # The background is static and the clock ticks once a second.
+    refresh_interval = 1.0
 
     def __init__(self, app):
         super().__init__(app)

@@ -44,6 +44,7 @@ def test_home_uses_static_background_and_toggles(tmp_path):
         home = app.screen
         assert app.settings.home_background is True
         assert isinstance(home.background, StaticBackground)
+        assert home.refresh_interval == 1.0
         app.draw()
         assert app.canvas.image.size == (320, 170)
         app.settings.home_background = False

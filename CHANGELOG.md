@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.63.1 — 2026-12-13
+
+### Lower idle Home redraw rate
+
+- Home now redraws at most once per second while idle instead of twice. The
+  static background does not need 2 fps, and the extra frame was pure overhead.
+- The 1-second clock refresh still updates time, battery, RF and TX state. The
+  carousel still animates immediately on input, and other screens keep their
+  normal 0.5-second idle cadence.
+
 ## 0.63.0 — 2026-12-13
 
 ### Static dashboard art replaces the rain simulation
