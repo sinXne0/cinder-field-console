@@ -646,6 +646,11 @@ rotation = 0
 [ui.faces]
 position_x = 0
 position_y = 54
+# Block-element glyphs render as solid rectangles in DejaVuSansMono.
+intense = "(°_°)"
+cool = "(⌐_⌐)"
+smart = "(*_*)"
+motivated = "(☼_☼)"
 
 [ui.web]
 enabled = true

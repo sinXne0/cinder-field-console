@@ -516,7 +516,11 @@ class HomeScreen(Screen):
         if key == "pwnagotchi":
             engine = getattr(self.app, "pwnagotchi", None)
             if engine is None:
-                return "auto handshakes"
+                from ..hardware.pwnagotchi import PwnagotchiService
+                engine = PwnagotchiService(
+                    self.app.paths, self.app.settings,
+                    sim=self.app.radio_sim)
+                self.app.pwnagotchi = engine
             snap = engine.status()
             if snap["running"]:
                 return f"{snap['handshakes']} hs · {snap['state']}"

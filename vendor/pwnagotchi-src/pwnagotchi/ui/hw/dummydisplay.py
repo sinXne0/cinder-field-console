@@ -28,11 +28,12 @@ class DummyDisplay(DisplayImpl):
         self._layout['aps'] = (int(width/8), 0)
         self._layout['uptime'] = (width-int(width/12), 0)
         self._layout['line1'] = [0, int(height/32), width, int(height/32)]
-        self._layout['line2'] = [0, height-int(height/25)-1, width, height-int(height/25)-1]
+        bottom_y = max(0, height - 14)
+        self._layout['line2'] = [0, bottom_y - 1, width, bottom_y - 1]
         self._layout['friend_face'] = (0, int(height/10))
         self._layout['friend_name'] = (int(width/12), int(height/10))
-        self._layout['shakes'] = (0, height-int(height/25))
-        self._layout['mode'] = (width-int(width/8), height - int (height/25))
+        self._layout['shakes'] = (0, bottom_y)
+        self._layout['mode'] = (width-int(width/8), bottom_y)
         # Pillow 10+ removed FreeTypeFont.getsize().  Cinder ships Pillow 13.
         lw = max(1, int(fonts.Small.getlength("W")))
         lh = max(1, int(getattr(fonts.Small, "size", 10)))

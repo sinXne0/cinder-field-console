@@ -309,8 +309,10 @@ class PwnagotchiSettingsScreen(ListScreen):
             return
         self.service.save_user(**{key: value})
         self.service.reload_settings(self.app.settings)
-        self.app.toast("Pwnagotchi setting saved" +
-                       (" · restart to apply" if self.service.running else ""))
+        note = ""
+        if self.service.running and key != "theme":
+            note = " · restart to apply"
+        self.app.toast("Pwnagotchi setting saved" + note)
         self._build()
         self.app.invalidate()
 

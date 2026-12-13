@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.61.2 — 2026-12-13
+
+### Pwnagotchi screen fit and themes
+
+- The mirrored Pwnagotchi canvas is now 320×145 with the bottom status line
+  moved up, so `PWND`/mode are fully visible above Cinder's key bar instead of
+  being clipped.
+- The face is vertically centered, rendered at a larger size, and unsafe block
+  glyphs (`▃`, `■`, `✜`) are replaced with readable Pwnagotchi face variants.
+- Pwnagotchi Setup now has a **Theme** entry: green, amber, cyan, white or red.
+  The device face recolors immediately and the upstream web UI accent updates
+  on the next ARM.
+- The Home carousel now adopts an already-running Pwnagotchi runtime and shows
+  its live handshake count/state.
+
 ## 0.61.1 — 2026-12-13
 
 ### Pwnagotchi polish and runtime fixes
