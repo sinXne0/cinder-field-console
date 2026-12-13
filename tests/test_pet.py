@@ -223,7 +223,7 @@ def test_training_rounds_drop_food():
     assert pet.training_wins == 2
     assert pet.food_inventory["charcoal_kibble"] >= 2
     assert pet.food_inventory["heat_berries"] >= 1
-    assert "found" in result["message"]
+    assert "kibble" in result["message"]
 
 
 def test_offline_floor_prevents_zeroed_pet():

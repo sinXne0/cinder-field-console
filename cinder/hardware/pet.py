@@ -50,6 +50,9 @@ OFFLINE_FLOORS = {"hunger": 20.0, "energy": 15.0, "bond": 20.0}
 BALANCE_REV = 1
 CARE_PACKAGE = {"charcoal_kibble": 2, "heat_berries": 1,
                 "water_flask": 1}
+TRAINING_FOOD_NAMES = {"charcoal_kibble": "kibble",
+                       "heat_berries": "berries",
+                       "ember_fish_strip": "fish"}
 STARTING_FOOD = {"paw_treat": 3, "ember_fish_strip": 1,
                  "heat_berries": 2, "water_flask": 1}
 DEFAULT_SETTINGS = {
@@ -260,9 +263,9 @@ class Pet:
                 animation = "victory"
                 result["opponent_animation"] = "drone_reboot"
                 drops = self._award_training_food()
-                message = "+30 XP. Training round complete."
+                message = "+30 XP · round complete"
                 if drops:
-                    message += " · found " + " + ".join(drops)
+                    message = "+30 XP · " + " + ".join(drops)
                 if self.training_wins == 1 and "first_round" not in self.unlocked_badges:
                     self.unlocked_badges.append("first_round")
                     self.last_unlocks.append({"type": "badge", "id": "first_round"})
@@ -388,10 +391,9 @@ class Pet:
         labels = []
         for item_id, count in drops:
             self.add_food(item_id, count)
-            if count == 1:
-                labels.append(item_id.replace("_", " "))
-            else:
-                labels.append(f"{count}× {item_id.replace('_', ' ')}")
+            name = TRAINING_FOOD_NAMES.get(item_id,
+                                           item_id.replace("_", " "))
+            labels.append(name if count == 1 else f"{count}× {name}")
         return labels
 
     def add_food(self, item_id, count=1):

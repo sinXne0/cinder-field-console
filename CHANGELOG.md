@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.62.9 — 2026-12-13
+
+### Pet food drops fit on the screen
+
+- Training-round messages now use short food names so the reward is visible on
+  the 320×170 panel: `+30 XP · kibble + berries`, `+30 XP · kibble + fish`.
+- The food is still added to the inventory and appears under `f`.
+
 ## 0.62.8 — 2026-12-13
 
 ### Training no longer strands a recovering pet
