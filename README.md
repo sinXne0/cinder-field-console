@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.63.1+ over the air) · SHA-256
+> (updates to 0.64.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -128,7 +128,16 @@ updates run while Cinder is idle.
 - **System → Loot** browses the local loot tree, previews text/hex, deletes
   files with confirmation and shows the on-device path. The web UI can export
   the whole tree as a ZIP. See [docs/loot.md](docs/loot.md).
-- Over-the-air updates from a self-hosted release feed (see below).
+- **Command palette** on `Ctrl+K` / `F2` (or `s` / `/` on Home) searches
+  modules, actions, loot files, session logs and wardrive CSVs and opens them
+  directly. The terminal keeps its own Ctrl+K binding.
+- **Activity centre** on `Ctrl+N` / `F3` collects recent uploads, updates, radio
+  and storage events with an unread badge on Home.
+- **System → Health & storage** shows temperature, battery, memory, disk,
+  service state, per-area storage usage and safe cleanup actions.
+- Over-the-air updates from a self-hosted release feed, with free-space
+  preflight, staged extraction, install verification and automatic rollback
+  (see below).
 - Passive by default. Anything that transmits or changes hardware is labelled
   `ACTIVE` and requires explicit confirmation. Scope enforcement is on by
   default and can be toggled in Settings, but confirmation is always required.
@@ -368,7 +377,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.63.1+ over the air) |
+| Cinder | 0.42.3 (updates to 0.64.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -437,7 +446,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.63.1 or newer).
+   **System → Updates** to apply the latest OTA (0.64.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -463,8 +472,16 @@ card.
 CINDER updates itself from a small, self-hosted release feed — a `version.json`
 manifest plus a source tarball and its SHA-256. Nothing happens automatically:
 each step is confirmed, the download is checksum-verified, and the new tree is
-staged and checked before a single atomic swap. The previous install becomes
-the rollback backup, so the running console is never overwritten file by file.
+staged under `/var/tmp` and checked before a single atomic swap. Free space is
+checked before download and again before extraction. The extracted tree must
+import and compile; otherwise the previous install is restored automatically.
+The previous install becomes the rollback backup, so the running console is
+never overwritten file by file.
+
+After a successful apply, a health marker is written. A small watchdog runs
+after the next start: if Cinder is still alive after the grace period the
+marker is cleared, and if it is crash-looping the backup is restored and the
+service is restarted.
 
 **Publish a release**
 

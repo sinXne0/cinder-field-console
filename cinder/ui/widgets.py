@@ -210,7 +210,15 @@ def draw_top_bar(c: Canvas, app, screen) -> None:
     c.text((rx, mid), tx, theme.SMALL_FONT, txcol, anchor="rm")
     rx -= c.text_width(tx, theme.SMALL_FONT) + 8
     if app.settings.show_clock:
-        c.text((rx, mid), app.clock_text(), theme.SMALL_FONT, theme.TEXT_DIM, anchor="rm")
+        clock = app.clock_text()
+        c.text((rx, mid), clock, theme.SMALL_FONT, theme.TEXT_DIM, anchor="rm")
+        rx -= c.text_width(clock, theme.SMALL_FONT) + 8
+    activity = getattr(app, "activity", None)
+    unread = int(getattr(activity, "unread", 0) or 0)
+    if unread:
+        badge = "!" + (str(unread) if unread < 10 else "9+")
+        c.text((rx, mid), badge, theme.SMALL_FONT, theme.AMBER,
+               bold=True, anchor="rm")
     c.line((0, theme.TOP_H - 1, theme.WIDTH, theme.TOP_H - 1), fill=theme.LINE)
     c.rect((0, theme.TOP_H, theme.WIDTH, theme.TOP_H), fill=theme.ACCENT_DIM)
 

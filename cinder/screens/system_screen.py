@@ -28,7 +28,8 @@ class SystemScreen(ListScreen):
                      icon="settings"),
             MenuItem("Capabilities", "module matrix", status="available", icon="settings"),
             MenuItem("Power / thermal", "battery + temp", status="available", icon="power"),
-            MenuItem("Storage", self.app.storage_text(), status="available", icon="logs"),
+            MenuItem("Health & storage", self.app.storage_text(), status="available",
+                     icon="shield"),
             MenuItem("Network addresses", "ip addr", status="available", icon="net"),
             MenuItem("Updates", "image-based", status="available", icon="code"),
             MenuItem("Stop all radio", "panic stop + restore adapters",
@@ -60,9 +61,9 @@ class SystemScreen(ListScreen):
         elif item.label == "Power / thermal":
             run_output(self.app, "Power / thermal",
                        lambda job: _lines(job, power.lines()), "Settings / System / Power", timeout=8)
-        elif item.label == "Storage":
-            run_output(self.app, "Storage",
-                       lambda job: _lines(job, _storage_lines(self.app)), "Settings / System / Storage", timeout=6)
+        elif item.label == "Health & storage":
+            from .health import HealthScreen
+            self.app.push(HealthScreen(self.app))
         elif item.label == "Loot":
             from .loot import LootScreen
             self.app.push(LootScreen(self.app))
@@ -193,7 +194,12 @@ class UpdatesScreen(ListScreen):
 
         def work(job):
             from ..hardware import update
-            dest = self.app.paths.cache / "updates"
+            dest = update.download_dir(self.app.paths)
+            root = Path("/opt/cinder")
+            ok, message = update.preflight_download(dest)
+            job.log(("+ " if ok else "!") + message)
+            if not ok:
+                return False
             job.log(f"$ download {manifest['artifact']}")
             job.progress(0.1, "downloading")
             try:
@@ -203,21 +209,49 @@ class UpdatesScreen(ListScreen):
                 job.log("!" + str(exc))
                 return False
             job.log(f"+ checksum verified: {tarball.name}")
+            ok, message = update.preflight_apply(tarball, root)
+            job.log(("+ " if ok else "!") + message)
+            if not ok:
+                return False
             job.progress(0.6, "applying")
             try:
-                backup = update.apply(tarball, Path("/opt/cinder"))
+                backup = update.apply(tarball, root)
             except Exception as exc:
                 job.log("!" + str(exc))
+                self.app.log.event("update", "apply", ok=False,
+                                   version=manifest.get("version", ""),
+                                   detail=str(exc)[:160])
                 return False
             job.log(f"+ previous install backed up: {backup}")
-            for line in update.post_apply(Path("/opt/cinder")):
+            ok, message = update.verify_install(root)
+            job.log(("+ " if ok else "!") + message)
+            if not ok:
+                try:
+                    update.restore(backup, root)
+                    job.log("+ rolled back to the previous install")
+                except Exception as exc:
+                    job.log("! rollback failed: " + str(exc))
+                self.app.log.event("update", "apply", ok=False,
+                                   version=manifest.get("version", ""),
+                                   detail=str(message)[:160])
+                return False
+            for line in update.post_apply(root):
                 job.log("+ " + line)
-            for removed in update.prune_downloads(dest, keep=2):
+            try:
+                marker = update.write_health_marker(
+                    self.app.paths, backup, manifest["version"])
+                job.log(f"+ health marker: {marker}")
+            except OSError as exc:
+                job.log("! health marker failed: " + str(exc))
+            for removed in update.cleanup_downloads(dest, keep=1):
                 job.log(f"+ pruned {removed.name}")
-            for removed in update.prune_backups(Path("/opt/cinder"), keep=1):
+            for removed in update.prune_backups(root, keep=1):
                 job.log(f"+ pruned backup {removed.name}")
             job.log("+ applied; restart CINDER to complete")
             job.progress(1.0, "applied")
+            self.app.log.event("update", "apply", ok=True,
+                               version=manifest.get("version", ""),
+                               detail=f"backup {backup.name}")
             return True
 
         self.app.confirm("Apply update",
@@ -242,6 +276,8 @@ class UpdatesScreen(ListScreen):
             for line in update.post_apply(Path("/opt/cinder")):
                 job.log("+ " + line)
             job.log("+ restored; restart CINDER to complete")
+            self.app.log.event("update", "rollback", ok=True,
+                               detail=backup.name)
             return True
 
         self.app.confirm("Rollback update",
@@ -279,9 +315,15 @@ def _update_policy_lines() -> list[str]:
         "",
         "# safety",
         "Nothing downloads or applies without an",
-        "explicit confirmation. A failed apply",
-        "restores the previous install. /var/lib",
-        "and /var/log/cinder are never touched.",
+        "explicit confirmation. Downloads stage in",
+        "/var/tmp and are checksum-verified.",
+        "Free space is checked before download and",
+        "again before extraction. The extracted",
+        "tree must import and compile, or the old",
+        "install is restored automatically.",
+        "A health marker confirms the next start;",
+        "a crash loop restores the backup.",
+        "/var/lib and /var/log/cinder are untouched.",
         "",
         "The feed is the operator's own URL, set in",
         "Settings -> Update URL. No automatic",

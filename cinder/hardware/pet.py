@@ -680,8 +680,12 @@ class PetService:
         self._watch_aps_ready = False
         self._watch_alert_at = 0.0
         self._load()
-        if app is not None and getattr(app, "log", None) is not None:
-            app.log.listener = self.log_event
+        self._log = getattr(app, "log", None) if app is not None else None
+        if self._log is not None:
+            if hasattr(self._log, "add_listener"):
+                self._log.add_listener(self.log_event)
+            else:
+                self._log.listener = self.log_event
             self._watch_thread = threading.Thread(
                 target=self._watch_loop, name="cinder-pet-watch",
                 daemon=True)
@@ -715,6 +719,12 @@ class PetService:
 
     def close(self) -> None:
         self._watch_stop.set()
+        log, self._log = getattr(self, "_log", None), None
+        if log is not None:
+            if hasattr(log, "remove_listener"):
+                log.remove_listener(self.log_event)
+            elif getattr(log, "listener", None) == self.log_event:
+                log.listener = None
         thread = self._watch_thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=1.0)

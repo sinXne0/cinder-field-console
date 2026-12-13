@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from cinder.app import App
+from cinder.input.keys import KeyEvent
 from cinder.screens.base import Screen
 from cinder.screens.dialogs import DialogScreen, PromptScreen
 from cinder.screens.home import HomeScreen
@@ -13,19 +14,22 @@ def make_app(tmp_path):
     return App(sim=True, data_dir=tmp_path / "data")
 
 
-def test_search_asks_once(tmp_path):
+def test_search_filters_inline(tmp_path):
     app = make_app(tmp_path)
     try:
         app.replace_root(HomeScreen(app))
         search = SearchScreen(app)
         app.push(search)
-        assert isinstance(app.screen, PromptScreen)
-        app.pop()  # dismiss the prompt without filtering
         assert isinstance(app.screen, SearchScreen)
-        # Re-entering (for example after a child screen) must not re-prompt.
+        for char in "wifi":
+            search.on_key(KeyEvent(char, char))
+        assert search.query == "wifi"
+        assert search.menu.items
+        # Re-entering (for example after a child screen) keeps the query.
         app.push(Screen(app))
         app.pop()
         assert isinstance(app.screen, SearchScreen)
+        assert search.query == "wifi"
     finally:
         app.shutdown()
 

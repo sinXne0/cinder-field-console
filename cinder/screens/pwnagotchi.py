@@ -94,6 +94,8 @@ class PwnagotchiScreen(Screen):
 
     def _arm(self) -> None:
         ok, message = self.service.start()
+        self.app.log.event("pwnagotchi", "start", ok=ok,
+                           detail=str(message)[:160])
         self.app.toast(message, seconds=3.0)
         if not ok:
             self.app.push(TextScreen(
@@ -103,6 +105,7 @@ class PwnagotchiScreen(Screen):
 
     def _disarm(self) -> None:
         self.service.stop()
+        self.app.log.event("pwnagotchi", "stop", ok=True)
         self.app.toast("Pwnagotchi disarmed")
         self.app.invalidate()
 

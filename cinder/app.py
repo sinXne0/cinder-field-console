@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 from . import privacy, theme
+from .activity import ActivityFeed
 from .config import Paths, load_settings
 from .hardware import wifi
 from .hardware.capability import Capability, cap, run, tool
@@ -80,6 +81,16 @@ class App:
         privacy.set_hostnames(self.settings.privacy_hostnames)
         self.log = SessionLog(self.paths.logs, self.settings.log_retention_days)
         self.log.purge_old()
+        self.activity = ActivityFeed(self.paths)
+        self.log.add_listener(self.activity.listener)
+        try:
+            free = shutil.disk_usage("/").free
+            if free < 1024 ** 3:
+                self.activity.record(
+                    "Storage low", f"{free // (1024 ** 2)} MiB free on /",
+                    kind="storage", severity="error")
+        except OSError:
+            pass
         self.scope = ScopeGuard(self.settings.scope_enabled, self.settings.scope_allow)
         self.fonts = FontBook(self.paths.app)
         self.canvas = Canvas(self.fonts)
@@ -558,10 +569,39 @@ class App:
     def invalidate(self) -> None:
         self.dirty = True
 
+    def open_activity(self) -> None:
+        from .screens.activity import ActivityScreen
+        if not any(isinstance(row, ActivityScreen) for row in self.stack):
+            self.push(ActivityScreen(self))
+        else:
+            self.invalidate()
+
+    def open_command_palette(self) -> None:
+        from .screens.search import SearchScreen
+        if not any(isinstance(row, SearchScreen) for row in self.stack):
+            self.push(SearchScreen(self))
+        else:
+            self.invalidate()
+
     def handle_key(self, event) -> bool:
         """Deliver one key event and redraw immediately when handled."""
         self.last_input = time.monotonic()
         screen = self.screen
+        if event.key in ("f2", "f3"):
+            if event.key == "f2":
+                self.open_command_palette()
+            else:
+                self.open_activity()
+            return True
+        # Keep the shell's own Ctrl+K / Ctrl+N bindings in the terminal.
+        if event.ctrl and event.key in ("k", "n"):
+            from .screens.terminal import TerminalScreen
+            if not isinstance(screen, TerminalScreen):
+                if event.key == "k":
+                    self.open_command_palette()
+                else:
+                    self.open_activity()
+                return True
         if screen is None:
             return False
         handled = screen.on_key(screen.normalize_key(event))

@@ -6,6 +6,8 @@ import hashlib
 import io
 import os
 import tarfile
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -245,3 +247,101 @@ def test_normalise_tree_keeps_executables(tmp_path):
     assert script.stat().st_mode & 0o111
     assert not data.stat().st_mode & 0o111
     assert data.stat().st_mode & 0o644
+
+
+def test_download_dir_prefers_configured_ota_dir(monkeypatch, tmp_path):
+    monkeypatch.setattr(update, "DEFAULT_OTA_DIR", tmp_path / "ota")
+    paths = SimpleNamespace(cache=tmp_path / "cache")
+    chosen = update.download_dir(paths)
+    assert chosen == tmp_path / "ota"
+    assert chosen.is_dir()
+
+
+def test_preflight_download_cleans_partials_and_checks_space(monkeypatch, tmp_path):
+    (tmp_path / "cinder-0.1.0-source.tar.gz").write_bytes(b"x")
+    (tmp_path / "old.part").write_bytes(b"partial")
+    monkeypatch.setattr(update.shutil, "disk_usage",
+                        lambda path: SimpleNamespace(free=200 * 1024 * 1024))
+    ok, message = update.preflight_download(tmp_path)
+    assert ok and "free" in message
+    assert not (tmp_path / "old.part").exists()
+
+    monkeypatch.setattr(update.shutil, "disk_usage",
+                        lambda path: SimpleNamespace(free=1))
+    ok, message = update.preflight_download(tmp_path)
+    assert not ok and "not enough" in message
+
+
+def test_preflight_apply_checks_expanded_size(monkeypatch, tmp_path):
+    root = tmp_path / "cinder"
+    root.mkdir()
+    tarball = _tarball(tmp_path / "update.tar.gz", {"cinder/version.py": "x" * 50})
+    monkeypatch.setattr(update.shutil, "disk_usage",
+                        lambda path: SimpleNamespace(free=100 * 1024 * 1024))
+    ok, message = update.preflight_apply(tarball, root)
+    assert ok and "free" in message
+
+    monkeypatch.setattr(update.shutil, "disk_usage",
+                        lambda path: SimpleNamespace(free=1))
+    ok, message = update.preflight_apply(tarball, root)
+    assert not ok and "not enough" in message
+
+
+def test_verify_install_rejects_and_accepts(tmp_path):
+    root = tmp_path / "cinder"
+    (root / "cinder").mkdir(parents=True)
+    (root / "cinder" / "version.py").write_text(
+        '__version__ = "9.9.9"\n', encoding="utf-8")
+    (root / "cinder" / "__init__.py").write_text("", encoding="utf-8")
+    ok, message = update.verify_install(root, compile_tree=False)
+    assert ok and "imports" in message
+
+    missing = tmp_path / "missing"
+    missing.mkdir()
+    ok, message = update.verify_install(missing, compile_tree=False)
+    assert not ok and "missing" in message
+
+
+def test_health_marker_round_trip(tmp_path):
+    paths = SimpleNamespace(data=tmp_path)
+    backup = tmp_path / "cinder-backup-20260101-000000"
+    backup.mkdir()
+    marker = update.write_health_marker(paths, backup, update.__version__)
+    assert marker.is_file()
+    assert update.pending_update(paths)["backup"] == str(backup)
+    assert update.confirm_health(paths)
+    assert update.pending_update(paths) is None
+
+    update.write_health_marker(paths, backup, "0.0.0")
+    assert not update.confirm_health(paths)
+    assert update.pending_update(paths) is not None
+
+
+def test_health_watchdog_rolls_back(tmp_path):
+    import subprocess
+    import sys
+
+    root = tmp_path / "opt" / "cinder"
+    root.mkdir(parents=True)
+    (root / "version").write_text("new", encoding="utf-8")
+    backup = tmp_path / "opt" / "cinder-backup-20260101-000000"
+    backup.mkdir()
+    (backup / "version").write_text("old", encoding="utf-8")
+    state = tmp_path / "update-health.json"
+    state.write_text('{"backup": "%s", "version": "9.9.9"}' % backup,
+                     encoding="utf-8")
+    script = Path(__file__).resolve().parent.parent / "bin" / "cinder-health"
+    env = dict(os.environ)
+    env.update({
+        "CINDER_HEALTH_ROOT": str(root),
+        "CINDER_HEALTH_STATE": str(state),
+        "CINDER_HEALTH_WAIT": "0",
+        "CINDER_HEALTH_HEALTHY": "0",
+        "CINDER_HEALTH_DRY_RUN": "1",
+    })
+    result = subprocess.run([sys.executable, str(script)], env=env,
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert (root / "version").read_text() == "old"
+    assert not state.exists()
+    assert not backup.exists()

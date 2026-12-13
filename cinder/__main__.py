@@ -41,6 +41,13 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # a bad framebuffer must fail with a clear message
         print(f"cinder: cannot start: {exc}", file=sys.stderr)
         return 1
+    # Reaching App construction means the new install is healthy enough to
+    # run.  Clear the marker the update screen left behind.
+    try:
+        from .hardware import update
+        update.confirm_health(app.paths)
+    except Exception:
+        pass
     if args.webui:
         try:
             ui = app.start_webui(port=args.webui_port or app.settings.webui_port,

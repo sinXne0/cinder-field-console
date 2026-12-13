@@ -21,6 +21,7 @@ ExecStart=/usr/bin/python3 -m cinder
 # the idempotent setup outside Cinder's cgroup so a slow package install can
 # never delay or kill the console.  The leading '-' makes failure harmless.
 ExecStartPost=-/usr/bin/systemd-run --unit=cinder-kali-desktop-setup --collect --no-block /opt/cinder/packaging/kali-desktop.sh
+ExecStartPost=-/usr/bin/systemd-run --unit=cinder-health-check --collect --no-block /opt/cinder/bin/cinder-health
 ExecStopPost=/opt/cinder/bin/panic-stop
 Restart=always
 RestartSec=2

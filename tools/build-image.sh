@@ -158,6 +158,7 @@ mkdir-p /var/log/cinder
 chmod 0755 /opt/cinder/bin/cinder
 chmod 0755 /opt/cinder/bin/boot-splash
 chmod 0755 /opt/cinder/bin/panic-stop
+chmod 0755 /opt/cinder/bin/cinder-health
 chmod 0755 /var/lib/cinder
 chmod 0755 /var/log/cinder
 rm-f /etc/systemd/system/display-manager.service
@@ -239,6 +240,7 @@ stat /etc/NetworkManager/conf.d/99-cinder-wifi.conf
 stat /opt/cinder/packaging/tune.sh
 stat /opt/cinder/bin/boot-splash
 stat /opt/cinder/bin/panic-stop
+stat /opt/cinder/bin/cinder-health
 stat /etc/systemd/system/cinder-raspyjack-guard.path
 stat /opt/cinder/assets/zerodesk/zerodesk-cp0_0.4.3-1+full_arm64.deb
 stat /var/lib/cinder

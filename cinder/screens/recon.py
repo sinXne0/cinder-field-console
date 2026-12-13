@@ -237,6 +237,7 @@ class ReconScreen(Screen):
         scanner = _scanner(self.app)
         if scanner is not None and scanner.running:
             _stop_scanner(self.app)
+            self.app.log.event("recon", "stop", ok=True)
             self.app.toast("recon stopped")
             return
         self.app.require_active(
@@ -261,6 +262,8 @@ class ReconScreen(Screen):
         self.app.recon_scanner = scanner
         if getattr(scanner, "mode", "") == "managed":
             self.metric_index = 1
+        self.app.log.event("recon", "start", ok=True,
+                           detail=getattr(scanner, "mode", "recon"))
         self.app.toast("recon running")
 
     def _cached(self) -> None:

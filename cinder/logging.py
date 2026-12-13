@@ -23,6 +23,7 @@ class SessionLog:
         name = _dt.datetime.now().strftime("session-%Y%m%d-%H%M%S.log")
         self.path = directory / name
         self.listener = None
+        self.listeners = []
         self._fh = open(self.path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115 - session lifetime
         self.event("session", "started", pid=os.getpid())
 
@@ -35,12 +36,27 @@ class SessionLog:
             self._fh.write(line + "\n")
         except (OSError, ValueError):
             pass
-        listener = self.listener
-        if listener is not None:
+        listeners = []
+        if self.listener is not None:
+            listeners.append(self.listener)
+        listeners.extend(self.listeners)
+        for listener in listeners:
+            if listener is None:
+                continue
             try:
                 listener(kind, message, fields)
             except Exception:
                 pass
+
+    def add_listener(self, listener) -> None:
+        if listener is not None and listener not in self.listeners:
+            self.listeners.append(listener)
+
+    def remove_listener(self, listener) -> None:
+        try:
+            self.listeners.remove(listener)
+        except ValueError:
+            pass
 
     def close(self) -> None:
         try:

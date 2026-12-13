@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tarfile
 import time
 from pathlib import Path
@@ -26,6 +27,9 @@ MANIFEST_NAME = "version.json"
 MAX_ARTIFACT_BYTES = 512 * 1024 * 1024
 MAX_UPDATE_MEMBERS = 20_000
 MAX_UPDATE_BYTES = 512 * 1024 * 1024
+DEFAULT_OTA_DIR = Path("/var/tmp/cinder-ota")
+MIN_DOWNLOAD_FREE = 96 * 1024 * 1024
+MIN_APPLY_FREE = 32 * 1024 * 1024
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -103,6 +107,178 @@ def _mtime(path: Path) -> float:
         return path.stat().st_mtime
     except OSError:
         return 0.0
+
+
+def download_dir(paths) -> Path:
+    """Prefer /var/tmp for staging so the small /tmp tmpfs never fills."""
+    candidates = [DEFAULT_OTA_DIR, Path(paths.cache) / "updates"]
+    for candidate in candidates:
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            probe = candidate / ".cinder-write-test"
+            probe.write_text("x", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return candidate
+        except OSError:
+            continue
+    return Path(paths.cache) / "updates"
+
+
+def _human_bytes(value: int) -> str:
+    value = max(0, int(value))
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if value < 1024 or unit == "GiB":
+            return f"{value:.1f} {unit}" if unit != "B" else f"{value} B"
+        value /= 1024
+    return f"{value} B"
+
+
+def clean_partials(dest_dir: Path) -> list[Path]:
+    removed: list[Path] = []
+    try:
+        for path in dest_dir.glob("*.part"):
+            try:
+                path.unlink()
+                removed.append(path)
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return removed
+
+
+def cleanup_downloads(dest_dir: Path, keep: int = 1) -> list[Path]:
+    """Remove stale partials and all but the newest verified downloads."""
+    removed = clean_partials(dest_dir)
+    removed.extend(prune_downloads(dest_dir, keep=keep))
+    return removed
+
+
+def preflight_download(dest_dir: Path,
+                       needed: int = MIN_DOWNLOAD_FREE) -> tuple[bool, str]:
+    """Prepare the download directory and check free space."""
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        clean_partials(dest_dir)
+        prune_downloads(dest_dir, keep=1)
+        free = shutil.disk_usage(dest_dir).free
+    except OSError as exc:
+        return False, f"cannot prepare {dest_dir}: {exc}"
+    if free < needed:
+        return False, (f"not enough free space in {dest_dir}: "
+                       f"{_human_bytes(free)} free, need {_human_bytes(needed)}")
+    return True, f"{_human_bytes(free)} free in {dest_dir}"
+
+
+def archive_expanded_bytes(tarball: Path) -> int:
+    with tarfile.open(tarball, "r:*") as tar:
+        total = sum(member.size for member in tar.getmembers()
+                    if member.isfile())
+    if total > MAX_UPDATE_BYTES:
+        raise ValueError("update archive expands beyond the size limit")
+    return total
+
+
+def preflight_apply(tarball: Path, root: Path) -> tuple[bool, str]:
+    """Check that the install filesystem has room for the staged tree."""
+    if root.is_symlink() or not root.is_dir():
+        return False, f"install root missing: {root}"
+    try:
+        expanded = archive_expanded_bytes(tarball)
+        free = shutil.disk_usage(root.parent).free
+    except (OSError, ValueError, tarfile.TarError) as exc:
+        return False, f"cannot inspect update: {exc}"
+    needed = expanded + MIN_APPLY_FREE
+    if free < needed:
+        return False, (f"not enough space beside {root}: "
+                       f"{_human_bytes(free)} free, need {_human_bytes(needed)}")
+    return True, f"{_human_bytes(free)} free beside {root}"
+
+
+def verify_install(root: Path, compile_tree: bool = True) -> tuple[bool, str]:
+    """Reject an extracted tree that cannot even import its version module."""
+    root = Path(root)
+    required = (root / "cinder" / "version.py",
+                root / "cinder" / "__init__.py")
+    for path in required:
+        if not path.is_file():
+            return False, f"missing {path.relative_to(root)}"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(root)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c",
+             "import cinder.version as v; print(v.__version__)"],
+            cwd=str(root), env=env, capture_output=True, text=True,
+            timeout=30, check=False)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"version import failed: {exc}"
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        return False, "version import failed" + (
+            ": " + detail[-1] if detail else "")
+    if compile_tree:
+        try:
+            result = subprocess.run(
+                [sys.executable, "-m", "compileall", "-q",
+                 str(root / "cinder")],
+                capture_output=True, text=True, timeout=90, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return False, f"compile check failed: {exc}"
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout).strip().splitlines()
+            return False, "compile check failed" + (
+                ": " + detail[-1] if detail else "")
+    return True, "install imports and compiles"
+
+
+def health_marker_path(paths) -> Path:
+    return Path(paths.data) / "update-health.json"
+
+
+def write_health_marker(paths, backup: Path, version: str) -> Path:
+    target = health_marker_path(paths)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "version": str(version),
+        "backup": str(backup),
+        "root": "/opt/cinder",
+        "at": time.time(),
+    }
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, target)
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    return target
+
+
+def pending_update(paths) -> dict | None:
+    try:
+        raw = json.loads(health_marker_path(paths).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def clear_health_marker(paths) -> None:
+    try:
+        health_marker_path(paths).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def confirm_health(paths) -> bool:
+    """Clear a pending marker only when the running code matches it."""
+    marker = pending_update(paths)
+    if marker is None:
+        return False
+    if str(marker.get("version") or "") != __version__:
+        return False
+    clear_health_marker(paths)
+    return True
 
 
 def download(base_url: str, artifact: str, sha256: str, dest_dir: Path,

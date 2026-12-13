@@ -260,7 +260,7 @@ Static check:
 | `tests/test_payloads.py` | 11 | Built-in manifest validation, create/delete, duplicate names, read-only built-ins, ZIP path traversal, valid import, ported-payload manifests, workflow grouping, remote-shell dry-run/confirmation, operator-local tool search, and payload child `PATH`/cache environment |
 | `tests/test_zillascan_payload.py` | 3 | Manifest has no external CLI gate, mode-to-tool mapping, URL/host extraction, and dry-run without the `zillascan` binary |
 | `tests/test_runner.py` | 6 | Dry-run self-test, active denial in dry-run, unconfirmed active payload refusal, missing entry reporting, target context propagation, stdlib import isolation |
-| `tests/test_interaction.py` | 5 | One-shot search prompt, active confirmation, out-of-scope block, active payload confirmation before starting, prompt max-length regression |
+| `tests/test_interaction.py` | 5 | Inline command search, active confirmation, out-of-scope block, active payload confirmation before starting, prompt max-length regression |
 | `tests/test_arrows.py` | 5 | No-Fn Z/X/C/F navigation, text-entry preservation, Alt cursor movement, scrolling |
 | `tests/test_sym.py` | 8 | Sym scan-code table, printed-keycap mapping, punctuation coverage, tap/hold/lock state machine, prompt symbol entry |
 | `tests/test_wifi_scan.py` | 15 | `iw scan` beacon/BSS Load/width parsing, survey airtime/noise parsing, 5 GHz frequency-to-channel mapping, security classification, signal mapping, OUI lookup, nmcli escaping, scanner liveness, nmcli fallback when iw scan is busy, live-snapshot merge/de-dupe, TTL expiry, and scanner persistence |
@@ -268,7 +268,9 @@ Static check:
 | `tests/test_wifi_target.py` | 8 | scan/saved target conversion, WiFi payload filtering, live-scan/saved-target navigation, target menu, connected-client list, target context in the SDK, and `cinder_api.wifi_networks()` reading the shared live cache |
 | `tests/test_badusb.py` | 8 | DuckyScript key mapping, categorized scripts, vanished-script tolerance, dry-run parsing, upload validation, local webhook validation/storage, Payloads-module integration |
 | `tests/test_terminal.py` | 6 | PTY key encoding, typed Z/X/C/F letters, arrow passthrough, runaway-line cap, ANSI stripping, CRLF/UTF-8 buffering, scrollback keys |
-| `tests/test_update.py` | 13 | OTA feed, version ordering, checksum, manifest validation, artifact safety, staged atomic apply, escaping paths and symlinks, a missing package tree, bounded downloads, pruning and atomic rollback |
+| `tests/test_activity.py` | 6 | Multi-listener session logs, persistent activity feed, unread/read/clear state, noise filtering, Ctrl+N/Ctrl+K hotkeys, inline command search and loot/wardrive search |
+| `tests/test_health.py` | 5 | Bounded directory sizing, storage categories, host snapshot/lines, health screen construction and cleanup delegation |
+| `tests/test_update.py` | 22 | OTA feed, version ordering, checksum, manifest validation, artifact safety, staged atomic apply, escaping paths and symlinks, a missing package tree, bounded downloads, pruning, download/extract preflight, install verification, health marker and watchdog rollback |
 | `tests/test_ui.py` | 24 | Every module constructs and renders at 320×170, category carousel fit/animation, category switching and direct selection, help, updates, capability/recovery screens, live-scan screen, Wi-Fi-first boot |
 
 The tests do not require `/dev/fb0`, `/dev/input`, root, a radio or a network

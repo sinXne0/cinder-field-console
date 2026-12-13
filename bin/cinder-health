@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Confirm a pending OTA update or restore the previous install.
+
+The update screen writes ``/var/lib/cinder/update-health.json`` after applying
+a verified tree.  ``cinder.service`` runs this helper outside its own cgroup.
+If the new Cinder process is still alive after the grace period, the marker is
+cleared.  If it is crash-looping, the backup named in the marker is renamed
+back into place and the service is restarted.
+
+The helper is deliberately self-contained: importing the broken install is not
+required to roll it back.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STATE = Path(os.environ.get("CINDER_HEALTH_STATE",
+                            "/var/lib/cinder/update-health.json"))
+ROOT = Path(os.environ.get("CINDER_HEALTH_ROOT", "/opt/cinder"))
+SERVICE = os.environ.get("CINDER_HEALTH_SERVICE", "cinder.service")
+WAIT = max(0.0, float(os.environ.get("CINDER_HEALTH_WAIT", "10")))
+DRY_RUN = os.environ.get("CINDER_HEALTH_DRY_RUN") == "1"
+FORCED = os.environ.get("CINDER_HEALTH_HEALTHY")
+STAMP = time.strftime("%Y%m%d-%H%M%S")
+
+
+def _log(message: str) -> None:
+    print(f"cinder-health: {message}", flush=True)
+
+
+def _service_healthy() -> bool:
+    if FORCED is not None:
+        return FORCED == "1"
+    try:
+        result = subprocess.run(
+            ["systemctl", "show", "-p", "MainPID", "--value", SERVICE],
+            capture_output=True, text=True, timeout=10, check=False)
+        pid = int((result.stdout or "0").strip() or 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        result = subprocess.run(
+            ["ps", "-o", "etimes=", "-p", str(pid)],
+            capture_output=True, text=True, timeout=5, check=False)
+        elapsed = int((result.stdout or "0").strip() or 0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    return elapsed >= max(4, int(WAIT * 0.6))
+
+
+def _unique(path: Path) -> Path:
+    if not path.exists():
+        return path
+    for index in range(2, 100):
+        candidate = path.with_name(f"{path.name}-{index}")
+        if not candidate.exists():
+            return candidate
+    return path
+
+
+def _rollback(marker: dict) -> int:
+    backup = Path(str(marker.get("backup") or ""))
+    if backup.parent != ROOT.parent or not backup.name.startswith(
+            ROOT.name + "-backup-") or not backup.is_dir():
+        _log(f"refusing invalid backup path {backup}")
+        return 1
+    retired = _unique(ROOT.parent / f".{ROOT.name}-failed-{STAMP}")
+    moved = False
+    try:
+        if ROOT.exists():
+            ROOT.rename(retired)
+            moved = True
+        backup.rename(ROOT)
+    except OSError as exc:
+        if moved:
+            try:
+                retired.rename(ROOT)
+            except OSError:
+                pass
+        _log(f"rollback failed: {exc}")
+        return 1
+    if retired.exists():
+        shutil.rmtree(retired, ignore_errors=True)
+    try:
+        STATE.unlink(missing_ok=True)
+    except OSError:
+        pass
+    _log(f"restored {backup.name}")
+    if not DRY_RUN:
+        try:
+            subprocess.run(["systemctl", "restart", SERVICE],
+                           timeout=30, check=False)
+        except (OSError, subprocess.SubprocessError) as exc:
+            _log(f"restart failed: {exc}")
+    return 0
+
+
+def main() -> int:
+    try:
+        marker = json.loads(STATE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(marker, dict):
+        return 0
+    if WAIT:
+        time.sleep(WAIT)
+    if _service_healthy():
+        try:
+            STATE.unlink(missing_ok=True)
+        except OSError:
+            pass
+        _log(f"{SERVICE} healthy; update confirmed")
+        return 0
+    return _rollback(marker)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

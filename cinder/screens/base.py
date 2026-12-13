@@ -293,6 +293,8 @@ class HelpScreen(TextScreen):
             "esc          back",
             "tab          next field",
             "/            filter the current list",
+            "ctrl+k / F2  command palette (not terminal)",
+            "ctrl+n / F3  activity / notifications",
             "r            refresh a scan",
             "t            Kali Linux terminal",
             "?            this help",

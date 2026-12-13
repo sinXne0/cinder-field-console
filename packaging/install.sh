@@ -38,7 +38,7 @@ for entry in cinder payloads vendor docs assets bin packaging tools hub pyprojec
 done
 find "$DEST" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
 find "$DEST" -name '*.pyc' -delete 2>/dev/null || true
-chmod 0755 "$DEST/bin/cinder"
+chmod 0755 "$DEST/bin/cinder" "$DEST/bin/cinder-health"
 
 echo "==> creating runtime directories"
 install -d -m 0755 /var/lib/cinder /var/lib/cinder/payloads /var/log/cinder /var/log/cinder/cache

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.64.0 — 2026-12-13
+
+### Command palette, activity centre, health centre and safer OTA
+
+- **Command palette** — `Ctrl+K` from anywhere, or `s` / `/` on Home. Search
+  modules, actions, loot files, session logs and wardrive CSVs with inline
+  typing. Results open the relevant screen or preview.
+- **Activity centre** — `Ctrl+N` opens the recent local event feed. Uploads,
+  updates, Recon/Pwnagotchi/radio state changes and storage actions are
+  summarised with a severity and timestamp. Home shows an unread `!N` badge.
+- **System → Health & storage** — temperature, throttling, battery, memory,
+  disk, service states and a per-area storage breakdown. Safe actions clean the
+  OTA cache, prune update backups and purge old logs.
+- **OTA resilience** —
+  - downloads stage in `/var/tmp/cinder-ota`
+  - free-space checks run before download and extraction
+  - stale partials and old archives are pruned automatically
+  - the new tree must import and compile before it is accepted
+  - a failed health check restores the previous install
+  - `/opt/cinder/bin/cinder-health` confirms the next start or rolls back a
+    crash loop from the recorded backup.
+- Multi-listener session logs let the activity feed and Cinder Pet react to the
+  same events without overwriting each other.
+
 ## 0.63.1 — 2026-12-13
 
 ### Lower idle Home redraw rate

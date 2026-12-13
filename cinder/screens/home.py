@@ -385,6 +385,13 @@ class HomeScreen(Screen):
                "SCOPE ON" if scope_on else "SCOPE OFF",
                self._size(scope.get("size"), theme.SMALL_FONT),
                scope_colour, anchor=scope.get("anchor") or "ra")
+        activity = getattr(self.app, "activity", None)
+        unread = int(getattr(activity, "unread", 0) or 0)
+        if unread:
+            badge = "!" + (str(unread) if unread < 10 else "9+")
+            c.text((theme.WIDTH // 2, cat_y), badge, self._size(
+                index.get("size"), theme.SMALL_FONT),
+                self._palette("amber", theme.AMBER), bold=True, anchor="ma")
         rule = self.header_style.get("rule", {})
         if rule.get("visible", True):
             rule_y = _int(rule.get("y"), theme.CONTENT_TOP + 14)
