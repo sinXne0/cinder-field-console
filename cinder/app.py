@@ -104,6 +104,7 @@ class App:
         self.recon_scanner = None
         self.recon_bands = {"2.4", "5"}
         self.pwnagotchi = None
+        self.pet = None
         self.suspended_app = None
         self.suspended_name = ""
         self.suspended_log = None
@@ -1127,6 +1128,13 @@ class App:
             except Exception:
                 pass
             self.strike_session = None
+        pet = getattr(self, "pet", None)
+        if pet is not None:
+            try:
+                pet.close()
+            except Exception:
+                pass
+            self.pet = None
         if self.suspended_log is not None:
             try:
                 self.suspended_log.close()

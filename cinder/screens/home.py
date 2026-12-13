@@ -20,15 +20,17 @@ CAROUSEL_CY = 82
 SPACING = 123
 INDICATOR_Y = 130
 
-CATEGORY_ORDER = ("field", "network", "tools", "system")
+CATEGORY_ORDER = ("field", "pet", "network", "tools", "system")
 CATEGORY_LABELS = {
     "field": "FIELD",
+    "pet": "PET",
     "network": "NETWORK",
     "tools": "TOOLS",
     "system": "SYSTEM",
 }
 CATEGORY_PALETTE_NAMES = {
     "field": "accent",
+    "pet": "amber",
     "network": "blue",
     "tools": "amber",
     "system": "acid",
@@ -41,6 +43,8 @@ MODULES = [
     ("recon", "Recon", "net", "APs + clients", "field"),
     ("pwnagotchi", "Pwnagotchi", "wifi", "auto handshakes", "field"),
     ("nightrider", "Nightrider", "wifi", "WiFi + BLE wardrive", "field"),
+    # Companion
+    ("pet", "Cinder Pet", "media", "care + training", "pet"),
     ("lora", "LoRa", "net", "APRS", "field"),
     ("rfops", "RF Ops", "net", "2 field tools", "field"),
     ("wififinder", "Wi-Fi Radar", "wifi", "signal + clicks", "field"),
@@ -518,6 +522,14 @@ class HomeScreen(Screen):
                 return "start recon"
             snap = scanner.snapshot()
             return f"{len(snap['aps'])}a {len(snap['clients'])}c"
+        if key == "pet":
+            service = getattr(self.app, "pet", None)
+            if service is None:
+                from ..hardware.pet import PetService
+                service = PetService(self.app.paths, self.app)
+                self.app.pet = service
+            snap = service.status()
+            return f"Lv {snap['level']} · {snap['mood']}"
         if key == "pwnagotchi":
             engine = getattr(self.app, "pwnagotchi", None)
             if engine is None:
@@ -664,6 +676,9 @@ def _make_screen(app, key: str):
     if key == "pwnagotchi":
         from .pwnagotchi import PwnagotchiScreen
         return PwnagotchiScreen(app)
+    if key == "pet":
+        from .pet import PetScreen
+        return PetScreen(app)
     if key == "nightrider":
         from .nightrider import NightriderScreen
         return NightriderScreen(app)

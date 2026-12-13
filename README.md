@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.61.7+ over the air) · SHA-256
+> (updates to 0.62.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -47,6 +47,11 @@ live dashboard background behind the carousel.
   new-device baseline), LoRa, RF Ops, **Wi-Fi Spectrum** and Planes. Network, Tools and System hold
   the remaining utilities, terminal, payloads, hardware I/O, logs, settings and
   recovery tools.
+- A local **Cinder Pet** companion in its own **PET** section: an animated
+  charcoal ember-fox with hunger, energy, bond, curiosity, care actions,
+  timed strike training, XP/levels, goals, a private category-only journal,
+  rare idle moments, cosmetics, four practice-drone skins, optional sounds and
+  offline progress. All pet assets and saves stay on the device.
 - **Pager-style themes** in Settings → Theme: a theme folder contains
   `theme.json`, JSON components/layers, templates and PNG assets. Built-ins are
   **Cinder Default** and **Pager Amber**; user themes go in
@@ -361,7 +366,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.61.7+ over the air) |
+| Cinder | 0.42.3 (updates to 0.62.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -430,7 +435,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.61.7 or newer).
+   **System → Updates** to apply the latest OTA (0.62.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -650,6 +655,32 @@ in `wardrive/wigle.json` mode 0600; uploads always require confirmation. The
 internal brcmfmac radio cannot monitor but does support the managed Recon
 fallback; USB Realtek 8812AU/8821AU and ALFA AWUS036ACS (RTL8811AU) adapters
 are supported by the image's `rtl88XXau` driver for full monitor capture.
+
+## Cinder Pet
+
+**Home → PET → Cinder Pet** is a local companion game built from the supplied
+Cinder Pet asset pack. It renders the 160px master frames on the 320×170 panel
+and keeps its own atomic save at `/var/lib/cinder/pet/pet.json`.
+
+```text
+f      feed (opens the food inventory)
+t      timed strike training
+p      pet
+n      nap / wake
+m      menu: goals, journal, looks, settings
+space  strike during training
+x      dodge during training
+esc    back
+```
+
+Hunger, energy, bond and curiosity decay over time. Training earns XP and
+levels; levels unlock foods, scarf/goggles/crown/headset looks and the
+ember/verdant/frost/nova practice drones. Goals never expire, the journal
+stores category-only local milestones, and offline progress is capped at eight
+hours at 20%. There is no death or permanent loss. Sound is off by default.
+Everything is local; no pet data or event contents are sent over the network.
+Optimized art lives under `assets/pet/`; `tools/prepare_pet_assets.py` rebuilds
+it from the source pack.
 
 ## LoRa / APRS
 

@@ -92,7 +92,7 @@ def test_type_scale_and_home_carousel_fit_the_panel():
     assert top > theme.CONTENT_TOP
     assert bottom < INDICATOR_Y
     assert INDICATOR_Y + 6 <= theme.CONTENT_BOTTOM
-    assert len(CATEGORY_ORDER) == 4
+    assert len(CATEGORY_ORDER) == 5
     assert all(row[4] in CATEGORY_ORDER for row in MODULES)
     assert {row[4] for row in MODULES} == set(CATEGORY_ORDER)
 

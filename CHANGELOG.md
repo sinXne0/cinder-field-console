@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.62.0 — 2026-12-13
+
+### Cinder Pet
+
+- New **PET** section on the Home carousel with an animated ember-fox
+  companion: eight mood loops, action animations, rare idle moments, training
+  outcomes, cosmetics and four practice-drone skins.
+- Care loop: feed from a 16-item catalog, pet, play, nap, timed strike/dodge
+  drills, XP and levels, non-expiring goals, a category-only local journal,
+  optional sound, reduced motion, high contrast, personality and ember glow.
+- Atomic local save at `/var/lib/cinder/pet/pet.json`; offline progress is
+  capped at eight hours at 20%. No death or permanent loss.
+- The companion reacts to local Cinder payload/task events when event reactions
+  are enabled. No network requests are made.
+- The supplied art pack is optimized into `assets/pet` (160px mood/action/
+  cosmetic frames, 80px drones, 32px icons/food, WAV effects and runtime JSON)
+  by `tools/prepare_pet_assets.py`; the full 59 MiB source pack is not needed
+  on the device.
+
 ## 0.61.7 — 2026-12-13
 
 ### Loot key conflict
