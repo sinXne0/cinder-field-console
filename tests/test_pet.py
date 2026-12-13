@@ -184,3 +184,83 @@ def test_upload_events_map_to_task_reactions(tmp_path):
         assert service.pet.journal[-1]["category"] == "task_failed"
     finally:
         service.close()
+
+
+def test_need_decay_is_gentle():
+    pet = Pet()
+    pet.hunger = 100
+    pet.energy = 100
+    pet.tick(60)
+    assert 99.4 <= pet.hunger <= 99.7
+    assert 99.4 <= pet.energy <= 99.7
+
+
+def test_nap_refills_energy_in_minutes():
+    pet = Pet()
+    pet.energy = 0
+    pet._napping = True
+    pet.tick(60)
+    assert 20.5 <= pet.energy <= 21.5
+
+
+def test_training_rounds_drop_food():
+    pet = Pet()
+    pet.hunger = 100
+    pet.energy = 100
+    result = None
+    for round_no in (1, 2):
+        pet.interact("train")
+        for _ in range(pet.hits_required):
+            result = pet.interact("train_hit")
+    assert pet.training_wins == 2
+    assert pet.food_inventory["charcoal_kibble"] >= 2
+    assert pet.food_inventory["heat_berries"] >= 1
+    assert "found" in result["message"]
+
+
+def test_offline_floor_prevents_zeroed_pet():
+    pet = Pet()
+    pet.hunger = 21
+    pet.energy = 16
+    pet.bond = 21
+    state = pet.save_state(now=1000)
+    pet.restore_state(state, now=1000 + 100000)
+    assert pet.hunger == 20.0
+    assert pet.energy == 15.0
+    assert pet.bond == 20.0
+
+
+def test_empty_save_gets_one_care_package():
+    pet = Pet()
+    pet.food_inventory = {}
+    pet.settings.pop("balance_rev", None)
+    state = pet.save_state(now=1000)
+    pet.restore_state(state, now=1000)
+    assert pet.food_inventory["charcoal_kibble"] == 2
+    assert pet.food_inventory["heat_berries"] == 1
+    assert pet.food_inventory["water_flask"] == 1
+    pet.food_inventory = {}
+    saved = pet.save_state(now=1000)
+    pet.restore_state(saved, now=1000)
+    assert pet.food_inventory == {}
+
+
+def test_food_reports_energy_restore():
+    pet = Pet()
+    pet.food_inventory["water_flask"] = 1
+    pet.energy = 20
+    result = pet.interact("feed", "water_flask")
+    assert "energy" in result["message"]
+
+
+def test_offline_rate_migrates_to_gentler_cap():
+    pet = Pet()
+    pet.hunger = 100
+    pet.energy = 100
+    pet.bond = 100
+    state = pet.save_state(now=1000)
+    state["settings"]["offline_rate_multiplier"] = 0.2
+    pet.restore_state(state, now=1000 + 28800)
+    assert pet.settings["offline_rate_multiplier"] == 0.08
+    assert pet.hunger > 80
+    assert pet.energy > 80

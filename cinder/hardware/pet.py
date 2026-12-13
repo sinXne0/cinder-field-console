@@ -20,25 +20,43 @@ from pathlib import Path
 from PIL import Image
 
 FOOD = {
-    "paw_treat": {"hunger": 18}, "ember_fish_strip": {"hunger": 24},
-    "heat_berries": {"hunger": 16}, "ember_bowl": {"hunger": 34},
-    "moon_cookie": {"hunger": 22}, "honeycomb": {"hunger": 26},
-    "glow_mushroom": {"hunger": 20}, "firefruit": {"hunger": 28},
+    "paw_treat": {"hunger": 18, "energy": 2},
+    "ember_fish_strip": {"hunger": 24, "energy": 3},
+    "heat_berries": {"hunger": 16, "energy": 2},
+    "ember_bowl": {"hunger": 34, "energy": 6},
+    "moon_cookie": {"hunger": 22, "energy": 4},
+    "honeycomb": {"hunger": 26, "energy": 4},
+    "glow_mushroom": {"hunger": 20, "energy": 3},
+    "firefruit": {"hunger": 28, "energy": 4},
     "ember_elixir": {"hunger": 12, "energy": 18},
     "water_flask": {"hunger": 4, "energy": 8},
-    "snack_sack": {"hunger": 30}, "fish_treat": {"hunger": 24},
-    "golden_paw_cookie": {"hunger": 40, "bond": 5},
+    "snack_sack": {"hunger": 30, "energy": 5},
+    "fish_treat": {"hunger": 24, "energy": 3},
+    "golden_paw_cookie": {"hunger": 40, "energy": 8, "bond": 5},
     "comet_berries": {"hunger": 26, "energy": 8},
-    "charcoal_kibble": {"hunger": 20},
-    "levelup_feast": {"hunger": 50, "bond": 8},
+    "charcoal_kibble": {"hunger": 20, "energy": 2},
+    "levelup_feast": {"hunger": 50, "energy": 10, "bond": 8},
 }
+#: Needs are tuned so a healthy pet lasts roughly 3.5 hours awake, and a nap
+#: refills energy in about five minutes.  Training is the repeatable food loop:
+#: every completed round finds a snack, with better food on streaks.
+HUNGER_DECAY = 0.008
+BOND_DECAY = 0.008
+CURIOSITY_DECAY = 0.01
+ENERGY_DECAY = 0.008
+NAP_RESTORE = 0.35
+OFFLINE_RATE_CAP = 0.08
+OFFLINE_FLOORS = {"hunger": 20.0, "energy": 15.0, "bond": 20.0}
+BALANCE_REV = 1
+CARE_PACKAGE = {"charcoal_kibble": 2, "heat_berries": 1,
+                "water_flask": 1}
 STARTING_FOOD = {"paw_treat": 3, "ember_fish_strip": 1,
                  "heat_berries": 2, "water_flask": 1}
 DEFAULT_SETTINGS = {
     "sound_enabled": False, "reduce_motion": False,
     "high_contrast": False, "event_reactions_enabled": True,
     "care_reminders_enabled": False, "offline_progress_enabled": True,
-    "offline_time_cap_seconds": 28800, "offline_rate_multiplier": 0.2,
+    "offline_time_cap_seconds": 28800, "offline_rate_multiplier": 0.08,
     "care_reminder_cooldown_seconds": 1800,
     "personality": "curious", "glow": "standard", "key_preset": "ftz",
 }
@@ -119,17 +137,17 @@ class Pet:
         dt = max(0.0, min(float(elapsed_seconds), 28800.0))
         mellow = 0.75 if self.personality == "mellow" else 1.0
         curious = 0.65 if self.personality == "curious" else 1.0
-        self.hunger = self._clamp(self.hunger - 0.10 * mellow * dt)
-        self.bond = self._clamp(self.bond - 0.035 * mellow * dt)
-        self.curiosity = self._clamp(self.curiosity - 0.025 * curious * dt)
+        self.hunger = self._clamp(self.hunger - HUNGER_DECAY * mellow * dt)
+        self.bond = self._clamp(self.bond - BOND_DECAY * mellow * dt)
+        self.curiosity = self._clamp(self.curiosity - CURIOSITY_DECAY * curious * dt)
         self._mood_lock = max(0.0, self._mood_lock - dt)
         self._alert_remaining = max(0.0, self._alert_remaining - dt)
         if self._alert_remaining == 0:
             self._alert = False
         if self._napping:
-            self.energy = self._clamp(self.energy + 0.22 * dt)
+            self.energy = self._clamp(self.energy + NAP_RESTORE * dt)
         else:
-            self.energy = self._clamp(self.energy - 0.075 * dt)
+            self.energy = self._clamp(self.energy - ENERGY_DECAY * dt)
         self.mood = self._choose_mood()
         return self.mood
 
@@ -192,7 +210,10 @@ class Pet:
             self._mood_lock = 8
             self.mood = "happy"
             self.goal_progress["feeds"] = self.goal_progress.get("feeds", 0) + 1
-            result.update(animation="feeding", message="Cinder enjoyed the treat.")
+            message = "Cinder enjoyed the treat."
+            if item.get("energy"):
+                message += f" +{item['energy']} energy."
+            result.update(animation="feeding", message=message)
 
         elif action == "train":
             if self.energy < 14:
@@ -214,13 +235,13 @@ class Pet:
             hit = action == "train_hit"
             self.training_attempts += 1
             if not hit:
-                self.energy = self._clamp(self.energy - 4)
+                self.energy = self._clamp(self.energy - 1)
                 self.hunger = self._clamp(self.hunger - 1)
                 result.update(animation="miss", opponent_animation="drone_spar", message="Missed the cue. No XP lost.")
                 self.last_animation = result["animation"]
                 return result
             self.training_successes += 1
-            self.energy = self._clamp(self.energy - 6)
+            self.energy = self._clamp(self.energy - 3)
             self.hunger = self._clamp(self.hunger - 2)
             self.bond = self._clamp(self.bond + 2)
             self.curiosity = self._clamp(self.curiosity + 7)
@@ -235,9 +256,13 @@ class Pet:
                 self.training_wins += 1
                 self.goal_progress["wins"] = self.goal_progress.get("wins", 0) + 1
                 xp += 12
+                self.energy = self._clamp(self.energy + 3)
                 animation = "victory"
                 result["opponent_animation"] = "drone_reboot"
+                drops = self._award_training_food()
                 message = "+30 XP. Training round complete."
+                if drops:
+                    message += " · found " + " + ".join(drops)
                 if self.training_wins == 1 and "first_round" not in self.unlocked_badges:
                     self.unlocked_badges.append("first_round")
                     self.last_unlocks.append({"type": "badge", "id": "first_round"})
@@ -253,7 +278,7 @@ class Pet:
             result.update(animation=animation, message=message)
 
         elif action == "play":
-            self.energy = self._clamp(self.energy - 16)
+            self.energy = self._clamp(self.energy - 10)
             self.bond = self._clamp(self.bond + 9)
             self.curiosity = self._clamp(self.curiosity + 18)
             self._napping = False
@@ -277,7 +302,6 @@ class Pet:
 
         elif action == "wake":
             self._napping = False
-            self.energy = self._clamp(self.energy - 3)
             self.mood = "curious"
             self._mood_lock = 3
             result.update(animation="curious", message="Awake again. Ears up.")
@@ -354,6 +378,22 @@ class Pet:
             self.last_unlocks.append({"type": kind, "id": item_id, "count": count})
         return gained
 
+    def _award_training_food(self) -> list[str]:
+        """Give every won round a snack, with better drops on longer streaks."""
+        drops = [("charcoal_kibble", 1)]
+        if self.training_wins % 2 == 0:
+            drops.append(("heat_berries", 1))
+        if self.training_wins % 5 == 0:
+            drops.append(("ember_fish_strip", 1))
+        labels = []
+        for item_id, count in drops:
+            self.add_food(item_id, count)
+            if count == 1:
+                labels.append(item_id.replace("_", " "))
+            else:
+                labels.append(f"{count}× {item_id.replace('_', ' ')}")
+        return labels
+
     def add_food(self, item_id, count=1):
         if item_id not in FOOD:
             raise ValueError("unknown food item: " + item_id)
@@ -385,7 +425,7 @@ class Pet:
         }
 
     def restore_state(self, state, now=None):
-        """Restore saved data and apply at most eight hours at 20% offline rate."""
+        """Restore saved data and apply a capped, gentle offline decay."""
         now = float(time.time() if now is None else now)
         for key in ("hunger", "energy", "bond", "curiosity"):
             setattr(self, key, self._clamp(state.get(key, getattr(self, key))))
@@ -399,6 +439,14 @@ class Pet:
         self.drone_skin = state.get("drone_skin", "ember")
         self.unlocked_badges = list(state.get("unlocked_badges", []))
         self.settings.update(state.get("settings", {}))
+        if float(self.settings.get("offline_rate_multiplier", OFFLINE_RATE_CAP)
+                 or 0) > OFFLINE_RATE_CAP:
+            self.settings["offline_rate_multiplier"] = OFFLINE_RATE_CAP
+        if int(self.settings.get("balance_rev", 0) or 0) < BALANCE_REV:
+            if sum(self.food_inventory.values()) == 0:
+                for item_id, count in CARE_PACKAGE.items():
+                    self.add_food(item_id, count)
+            self.settings["balance_rev"] = BALANCE_REV
         self.personality = state.get("personality", self.settings.get("personality", "curious"))
         if self.personality not in ("curious", "bold", "mellow"):
             self.personality = "curious"
@@ -416,9 +464,16 @@ class Pet:
         offline = max(0.0, now - self._last_saved_at)
         if self.settings.get("offline_progress_enabled", True):
             cap = max(0.0, float(self.settings.get("offline_time_cap_seconds", 28800)))
-            rate = max(0.0, min(1.0, float(self.settings.get("offline_rate_multiplier", 0.2))))
+            rate = max(0.0, min(1.0, float(self.settings.get(
+                "offline_rate_multiplier", OFFLINE_RATE_CAP))))
             applied = min(offline, cap) * rate
+            before = {key: getattr(self, key) for key in OFFLINE_FLOORS}
             self.tick(applied)
+            # Never return to a zeroed pet after a long absence.  The floor
+            # cannot raise a pet that was already below it before the break.
+            for key, floor in OFFLINE_FLOORS.items():
+                setattr(self, key, max(getattr(self, key),
+                                       min(floor, before[key])))
         self._last_saved_at = now
         return {"offline_seconds": int(offline), "cap_seconds": int(self.settings.get("offline_time_cap_seconds", 28800))}
 
@@ -855,7 +910,7 @@ class PetService:
     def feed_favourite(self):
         item_id = self.favourite_food()
         if not item_id:
-            self.message = "No food left. Training goals can earn more."
+            self.message = "No food left. Nap, then train to earn a snack."
             return {"ignored": True, "message": self.message}
         return self.feed(item_id)
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.62.7 — 2026-12-13
+
+### Gentler needs and a repeatable food loop
+
+- Hunger and energy now decay much more slowly: roughly **3.5 hours** from a
+  full bar instead of under 30 minutes. Bond and curiosity also fall gently.
+- A nap restores energy in about **five minutes**, and waking no longer costs
+  energy.
+- Training costs 3 energy per hit instead of 6; a miss costs 1. Completing a
+  round returns 3 energy.
+- Every completed training round now finds food:
+  - charcoal kibble every round
+  - heat berries every second round
+  - an ember fish strip every fifth round
+- Common foods restore a little energy too, and the feed message reports it.
+- Offline progress is capped at eight hours at an 8% rate with minimum floors
+  (hunger 20, energy 15, bond 20), so a healthy pet is never zeroed while the
+  console is off.
+- Existing empty saves receive a one-time care package (2 kibble, 1 berries,
+  1 water flask) so they are not stuck at zero food and energy.
+
 ## 0.62.6 — 2026-12-13
 
 ### Wardriving controls on the Cinder Pet screen
