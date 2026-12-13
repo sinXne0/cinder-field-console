@@ -112,3 +112,75 @@ def test_pet_screens_construct(tmp_path):
         app.pop()
     finally:
         app.shutdown()
+
+
+def test_quick_feed_uses_favourite(tmp_path):
+    service = _service(tmp_path)
+    service.pet.food_inventory = {"heat_berries": 2}
+    result = service.feed_favourite()
+    assert result["animation"] == "feeding"
+    assert service.pet.food_inventory["heat_berries"] == 1
+    service.pet.food_inventory.clear()
+    empty = service.feed_favourite()
+    assert empty.get("ignored") is True
+
+
+class _FakeLog:
+    def __init__(self):
+        self.listener = None
+
+
+class _FakePwn:
+    running = True
+
+    def __init__(self):
+        self.files = []
+
+    def handshake_files(self):
+        return list(self.files)
+
+
+class _FakeAP:
+    def __init__(self, bssid):
+        self.bssid = bssid
+
+
+class _FakeScanner:
+    running = True
+
+    def __init__(self):
+        self.aps = []
+
+    def snapshot(self):
+        return {"aps": list(self.aps)}
+
+
+def test_pet_reactions_to_pwnagotchi_and_new_aps(tmp_path):
+    pwn = _FakePwn()
+    scanner = _FakeScanner()
+    app = SimpleNamespace(pwnagotchi=pwn, recon_scanner=scanner)
+    service = PetService(SimpleNamespace(app=ROOT, data=tmp_path), app)
+    try:
+        scanner.aps = [_FakeAP("11:22:33:44:55:66")]
+        service._watch_step()  # initialise existing state
+        pwn.files = [Path("new-handshake.pcapng")]
+        scanner.aps = [_FakeAP("11:22:33:44:55:66"),
+                       _FakeAP("aa:bb:cc:dd:ee:ff")]
+        service._watch_step()
+        categories = [entry["category"] for entry in service.pet.journal]
+        assert "discovery" in categories
+        assert "new_alert" in categories
+    finally:
+        service.close()
+
+
+def test_upload_events_map_to_task_reactions(tmp_path):
+    app = SimpleNamespace(log=_FakeLog())
+    service = PetService(SimpleNamespace(app=ROOT, data=tmp_path), app)
+    try:
+        service.log_event("nightrider", "upload", {"ok": True})
+        assert service.pet.journal[-1]["category"] == "task_complete"
+        service.log_event("wardrive", "upload", {"ok": False})
+        assert service.pet.journal[-1]["category"] == "task_failed"
+    finally:
+        service.close()

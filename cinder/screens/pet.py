@@ -59,7 +59,7 @@ class PetScreen(Screen):
     def hints(self):
         if self.service._training_active:
             return [("space", "Strike"), ("x", "Dodge"), ("esc", "Stop")]
-        return [("f", "Feed"), ("t", "Train"), ("m", "Menu"), ("esc", "Back")]
+        return [("e", "Feed"), ("p", "Pet"), ("n", "Nap"), ("m", "Menu")]
 
     def on_tick(self, now: float) -> bool:
         self.service.tick(now)
@@ -90,6 +90,11 @@ class PetScreen(Screen):
         if event.key == "f":
             self.app.push(PetFoodScreen(self.app, self.service))
             return True
+        if event.key == "e":
+            result = self.service.feed_favourite()
+            self.app.toast(result.get("message") or "Fed")
+            self.app.invalidate()
+            return True
         if event.key == "t":
             self.service.start_training()
             self.app.invalidate()
@@ -116,8 +121,7 @@ class PetScreen(Screen):
             draw_bottom_bar(c, self, "TRAINING")
             return
         self._draw_pet(c, snap)
-        right = f"Lv {snap['level']} · {snap['mood']}"
-        draw_bottom_bar(c, self, right)
+        draw_bottom_bar(c, self, f"esc back · Lv {snap['level']}")
 
     def _glow(self, c: Canvas, snap: dict) -> None:
         level = {"low": 1, "standard": 2, "high": 3}.get(snap.get("glow"), 2)
@@ -498,7 +502,8 @@ class PetSettingsScreen(ListScreen):
 def _help_lines() -> list[str]:
     return [
         "# Cinder Pet",
-        "F  feed",
+        "E  quick-feed favourite food",
+        "F  full food inventory",
         "T  timed strike training",
         "P  pet",
         "N  nap / wake",

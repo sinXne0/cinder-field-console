@@ -153,9 +153,13 @@ class WardriveScreen(ListScreen):
         self._build()
 
     def _upload(self) -> None:
+        target = wardrive.latest_file(self.app.paths)
         def work(job):
-            ok, message = wardrive.upload(self.app.paths,
-                                          wardrive.latest_file(self.app.paths), job)
+            ok, message = wardrive.upload(self.app.paths, target, job)
+            self.app.log.event(
+                "wardrive", "upload",
+                file=target.name if target is not None else "",
+                ok=ok, message=str(message)[:160])
             job.log(("+ " if ok else "!") + message)
             job.progress(1.0, "done")
             return ok

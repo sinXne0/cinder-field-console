@@ -615,9 +615,20 @@ class PetService:
         self._next_cue = 0.0
         self._last_result = ""
         self._training_misses = 0
+        self._watch_stop = threading.Event()
+        self._watch_thread: threading.Thread | None = None
+        self._watch_handshakes: set[str] = set()
+        self._watch_handshakes_ready = False
+        self._watch_aps: set[str] = set()
+        self._watch_aps_ready = False
+        self._watch_alert_at = 0.0
         self._load()
         if app is not None and getattr(app, "log", None) is not None:
             app.log.listener = self.log_event
+            self._watch_thread = threading.Thread(
+                target=self._watch_loop, name="cinder-pet-watch",
+                daemon=True)
+            self._watch_thread.start()
 
     # -- persistence -----------------------------------------------------
     def _load(self) -> None:
@@ -646,6 +657,11 @@ class PetService:
             pass
 
     def close(self) -> None:
+        self._watch_stop.set()
+        thread = self._watch_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=1.0)
+        self._watch_thread = None
         self.save()
 
     @_serialized
@@ -826,6 +842,23 @@ class PetService:
         self.message = f"Preview: {name.replace('_', ' ')}"
         self.save()
 
+    def favourite_food(self) -> str:
+        for item_id in ("paw_treat", "ember_fish_strip", "heat_berries",
+                        "water_flask"):
+            if self.pet.food_inventory.get(item_id, 0) > 0:
+                return item_id
+        for item_id, count in self.pet.food_inventory.items():
+            if count > 0:
+                return item_id
+        return ""
+
+    def feed_favourite(self):
+        item_id = self.favourite_food()
+        if not item_id:
+            self.message = "No food left. Training goals can earn more."
+            return {"ignored": True, "message": self.message}
+        return self.feed(item_id)
+
     def equip_drone(self, name: str) -> None:
         if name not in self.pet.unlocked_drone_skins:
             self.message = "That drone is still locked."
@@ -957,6 +990,62 @@ class PetService:
             self._set_animation("training", loop=True)
             self._set_drone("idle", loop=True)
 
+    # -- Cinder integration watcher --------------------------------------
+    def _watch_loop(self) -> None:
+        while not self._watch_stop.wait(3.0):
+            try:
+                self._watch_step()
+            except Exception:
+                pass
+
+    @_serialized
+    def _watch_step(self) -> None:
+        if not self.pet.settings.get("event_reactions_enabled", True):
+            return
+        app = self.app
+        if app is None:
+            return
+        pwn = getattr(app, "pwnagotchi", None)
+        if pwn is not None and getattr(pwn, "running", False):
+            try:
+                files = {path.name for path in pwn.handshake_files()}
+            except Exception:
+                files = set()
+            if not self._watch_handshakes_ready:
+                self._watch_handshakes = files
+                self._watch_handshakes_ready = True
+            else:
+                new = files - self._watch_handshakes
+                if new:
+                    self._watch_handshakes |= files
+                    self.message = "New Pwnagotchi handshake: " + sorted(new)[-1]
+                    self.route_event("discovery")
+        else:
+            self._watch_handshakes_ready = False
+
+        scanner = getattr(app, "recon_scanner", None)
+        if scanner is not None and getattr(scanner, "running", False):
+            try:
+                snapshot = scanner.snapshot()
+                bssids = {str(ap.bssid).lower() for ap in snapshot.get("aps", [])
+                          if getattr(ap, "bssid", "")}
+            except Exception:
+                bssids = set()
+            if bssids:
+                if not self._watch_aps_ready:
+                    self._watch_aps = bssids
+                    self._watch_aps_ready = True
+                else:
+                    new = bssids - self._watch_aps
+                    now = time.monotonic()
+                    if new and now >= self._watch_alert_at:
+                        self._watch_alert_at = now + 60.0
+                        self.message = "New AP: " + sorted(new)[0]
+                        self.route_event("new_alert")
+                    self._watch_aps |= bssids
+        else:
+            self._watch_aps_ready = False
+
     # -- goals, journal, events and rare moments -------------------------
     @_serialized
     def _check_goals(self) -> None:
@@ -1046,7 +1135,7 @@ class PetService:
         elif kind == "scalpel" and message == "finish":
             event = "task_complete" if fields.get("path") else "task_failed"
         elif kind in ("wardrive", "nightrider") and message in ("upload", "uploaded"):
-            event = "task_complete"
+            event = "task_complete" if fields.get("ok", True) else "task_failed"
         if event and self.pet.settings.get("event_reactions_enabled", True):
             self.route_event(event)
 

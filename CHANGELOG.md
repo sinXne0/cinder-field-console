@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.62.5 — 2026-12-13
+
+### Pet reactions and quick care
+
+- The pet now watches real local Cinder activity:
+  - new Pwnagotchi handshake file → `discovery`
+  - new Recon AP (60 s alert cooldown) → `new_alert`
+  - WiGLE/WDGWars or Nightrider upload success → `task_complete`
+  - upload failure → `task_failed`
+  - existing payload and SCALPEL exits remain mapped.
+- Added `e` quick-feed, which consumes the favourite available food without
+  opening the full inventory. `f` still opens all 16 food items with art.
+- The main Pet key hints are now **e Feed · p Pet · n Nap · m Menu**, with
+  `esc` in the right-side status.
+- The reaction watcher is local-only, runs in the background after the pet is
+  loaded, and saves any reaction/mood change.
+
 ## 0.62.4 — 2026-12-13
 
 ### Larger animated Home preview

@@ -227,9 +227,13 @@ class NightriderScreen(Screen):
             self._do_upload)
 
     def _do_upload(self) -> None:
+        target = wardrive.latest_file(self.app.paths)
         def work(job):
-            ok, message = wardrive.upload_both(
-                self.app.paths, wardrive.latest_file(self.app.paths), job)
+            ok, message = wardrive.upload_both(self.app.paths, target, job)
+            self.app.log.event(
+                "nightrider", "upload",
+                file=target.name if target is not None else "",
+                ok=ok, message=str(message)[:160])
             job.progress(1.0, "done")
             return ok, message
 
@@ -501,6 +505,9 @@ class NightriderFilesScreen(ListScreen):
     def _do_upload(self, path) -> None:
         def work(job):
             ok, message = wardrive.upload_both(self.app.paths, path, job)
+            self.app.log.event(
+                "nightrider", "upload", file=path.name, ok=ok,
+                message=str(message)[:160])
             return ok, message
 
         def done(result):
