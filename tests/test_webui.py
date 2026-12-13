@@ -747,7 +747,8 @@ def test_nightrider_keys_are_in_the_cinder_web_ui(tmp_path, monkeypatch):
         assert "Nightrider keys" in page
         assert "WDGWars API key" in page
         assert "GPS source" in page
-        assert "START DONGLE" in page
+        assert "START GPS" in page
+        assert "LoRa cap" in page
         assert "UPLOAD BOTH" in page
 
         key = "a" * 64
@@ -772,17 +773,32 @@ def test_nightrider_keys_are_in_the_cinder_web_ui(tmp_path, monkeypatch):
             "name": "x", "token": "y", "wdgwars_key": "short"})
         assert not ok
 
+        monkeypatch.setattr(
+            wardrive, "serial_gps_devices", lambda: ["/dev/ttyUSB0"])
+        monkeypatch.setattr(
+            wardrive, "ensure_gpsd",
+            lambda restart=False: (True, "gpsd started"))
         ok, message = ui.save_nightrider_gps("dongle")
         assert ok, message
         assert app.settings.gps_source == "dongle"
         assert ui.nightrider_status()["gps_source"] == "dongle"
         assert not ui.save_nightrider_gps("bogus")[0]
 
-        monkeypatch.setattr(
-            wardrive, "ensure_gpsd",
-            lambda restart=False: (True, "gpsd started"))
         ok, message = ui.start_nightrider_gpsd()
         assert ok and "gpsd" in message
+
+        monkeypatch.setattr(wardrive, "cap_gps_present", lambda: False)
+        assert not ui.save_nightrider_gps("cap")[0]
+
+        # Auto still works with phone GPS when no receiver is present.
+        monkeypatch.setattr(wardrive, "serial_gps_devices", lambda: [])
+        monkeypatch.setattr(
+            wardrive, "ensure_gpsd",
+            lambda restart=False: (False, "no GPS device"))
+        ok, message = ui.save_nightrider_gps("auto")
+        assert ok, message
+        assert app.settings.gps_source == "auto"
+        assert "phone only" in message
 
         root = wardrive.wardrive_dir(app.paths)
         root.mkdir(parents=True, exist_ok=True)

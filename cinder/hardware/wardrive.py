@@ -77,7 +77,7 @@ def _gpsd_connect(timeout: float = 0.4):
         return None
 
 
-def _gpsd_fix(timeout: float = 1.2) -> GpsFix | None:
+def _gpsd_fix(timeout: float = 1.2, wanted=None) -> GpsFix | None:
     sock = _gpsd_connect()
     if sock is None:
         return None
@@ -101,10 +101,20 @@ def _gpsd_fix(timeout: float = 1.2) -> GpsFix | None:
                 lat, lon = obj.get("lat"), obj.get("lon")
                 if lat is None or lon is None:
                     continue
-                return GpsFix(float(lat), float(lon),
-                              float(obj.get("alt") or 0),
-                              float(obj.get("epy") or 0),
-                              "gpsd", time.time())
+                device = str(obj.get("device") or "")
+                if "ttyS0" in device or "serial0" in device:
+                    source = "cap"
+                elif "ttyUSB" in device or "ttyACM" in device:
+                    source = "dongle"
+                else:
+                    source = "gpsd"
+                fix = GpsFix(float(lat), float(lon),
+                             float(obj.get("alt") or 0),
+                             float(obj.get("epy") or 0),
+                             source, time.time())
+                if wanted is not None and not wanted(fix):
+                    continue
+                return fix
     except OSError:
         return None
     finally:
@@ -122,7 +132,7 @@ class GpsReader:
     or ``dongle`` (gpsd on a USB GPS).  Old fixes are never used for captures.
     """
 
-    SOURCES = ("auto", "phone", "dongle")
+    SOURCES = ("auto", "phone", "dongle", "cap")
 
     def __init__(self, max_age: float = 30.0, source: str = "auto") -> None:
         self._lock = threading.Lock()
@@ -144,16 +154,12 @@ class GpsReader:
         self.source = self.normalize_source(source)
         with self._lock:
             fix = self._last_fix
-            if fix is not None:
-                if self.source == "phone" and fix.source == "gpsd":
-                    self._last_fix = None
-                elif (self.source == "dongle"
-                      and fix.source in ("phone", "manual")):
-                    self._last_fix = None
+            if fix is not None and not self._allowed(fix):
+                self._last_fix = None
 
     def source_label(self) -> str:
         return {"auto": "auto", "phone": "phone",
-                "dongle": "dongle"}.get(self.source, "auto")
+                "dongle": "dongle", "cap": "LoRa cap"}.get(self.source, "auto")
 
     def phone_update(self, lat: float, lon: float, accuracy: float = 0,
                      altitude: float = 0, manual: bool = False) -> None:
@@ -161,7 +167,7 @@ class GpsReader:
             self._phone = GpsFix(lat, lon, altitude, accuracy, "manual" if manual
                                  else "phone", time.time())
             self._manual = bool(manual)
-            if self.source != "dongle":
+            if self.source not in ("dongle", "cap"):
                 self._last_fix = self._phone
                 self._last_manual = self._manual
 
@@ -187,9 +193,11 @@ class GpsReader:
 
     def _allowed(self, fix: GpsFix) -> bool:
         if self.source == "phone":
-            return fix.source != "gpsd"
+            return fix.source not in ("gpsd", "cap", "dongle")
         if self.source == "dongle":
-            return fix.source not in ("phone", "manual")
+            return fix.source in ("dongle", "gpsd")
+        if self.source == "cap":
+            return fix.source in ("cap", "gpsd")
         return True
 
     def fresh(self) -> bool:
@@ -217,20 +225,23 @@ class GpsReader:
                 self.last_error = "no phone GPS fix (open the QR page)"
                 return None
         if (last is not None and last.source != "phone"
-                and now - last.ts <= self.max_age):
+                and now - last.ts <= self.max_age and self._allowed(last)):
             self._set_active(last, False)
             self.last_error = ""
             return last
-        found = _gpsd_fix()
+        found = _gpsd_fix(wanted=self._allowed)
         if found is not None and now - found.ts <= self.max_age:
             with self._lock:
                 self._last = found
             self._set_active(found, False)
             self.last_error = ""
             return found
-        self.last_error = ("no GPS dongle fix (is gpsd running?)"
-                           if self.source == "dongle" else
-                           "stale or missing GPS fix (phone or dongle)")
+        if self.source == "dongle":
+            self.last_error = "no USB GPS dongle fix (is gpsd running?)"
+        elif self.source == "cap":
+            self.last_error = "no LoRa cap GPS fix (is the cap attached?)"
+        else:
+            self.last_error = "stale or missing GPS fix (phone, cap or dongle)"
         return None
 
     def _set_active(self, fix: GpsFix, manual: bool) -> None:
@@ -265,6 +276,23 @@ def serial_gps_devices() -> list[str]:
     return found
 
 
+def cap_gps_device() -> str:
+    path = Path("/dev/serial0")
+    try:
+        return str(path.resolve()) if path.exists() else ""
+    except OSError:
+        return ""
+
+
+def cap_gps_present() -> bool:
+    """True when the LoRa cap (and its I2C antenna switch) is attached."""
+    try:
+        from .lora import Pi4ioAntenna
+        return bool(Pi4ioAntenna().present())
+    except Exception:
+        return False
+
+
 def gpsd_running() -> bool:
     sock = _gpsd_connect(0.3)
     if sock is None:
@@ -281,6 +309,8 @@ def gps_dongle_status() -> dict:
         "gpsd": gpsd_running(),
         "gpsd_tool": tool("gpsd") is not None,
         "devices": serial_gps_devices(),
+        "cap": cap_gps_present(),
+        "cap_device": cap_gps_device(),
     }
 
 
@@ -291,6 +321,9 @@ def ensure_gpsd(restart: bool = False) -> tuple[bool, str]:
     (for example the Cap LoRa GPS) so the plugged-in USB dongle is used.
     """
     devices = serial_gps_devices()
+    cap_device = cap_gps_device()
+    if cap_gps_present() and cap_device and cap_device not in devices:
+        devices.append(cap_device)
     if gpsd_running():
         if not (restart and devices):
             return True, "gpsd is running"
@@ -314,12 +347,16 @@ def ensure_gpsd(restart: bool = False) -> tuple[bool, str]:
             except OSError:
                 pass
     if not devices:
-        return False, "no USB GPS dongle found (/dev/ttyUSB* or /dev/ttyACM*)"
+        return False, "no USB GPS dongle or LoRa cap GPS found"
     if tool("gpsd") is None:
         return False, "gpsd is not installed (sudo apt install gpsd)"
-    device = devices[0]
+    argv = ["gpsd", "-n", "-F", str(GPSD_SOCKET)]
+    if len(devices) == 1 and cap_device and devices[0] == cap_device:
+        # The Cap LoRa GPS runs at 115200; USB receivers autobaud.
+        argv += ["-s", "115200"]
+    argv += devices
     try:
-        subprocess.Popen(["gpsd", "-n", "-F", str(GPSD_SOCKET), device],
+        subprocess.Popen(argv,
                          stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL,
                          start_new_session=True)
@@ -327,9 +364,9 @@ def ensure_gpsd(restart: bool = False) -> tuple[bool, str]:
         return False, str(exc)
     for _ in range(40):
         if gpsd_running():
-            return True, f"gpsd started on {device}"
+            return True, "gpsd started on " + ", ".join(devices)
         time.sleep(0.1)
-    return False, f"gpsd did not become ready on {device}"
+    return False, "gpsd did not become ready on " + ", ".join(devices)
 
 
 # ---------------------------------------------------------------------------

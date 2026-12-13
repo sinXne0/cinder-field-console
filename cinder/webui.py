@@ -1079,9 +1079,23 @@ class VirtualWebUI:
 
     def save_nightrider_gps(self, source) -> tuple[bool, str]:
         from .config import save_settings
+        from .hardware import wardrive
         value = str(source or "").strip().lower()
-        if value not in ("auto", "phone", "dongle"):
-            return False, "GPS source must be auto, phone or dongle"
+        if value not in ("auto", "phone", "dongle", "cap"):
+            return False, "GPS source must be auto, phone, dongle or cap"
+        if value == "cap" and not wardrive.cap_gps_present():
+            return False, "LoRa cap GPS not detected; attach the cap and retry"
+        if value == "dongle" and not wardrive.serial_gps_devices():
+            return False, "no USB GPS dongle detected"
+        suffix = " · gpsd ready"
+        if value in ("cap", "dongle"):
+            ok, message = wardrive.ensure_gpsd(restart=True)
+            if not ok:
+                return False, message
+        elif value == "auto":
+            # Auto must still work with phone GPS when no receiver is attached.
+            ok, _message = wardrive.ensure_gpsd(restart=True)
+            suffix = " · gpsd ready" if ok else " · phone only"
         self.app.settings.gps_source = value
         try:
             save_settings(self.paths, self.app.settings)
@@ -1090,14 +1104,11 @@ class VirtualWebUI:
         session = getattr(self.app, "nightrider_session", None)
         if session is not None:
             session.set_gps_source(value)
-        return True, f"GPS source: {value}"
+        return True, f"GPS source: {value}{suffix}"
 
     def start_nightrider_gpsd(self) -> tuple[bool, str]:
         from .hardware import wardrive
-        ok, message = wardrive.ensure_gpsd(restart=True)
-        if ok:
-            self.save_nightrider_gps("dongle")
-        return ok, message
+        return wardrive.ensure_gpsd(restart=True)
 
     def start_nightrider_upload(self, file_name=None) -> tuple[bool, str]:
         from .hardware import wardrive
@@ -1741,9 +1752,10 @@ main{
       <label class="field">WDGWars API key (64 hex)<input id="nrWdgKey"
         type="password" autocomplete="off" placeholder="leave blank to keep"></label>
       <label class="field">GPS source<select id="nrGpsSource">
-        <option value="auto">Auto — phone, then dongle</option>
+        <option value="auto">Auto — phone, then cap/dongle</option>
         <option value="phone">Phone GPS only</option>
-        <option value="dongle">GPS dongle (gpsd)</option>
+        <option value="cap">LoRa cap GPS (ttyS0)</option>
+        <option value="dongle">USB dongle (gpsd)</option>
       </select></label>
       <div class="row">
         <button class="act" id="nrSave" type="button">SAVE KEYS</button>
@@ -1751,7 +1763,7 @@ main{
       </div>
       <div class="row">
         <button class="act" id="nrGpsSave" type="button">SAVE GPS</button>
-        <button class="act" id="nrGpsStart" type="button">START DONGLE</button>
+        <button class="act" id="nrGpsStart" type="button">START GPS</button>
       </div>
       <p class="note" id="nrGpsStatus"></p>
       <p class="note" id="nrFileTitle">Wardrive files</p>
@@ -2347,9 +2359,10 @@ async function nrRefresh(){
     if (nrGpsStatus) {
       const dongle = data.dongle || {};
       const devices = dongle.devices || [];
-      nrGpsStatus.textContent = 'Dongle: ' +
-        (dongle.gpsd ? 'gpsd running' : 'gpsd stopped') + ' · ' +
-        (devices.length ? devices.join(', ') : 'no USB GPS device');
+      nrGpsStatus.textContent = 'gpsd ' +
+        (dongle.gpsd ? 'running' : 'stopped') + ' · cap ' +
+        (dongle.cap ? 'present' : 'not detected') + ' · USB ' +
+        (devices.length ? devices.join(', ') : 'none');
     }
     const bits = ['WiGLE ' + (wigle.set ? 'SET' : 'not set'),
                   'WDGWars ' + (wdg.set ? 'SET' : 'not set')];

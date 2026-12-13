@@ -122,8 +122,9 @@ def test_gps_page_keeps_watch_alive(tmp_path):
 def test_gps_source_policy(monkeypatch):
     from cinder.hardware import wardrive
 
-    def dongle_fix():
-        return wardrive.GpsFix(41.0, -76.0, 10.0, 4.0, "gpsd")
+    def dongle_fix(timeout=1.2, wanted=None):
+        fix = wardrive.GpsFix(41.0, -76.0, 10.0, 4.0, "dongle")
+        return fix if wanted is None or wanted(fix) else None
 
     monkeypatch.setattr(wardrive, "_gpsd_fix", dongle_fix)
     gps = wardrive.GpsReader(max_age=0.1, source="phone")
@@ -134,7 +135,7 @@ def test_gps_source_policy(monkeypatch):
 
     gps = wardrive.GpsReader(max_age=30.0, source="dongle")
     gps.phone_update(40.0, -75.0, 5.0)
-    assert gps.fix().source == "gpsd"
+    assert gps.fix().source == "dongle"
     assert gps.fresh()
     assert "dongle" in gps.status()
 
@@ -142,7 +143,22 @@ def test_gps_source_policy(monkeypatch):
     gps.phone_update(40.0, -75.0, 5.0)
     assert gps.fix().source == "phone"
     time.sleep(0.2)
-    assert gps.fix().source == "gpsd"
+    assert gps.fix().source == "dongle"
+
+
+def test_gps_cap_source(monkeypatch):
+    from cinder.hardware import wardrive
+
+    def cap_fix(timeout=1.2, wanted=None):
+        fix = wardrive.GpsFix(42.0, -77.0, 10.0, 4.0, "cap")
+        return fix if wanted is None or wanted(fix) else None
+
+    monkeypatch.setattr(wardrive, "_gpsd_fix", cap_fix)
+    gps = wardrive.GpsReader(max_age=30.0, source="cap")
+    assert gps.fix().source == "cap"
+    assert "LoRa cap" in gps.status()
+    other = wardrive.GpsReader(max_age=30.0, source="dongle")
+    assert other.fix() is None
 
 
 def test_gps_dongle_helpers(monkeypatch):
@@ -151,7 +167,7 @@ def test_gps_dongle_helpers(monkeypatch):
     assert wardrive.ensure_gpsd()[0] is False
     assert wardrive.ensure_gpsd(restart=True)[0] is False
     status = wardrive.gps_dongle_status()
-    assert "gpsd" in status and "devices" in status
+    assert "gpsd" in status and "devices" in status and "cap" in status
 
 
 def test_gps_staleness_and_manual_fix():

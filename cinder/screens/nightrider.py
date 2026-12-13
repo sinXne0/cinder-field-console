@@ -33,10 +33,12 @@ tagged with an old position.
 ## GPS source
 
 Press g to cycle Auto / Phone /
-Dongle. Auto uses the phone while
-fresh, then gpsd. Dongle uses gpsd
-on a USB receiver (start gpsd from
-the Cinder web UI if needed).
+LoRa cap / USB dongle. Auto uses
+the phone while fresh, then gpsd.
+The LoRa cap uses its ttyS0 GPS;
+the USB dongle uses gpsd on its
+CH340. Use the Cinder web UI to
+start gpsd and see which is present.
 
 ## Web UI and keys
 
@@ -183,7 +185,7 @@ class NightriderScreen(Screen):
 
     def _cycle_gps(self) -> None:
         from ..config import save_settings
-        order = ("auto", "phone", "dongle")
+        order = ("auto", "phone", "cap", "dongle")
         current = getattr(self.app.settings, "gps_source", "auto")
         try:
             value = order[(order.index(current) + 1) % len(order)]
@@ -291,7 +293,11 @@ class NightriderScreen(Screen):
                 gps_text = "NO FIX · press q"
                 gps_colour = theme.RED if running else theme.TEXT_FAINT
         c.text((x0, top + 17), "GPS", 7, theme.TEXT_FAINT, bold=True)
-        c.text((x0 + 24, top + 16), f"{gps_text} · {source}", 8, gps_colour)
+        source_label = {"auto": "auto", "phone": "phone",
+                        "cap": "LoRa cap", "dongle": "USB dongle"}.get(
+                            source, source)
+        c.text((x0 + 24, top + 16), f"{gps_text} · {source_label}", 8,
+               gps_colour)
         if web is not None:
             url = web.base("/").split("?", 1)[0].rstrip("/")
             c.text((x1, top + 16), c.fit(url, 120, 7), 7, theme.TEXT_FAINT,

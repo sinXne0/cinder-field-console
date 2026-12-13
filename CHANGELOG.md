@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.59.36 — 2026-12-12
+
+### LoRa cap GPS
+
+- Nightrider can use the GPS on the LoRa cap (`/dev/ttyS0`, 115200) as a
+  third source next to phone GPS and the USB dongle.
+- GPS source choices are now Auto, Phone, LoRa cap, and USB dongle. Auto
+  prefers a fresh phone fix, then gpsd (cap or dongle).
+- gpsd can read the cap and a USB dongle together; the receiver is identified
+  from the gpsd `device` field so the active source is reported correctly.
+- The Cinder web UI shows whether the cap is detected and keeps Auto usable
+  with phone GPS when no receiver is attached.
+- `g` on the Nightrider screen cycles Auto / Phone / LoRa cap / USB dongle.
+
 ## 0.59.35 — 2026-12-11
 
 ### GPS dongle fixes

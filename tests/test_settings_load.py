@@ -49,3 +49,5 @@ def test_gps_source_is_validated(tmp_path):
     assert load_settings(paths).gps_source == "auto"
     paths.settings.write_text(json.dumps({"gps_source": "dongle"}))
     assert load_settings(paths).gps_source == "dongle"
+    paths.settings.write_text(json.dumps({"gps_source": "cap"}))
+    assert load_settings(paths).gps_source == "cap"
