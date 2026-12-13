@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.64.3 — 2026-12-13
+
+### Update backups are pruned automatically
+
+- Backup retention now lives in the update core, not only the Updates screen.
+  After a successful atomic swap, the new rollback backup is kept and every
+  older `cinder-backup-*` directory is removed.
+- This keeps one rollback point while preventing long-lived devices from
+  filling the SD card with one full install copy per update.
+- Added a regression test that applies an update over two old backups and
+  leaves exactly the new backup.
+
 ## 0.64.2 — 2026-12-13
 
 ### Storage cleanup is easier to judge

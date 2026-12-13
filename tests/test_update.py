@@ -345,3 +345,26 @@ def test_health_watchdog_rolls_back(tmp_path):
     assert (root / "version").read_text() == "old"
     assert not state.exists()
     assert not backup.exists()
+
+
+def test_apply_keeps_only_the_newest_backup(tmp_path):
+    root = tmp_path / "cinder"
+    (root / "cinder").mkdir(parents=True)
+    (root / "cinder" / "version.py").write_text("new", encoding="utf-8")
+    for name in ("cinder-backup-20260101-000000",
+                 "cinder-backup-20260102-000000"):
+        old = tmp_path / name
+        old.mkdir()
+        (old / "old.txt").write_text(name, encoding="utf-8")
+    tarball = _tarball(tmp_path / "update.tar.gz", {
+        "cinder/version.py": "newer",
+    })
+
+    backup = update.apply(tarball, root)
+
+    backups = sorted(tmp_path.glob("cinder-backup-*"))
+    assert backups == [backup]
+    assert backup.is_dir()
+    assert (backup / "cinder" / "version.py").read_text() == "new"
+    assert not (tmp_path / "cinder-backup-20260101-000000").exists()
+    assert not (tmp_path / "cinder-backup-20260102-000000").exists()

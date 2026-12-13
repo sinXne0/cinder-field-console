@@ -270,7 +270,7 @@ Static check:
 | `tests/test_terminal.py` | 6 | PTY key encoding, typed Z/X/C/F letters, arrow passthrough, runaway-line cap, ANSI stripping, CRLF/UTF-8 buffering, scrollback keys |
 | `tests/test_activity.py` | 6 | Multi-listener session logs, persistent activity feed, unread/read/clear state, noise filtering, Ctrl+N/Ctrl+K hotkeys, inline command search and loot/wardrive search |
 | `tests/test_health.py` | 5 | Bounded directory sizing, storage categories, host snapshot/lines, health screen construction and cleanup delegation |
-| `tests/test_update.py` | 22 | OTA feed, version ordering, checksum, manifest validation, artifact safety, staged atomic apply, escaping paths and symlinks, a missing package tree, bounded downloads, pruning, download/extract preflight, install verification, health marker and watchdog rollback |
+| `tests/test_update.py` | 23 | OTA feed, version ordering, checksum, manifest validation, artifact safety, staged atomic apply, escaping paths and symlinks, a missing package tree, bounded downloads, pruning, download/extract preflight, install verification, health marker, watchdog rollback and automatic backup retention |
 | `tests/test_ui.py` | 24 | Every module constructs and renders at 320×170, category carousel fit/animation, category switching and direct selection, help, updates, capability/recovery screens, live-scan screen, Wi-Fi-first boot |
 
 The tests do not require `/dev/fb0`, `/dev/input`, root, a radio or a network

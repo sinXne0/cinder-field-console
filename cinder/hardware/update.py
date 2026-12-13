@@ -30,6 +30,9 @@ MAX_UPDATE_BYTES = 512 * 1024 * 1024
 DEFAULT_OTA_DIR = Path("/var/tmp/cinder-ota")
 MIN_DOWNLOAD_FREE = 96 * 1024 * 1024
 MIN_APPLY_FREE = 32 * 1024 * 1024
+#: Keep one previous install for rollback; older backups are removed after a
+#: successful swap so long-lived devices do not fill the SD card.
+KEEP_BACKUPS = 1
 
 
 def _version_key(version: str) -> tuple[int, ...]:
@@ -413,6 +416,12 @@ def apply(tarball: Path, root: Path) -> Path:
             # Put the old install back before propagating the failure.
             backup.rename(root)
             raise
+        # Retention is part of the update core, not only the UI path.  The
+        # backup just created is newest and is the one kept for rollback.
+        try:
+            prune_backups(root, keep=KEEP_BACKUPS)
+        except Exception:
+            pass
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
