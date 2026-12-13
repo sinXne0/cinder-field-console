@@ -94,7 +94,9 @@ def _gpsd_fix(timeout: float = 1.2, wanted=None) -> GpsFix | None:
         while time.monotonic() < deadline:
             try:
                 data = sock.recv(4096)
-            except (socket.timeout, OSError):
+            except socket.timeout:
+                continue
+            except OSError:
                 break
             if not data:
                 break
@@ -215,7 +217,9 @@ class GpsReader:
                 while time.monotonic() < deadline:
                     try:
                         data = sock.recv(4096)
-                    except (socket.timeout, OSError):
+                    except socket.timeout:
+                        continue
+                    except OSError:
                         break
                     if not data:
                         break

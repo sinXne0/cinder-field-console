@@ -223,3 +223,30 @@ def test_gpsd_connect_prefers_tcp(monkeypatch):
     monkeypatch.setattr(wardrive.socket, "create_connection",
                         lambda address, timeout=0: sentinel)
     assert wardrive._gpsd_connect() is sentinel
+
+
+def test_gpsd_fix_waits_through_a_socket_timeout(monkeypatch):
+    class FakeSock:
+        def __init__(self):
+            self.calls = 0
+
+        def sendall(self, data):
+            pass
+
+        def recv(self, size):
+            self.calls += 1
+            if self.calls == 1:
+                raise TimeoutError
+            if self.calls == 2:
+                return (b'{"class":"TPV","lat":40.0,"lon":-75.0,'
+                        b'"alt":10.0,"epy":4.0}\n')
+            return b""
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(wardrive, "_gpsd_connect", lambda timeout=0.4: FakeSock())
+    fix = wardrive._gpsd_fix(timeout=1.0)
+    assert fix is not None
+    assert fix.lat == 40.0
+    assert fix.lon == -75.0

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.64.9 — 2026-12-13
+
+### GPS reads survive the 1 Hz sentence gap
+
+- `_gpsd_fix()` and GPS diagnostics treated the first short socket timeout as
+  end-of-data. With a 1 Hz GPS that meant Cinder often closed the gpsd
+  connection before the TPV/SKY/NMEA sentence arrived.
+- Both readers now continue waiting until their overall deadline, then parse
+  whatever arrived. This is the second half of the gpsd data-path fix.
+- Added a regression test with a socket that times out once before delivering
+  a valid TPV sentence.
+
 ## 0.64.8 — 2026-12-13
 
 ### Cinder now talks to gpsd over TCP first
