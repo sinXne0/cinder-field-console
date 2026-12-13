@@ -186,6 +186,37 @@ def test_gps_device_selection(monkeypatch):
     assert wardrive.gps_devices_for("auto") == ["/dev/ttyS0"]
 
 
+def test_ensure_gpsd_routes_selected_receiver(monkeypatch):
+    from cinder.hardware import wardrive
+    monkeypatch.setattr(
+        wardrive, "serial_gps_devices", lambda: ["/dev/ttyUSB0"])
+    monkeypatch.setattr(wardrive, "cap_gps_present", lambda: True)
+    monkeypatch.setattr(wardrive, "cap_gps_device", lambda: "/dev/ttyS0")
+    monkeypatch.setattr(wardrive, "tool", lambda name: "/usr/bin/gpsd")
+
+    class FakePopen:
+        calls = []
+
+        def __init__(self, argv, **kwargs):
+            FakePopen.calls.append(argv)
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", FakePopen)
+
+    def run(source, expected):
+        FakePopen.calls.clear()
+        states = iter([False, True])
+        monkeypatch.setattr(wardrive, "gpsd_running",
+                            lambda: next(states, True))
+        ok, message = wardrive.ensure_gpsd(restart=True, source=source)
+        assert ok, message
+        assert FakePopen.calls[0] == expected
+
+    base = ["gpsd", "-n", "-F", "/run/gpsd.sock"]
+    run("cap", base + ["-s", "115200", "/dev/ttyS0"])
+    run("dongle", base + ["/dev/ttyUSB0"])
+    run("auto", base + ["/dev/ttyUSB0"])
+
+
 def test_gps_staleness_and_manual_fix():
     gps = wardrive.GpsReader(max_age=0.1)
     gps.phone_update(40.0, -75.0, 5.0)
