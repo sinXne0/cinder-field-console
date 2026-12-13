@@ -44,7 +44,7 @@ class FilledRect(Widget):
 
 
 class Text(Widget):
-    def __init__(self, value="", position=(0, 0), font=None, color=0, wrap=False, max_length=0, png=False):
+    def __init__(self, value="", position=(0, 0), font=None, color=0, wrap=False, max_length=0, png=False, center=False):
         super().__init__(position, color)
         self.value = value
         self.font = font
@@ -52,6 +52,7 @@ class Text(Widget):
         self.max_length = max_length
         self.wrapper = TextWrapper(width=self.max_length, replace_whitespace=False) if wrap else None
         self.png = png
+        self.center = center
 
     def draw(self, canvas, drawer):
         if self.value is not None:
@@ -67,7 +68,12 @@ class Text(Widget):
                     text = '\n'.join(self.wrapper.wrap(value))
                 else:
                     text = value
-                drawer.text(self.xy, text, font=self.font, fill=self.color)
+                if self.center:
+                    width = drawer.textlength(text, font=self.font)
+                    drawer.text(((canvas.width - width) // 2, self.xy[1]),
+                                text, font=self.font, fill=self.color)
+                else:
+                    drawer.text(self.xy, text, font=self.font, fill=self.color)
             else:
                 self.image = Image.open(self.value)
                 self.image = self.image.convert('RGBA')

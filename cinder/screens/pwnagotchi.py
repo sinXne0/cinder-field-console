@@ -210,6 +210,8 @@ class PwnagotchiSettingsScreen(ListScreen):
         self.set_items([
             MenuItem("Name", str(user.get("name", "Cinder")),
                      status="available", icon="settings"),
+            MenuItem("Theme", str(user.get("theme", "green")),
+                     status="available", icon="code"),
             MenuItem("Whitelist", f"{len(user.get('whitelist', []))} entries"
                      if user.get("whitelist") else "home AP is auto-added",
                      status="available", icon="shield"),
@@ -241,6 +243,12 @@ class PwnagotchiSettingsScreen(ListScreen):
         if item.label == "Name":
             self.app.prompt("Pwnagotchi name", "Name", str(user.get("name", "Cinder")),
                             lambda text: self._save("name", text.strip()[:32]))
+        elif item.label == "Theme":
+            self.app.prompt(
+                "Pwnagotchi theme",
+                "green, amber, cyan, white or red",
+                str(user.get("theme", "green")),
+                self._save_theme)
         elif item.label == "Whitelist":
             current = ", ".join(str(value) for value in user.get("whitelist", []))
             self.app.prompt("Pwnagotchi whitelist", "SSIDs / BSSIDs, comma separated",
@@ -305,6 +313,13 @@ class PwnagotchiSettingsScreen(ListScreen):
                        (" · restart to apply" if self.service.running else ""))
         self._build()
         self.app.invalidate()
+
+    def _save_theme(self, text: str) -> None:
+        value = text.strip().lower()
+        if value not in pwnagotchi.SCREEN_THEMES:
+            self.app.toast("theme must be green, amber, cyan, white or red")
+            return
+        self._save("theme", value)
 
     def _save_whitelist(self, text: str) -> None:
         values = [part.strip() for part in text.replace(";", ",").split(",")

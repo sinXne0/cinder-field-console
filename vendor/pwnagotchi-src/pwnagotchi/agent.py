@@ -435,8 +435,14 @@ class Agent(Client, Automata, AsyncAdvertiser):
 
     def start_event_polling(self):
         # start a thread and pass in the mainloop
-        #_thread.start_new_thread(self._event_poller, (asyncio.get_event_loop(),))
-        threading.Thread(target=self._event_poller, args=(asyncio.get_event_loop(),), name="Event Polling", daemon=True).start()
+        # Python 3.14 no longer creates an implicit loop in non-main threads.
+        try:
+            loop = asyncio.get_event_loop()
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+        threading.Thread(target=self._event_poller, args=(loop,),
+                         name="Event Polling", daemon=True).start()
 
     def _cache_cleanup_loop(self):
         """Periodic cache cleanup loop"""

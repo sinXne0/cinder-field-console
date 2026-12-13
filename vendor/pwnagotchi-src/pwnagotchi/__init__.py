@@ -1,4 +1,5 @@
 import logging
+import os
 import subprocess
 import time
 import re
@@ -25,6 +26,16 @@ def set_name(new_name):
     current = name()
     if new_name != current:
         global _name
+
+        # CINDER integration: the CardputerZero host is owned by Cinder.
+        # Upstream normally rewrites /etc/hostname and reboots here, which
+        # would kill the Cinder session.  Keep the upstream display name but
+        # leave the host name alone.
+        if os.environ.get("CINDER_PWNAGOTCHI_NO_HOSTNAME") == "1":
+            _name = new_name
+            logging.info("Pwnagotchi display name set to '%s' (host unchanged)",
+                         new_name)
+            return
 
         logging.info("setting unit hostname '%s' -> '%s'", current, new_name)
         with open('/etc/hostname', 'wt') as fp:

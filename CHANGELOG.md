@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.61.1 — 2026-12-13
+
+### Pwnagotchi polish and runtime fixes
+
+- Bundled a tested arm64 **bettercap 2.42.0** build and the small Python
+  helpers under `vendor/pwnagotchi-runtime/`. Cinder stages them on first ARM;
+  the Kali 2.41.5 package crashes while Pwnagotchi polls `/api/session`.
+- Portability patches for the vendored maintained Pwnagotchi: Python 3.14
+  asyncio event loops, Pillow 10+ font metrics, local RSA identity generation
+  when `pwngrid` is absent, no automatic host rename/reboot, and no mesh polling
+  when advertising is disabled.
+- The mirrored Pwnagotchi UI now uses a 320×145 canvas so its bottom line is
+  fully visible above the Cinder key bar. The face is centered and rendered
+  larger; the view refreshes at 1 FPS instead of only on major changes.
+- Added Pwnagotchi themes: green, amber, cyan, white and red. The theme colors
+  the device face and the upstream web UI accent, and is selected under
+  Recon → Pwnagotchi → Setup → Theme.
+- Cinder now adopts a Pwnagotchi runtime left by a previous Cinder process and
+  DISARM stops it, restores the adapter to managed mode and clears the PIDs.
+
 ## 0.61.0 — 2026-12-13
 
 ### Real Pwnagotchi runtime

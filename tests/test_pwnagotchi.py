@@ -26,6 +26,16 @@ def test_vendor_source_and_version():
     assert "bettercap" not in service.deps_missing() or True  # environment-dependent
 
 
+def test_packaged_runtime_is_available(tmp_path):
+    service = _service(tmp_path)
+    assert service.packaged_runtime.is_dir()
+    assert service.bettercap_packaged
+    assert (service.packaged_runtime / "pyshim" / "Crypto" / "__init__.py").is_file()
+    missing = service.deps_missing()
+    assert "bettercap" not in missing
+    assert "python3-crypto" not in missing
+
+
 def test_generated_config_is_valid_toml(tmp_path):
     service = _service(tmp_path)
     service.save_user(name='Cin"der', whitelist=["Home", "aa:bb:cc"],
@@ -39,11 +49,19 @@ def test_generated_config_is_valid_toml(tmp_path):
     assert data["bettercap"]["handshakes"] == str(service.handshake_dir)
     assert data["ui"]["display"]["type"] == "dummydisplay"
     assert data["ui"]["display"]["width"] == 320
-    assert data["ui"]["display"]["height"] == 153
+    assert data["ui"]["display"]["height"] == 145
     assert data["ui"]["web"]["port"] == pwnagotchi.PWN_WEB_PORT
     assert data["personality"]["deauth"] is False
     assert data["personality"]["channels"] == [1, 6, 11]
     assert data["fs"]["memory"]["enabled"] is False
+
+
+def test_theme_setting(tmp_path):
+    service = _service(tmp_path)
+    service.save_user(theme="amber")
+    assert _service(tmp_path).user["theme"] == "amber"
+    service.save_user(theme="bogus")
+    assert _service(tmp_path).user["theme"] == "green"
 
 
 def test_user_settings_round_trip(tmp_path):

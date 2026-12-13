@@ -12,6 +12,24 @@ DefaultPath = "/etc/pwnagotchi/"
 
 
 class KeyPair(object):
+    @staticmethod
+    def _generate(path):
+        """Generate the RSA identity without the pwngrid helper.
+
+        The upstream image ships the ``pwngrid`` binary.  Cinder runs the
+        maintained Pwnagotchi runtime as a standalone app, so generate the
+        same OpenSSL/PEM keypair directly with PyCryptodome when the helper is
+        unavailable.
+        """
+        from Crypto.PublicKey import RSA
+
+        os.makedirs(path, exist_ok=True)
+        key = RSA.generate(2048)
+        with open(os.path.join(path, "id_rsa"), "wb") as fp:
+            fp.write(key.export_key("PEM"))
+        with open(os.path.join(path, "id_rsa.pub"), "wb") as fp:
+            fp.write(key.publickey().export_key("PEM"))
+
     def __init__(self, path=DefaultPath, view=None):
         self.path = path
         self.priv_path = os.path.join(path, "id_rsa")
@@ -29,7 +47,11 @@ class KeyPair(object):
             if not os.path.exists(self.priv_path) or not os.path.exists(self.pub_path):
                 self._view.on_keys_generation()
                 logging.info("generating %s ..." % self.priv_path)
-                subprocess.run(["pwngrid", "-generate", "-keys", self.path], check=True)
+                try:
+                    subprocess.run(["pwngrid", "-generate", "-keys", self.path],
+                                   check=True)
+                except (FileNotFoundError, subprocess.CalledProcessError):
+                    self._generate(self.path)
 
             # load keys: they might be corrupted if the unit has been turned off during the generation, in this case
             # the exception will remove the files and go back at the beginning of this loop.

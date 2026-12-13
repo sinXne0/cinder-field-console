@@ -18,10 +18,12 @@ The full Pwnagotchi web UI is available on port 8080 while armed.
 from __future__ import annotations
 
 import base64
+import gzip
 import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -38,7 +40,14 @@ from .capability import run, tool
 BETTERCAP_PORT = 8082
 PWN_WEB_PORT = 8080
 SCREEN_W = 320
-SCREEN_H = 153
+SCREEN_H = 145
+SCREEN_THEMES = {
+    "green": (176, 226, 92),
+    "amber": (232, 178, 84),
+    "cyan": (62, 224, 194),
+    "white": (238, 242, 238),
+    "red": (232, 100, 90),
+}
 UPSTREAM_NAME = "pwnagotchi-src"
 HANDSHAKE_KINDS = (".pcapng", ".pcap", ".cap", ".22000", ".hccapx", ".john")
 
@@ -99,10 +108,14 @@ class PwnagotchiService:
         self._error = ""
         self._started = 0.0
         self._radio_cache = (0.0, False, "probing radio")
-        self._shot_cache = (0.0, None)
+        self._notes: list[str] = []
+        self._shot_cache = (0.0, "", None)
         self._sim_shot = 0.0
         self.revision = 0
         self.user = self._load_user()
+        if self.running:
+            self._state = "running"
+            self._started = time.time()
 
     # -- paths -----------------------------------------------------------
     @property
@@ -134,6 +147,10 @@ class PwnagotchiService:
         return Path(self.paths.data) / "pwnagotchi-runtime"
 
     @property
+    def packaged_runtime(self) -> Path:
+        return Path(self.paths.app) / "vendor" / "pwnagotchi-runtime"
+
+    @property
     def runtime_python(self) -> Path:
         return self.runtime_root / "usr" / "lib" / "python3" / "dist-packages"
 
@@ -147,6 +164,11 @@ class PwnagotchiService:
         if staged.is_file():
             return str(staged)
         return tool("bettercap") or ""
+
+    @property
+    def bettercap_packaged(self) -> bool:
+        return (self.packaged_runtime / "usr" / "bin" /
+                "bettercap-arm64.gz").is_file()
 
     @property
     def handshake_dir(self) -> Path:
@@ -183,6 +205,7 @@ class PwnagotchiService:
     def _load_user(self) -> dict:
         defaults = {
             "name": "Cinder",
+            "theme": "green",
             "whitelist": [],
             "deauth": True,
             "associate": True,
@@ -196,6 +219,8 @@ class PwnagotchiService:
             return defaults
         values = dict(defaults)
         values["name"] = str(raw.get("name") or defaults["name"])[:32]
+        theme = str(raw.get("theme") or defaults["theme"]).lower()
+        values["theme"] = theme if theme in SCREEN_THEMES else defaults["theme"]
         values["whitelist"] = [str(v).strip() for v in raw.get("whitelist", [])
                                if str(v).strip()]
         values["deauth"] = bool(raw.get("deauth", True))
@@ -276,14 +301,19 @@ class PwnagotchiService:
         if importlib.util.find_spec(module) is not None:
             return True
         relative = module.replace(".", "/")
-        for base in (self.runtime_pyshim, self.runtime_python):
+        bases = (
+            self.runtime_pyshim, self.runtime_python,
+            self.packaged_runtime / "pyshim",
+            self.packaged_runtime / "usr" / "lib" / "python3" / "dist-packages",
+        )
+        for base in bases:
             if (base / relative).is_dir() or (base / (relative + ".py")).is_file():
                 return True
         return False
 
     def deps_missing(self) -> list[str]:
         missing: list[str] = []
-        if not self.bettercap_binary:
+        if not self.bettercap_binary and not self.bettercap_packaged:
             missing.append("bettercap")
         for module in ("toml", "prctl", "Crypto", "file_read_backwards",
                        "flask", "flask_wtf", "flask_cors", "tomlkit",
@@ -295,7 +325,9 @@ class PwnagotchiService:
         return missing
 
     def install_hint(self) -> str:
-        return ("apt-get install -y bettercap python3-toml python3-prctl "
+        return ("Cinder stages the patched bettercap from "
+                "vendor/pwnagotchi-runtime; if Python modules are missing: "
+                "apt-get install -y python3-toml python3-prctl "
                 "python3-pycryptodome python3-file-read-backwards")
 
     # -- status ----------------------------------------------------------
@@ -327,13 +359,16 @@ class PwnagotchiService:
             "bettercap_port": BETTERCAP_PORT,
             "bettercap_bin": self.bettercap_binary or "missing",
             "runtime": str(self.runtime_root) if self.runtime_root.exists() else "",
+            "packaged_runtime": self.packaged_runtime.is_dir(),
             "version": self.upstream_version(),
             "commit": self.upstream_commit()[:12],
             "missing": self.deps_missing(),
             "install_hint": self.install_hint(),
             "handshakes": len(self.handshake_files()),
             "log": _tail(self.log_path, 6),
+            "notes": list(self._notes[-6:]),
             "name": self.user.get("name", "Cinder"),
+            "theme": self.user.get("theme", "green"),
             "deauth": bool(self.user.get("deauth", True)),
             "associate": bool(self.user.get("associate", True)),
             "channels": list(self.user.get("channels", [])),
@@ -350,21 +385,26 @@ class PwnagotchiService:
             mtime = path.stat().st_mtime
         except OSError:
             return None
+        theme = self.user.get("theme", "green")
+        theme_colour = SCREEN_THEMES.get(theme, SCREEN_THEMES["green"])
         with self._lock:
-            cached_mtime, cached = self._shot_cache
-            if cached is not None and cached_mtime == mtime:
+            cached_mtime, cached_theme, cached = self._shot_cache
+            if (cached is not None and cached_mtime == mtime
+                    and cached_theme == theme):
                 return cached
         try:
             image = Image.open(path)
             image.load()
-            image = image.convert("RGB")
+            image = image.convert("L")
             if image.size != (SCREEN_W, SCREEN_H):
                 image = ImageOps.fit(image, (SCREEN_W, SCREEN_H),
                                      method=Image.Resampling.LANCZOS)
+            image = ImageOps.colorize(image, black=(0, 0, 0),
+                                      white=theme_colour).convert("RGB")
         except (OSError, ValueError):
             return None
         with self._lock:
-            self._shot_cache = (mtime, image)
+            self._shot_cache = (mtime, theme, image)
         return image
 
     def _sim_screenshot(self):
@@ -419,6 +459,7 @@ class PwnagotchiService:
             if not ok:
                 self._error = detail
                 return False, detail
+            self._stop_stale()
             self._stop.clear()
             self._error = ""
             self._state = "starting"
@@ -461,6 +502,7 @@ class PwnagotchiService:
                 self.screenshot_path.unlink(missing_ok=True)
             except OSError:
                 pass
+            self._ensure_runtime()
             recon.ensure_driver_ready()
             mon, created, error = recon.ensure_monitor()
             if not mon:
@@ -469,6 +511,7 @@ class PwnagotchiService:
             self._iface = mon
             self._created = created
             run(["ip", "link", "set", mon, "up"], timeout=6)
+            self._note(f"monitor {mon} ready")
             self._write_config(mon)
             if not self._start_bettercap(mon):
                 return
@@ -486,7 +529,49 @@ class PwnagotchiService:
             if self._state != "running":
                 self._cleanup_workers()
 
+    def _note(self, message: str) -> None:
+        with self._lock:
+            self._notes.append(str(message))
+            self._notes = self._notes[-12:]
+            self.revision += 1
+
+    def _ensure_runtime(self) -> None:
+        """Stage the vendored patched bettercap and Python helpers."""
+        source = self.packaged_runtime
+        if not source.is_dir():
+            return
+        self.runtime_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        for relative in ("usr/lib/python3/dist-packages", "pyshim"):
+            src_dir = source / relative
+            dst_dir = self.runtime_root / relative
+            if not src_dir.is_dir():
+                continue
+            dst_dir.mkdir(parents=True, exist_ok=True)
+            for child in src_dir.iterdir():
+                if child.name == "__pycache__":
+                    continue
+                target = dst_dir / child.name
+                if target.exists():
+                    continue
+                try:
+                    if child.is_dir():
+                        shutil.copytree(child, target)
+                    else:
+                        shutil.copy2(child, target)
+                except OSError:
+                    pass
+        binary = self.runtime_root / "usr" / "bin" / "bettercap"
+        archive = source / "usr" / "bin" / "bettercap-arm64.gz"
+        if not binary.is_file() and archive.is_file():
+            binary.parent.mkdir(parents=True, exist_ok=True)
+            tmp = binary.with_suffix(".tmp")
+            with gzip.open(archive, "rb") as inp, open(tmp, "wb") as out:
+                shutil.copyfileobj(inp, out)
+            tmp.chmod(0o755)
+            tmp.replace(binary)
+
     def _fail(self, message: str) -> None:
+        self._note(message)
         with self._lock:
             self._error = message
             self._state = "error"
@@ -500,6 +585,9 @@ class PwnagotchiService:
                 whitelist.append(value)
         channels = [int(value) for value in self.user.get("channels", [])
                     if str(value).isdigit()]
+        theme = SCREEN_THEMES.get(self.user.get("theme", "green"),
+                                  SCREEN_THEMES["green"])
+        accent_r, accent_g, accent_b = theme
         text = f'''# Generated by CINDER for the vendored maintained Pwnagotchi.
 [main]
 name = {_toml_string(self.user.get("name", "Cinder"))}
@@ -507,6 +595,7 @@ iface = {_toml_string(iface)}
 mon_start_cmd = ""
 mon_stop_cmd = ""
 no_restart = false
+mon_max_blind_epochs = 1000000
 confd = {_toml_string(str(self.data_root / "conf.d"))}
 custom_plugins = {_toml_string(str(self.data_root / "custom-plugins"))}
 custom_plugin_repos = []
@@ -545,7 +634,7 @@ password = "pwnagotchi"
 handshakes = {_toml_string(str(self.handshake_dir))}
 
 [ui]
-fps = 0.0
+fps = 1.0
 
 [ui.display]
 enabled = false
@@ -553,6 +642,10 @@ type = "dummydisplay"
 width = {SCREEN_W}
 height = {SCREEN_H}
 rotation = 0
+
+[ui.faces]
+position_x = 0
+position_y = 54
 
 [ui.web]
 enabled = true
@@ -562,6 +655,11 @@ auth = false
 username = "changeme"
 password = "changeme"
 origin = ""
+
+[ui.web.theme]
+accent_r = {accent_r}
+accent_g = {accent_g}
+accent_b = {accent_b}
 
 [fs.memory]
 enabled = false
@@ -574,7 +672,7 @@ enabled = false
 deauth = {str(bool(self.user.get("deauth", True))).lower()}
 associate = {str(bool(self.user.get("associate", True))).lower()}
 channels = {_toml_array(channels)}
-advertise = true
+advertise = false
 min_rssi = -200
 '''
         tmp = self.config_path.with_suffix(".tmp")
@@ -601,9 +699,12 @@ api.rest on
         argv = [binary, "-no-colors", "-iface", iface, "-caplet", str(caplet)]
         try:
             self._bc_log = self.bettercap_log_path.open("ab")
+            env = os.environ.copy()
+            env.setdefault("GOMEMLIMIT", "96MiB")
+            env.setdefault("GOGC", "30")
             self._bc_proc = subprocess.Popen(
                 argv, stdout=self._bc_log, stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL, start_new_session=True)
+                stdin=subprocess.DEVNULL, start_new_session=True, env=env)
             self.bc_pid_path.write_text(str(self._bc_proc.pid), encoding="utf-8")
         except OSError as exc:
             self._fail(f"bettercap: {exc}")
@@ -641,6 +742,7 @@ api.rest on
             python_paths.append(existing)
         env["PYTHONPATH"] = os.pathsep.join(python_paths)
         env["PYTHONUNBUFFERED"] = "1"
+        env["CINDER_PWNAGOTCHI_NO_HOSTNAME"] = "1"
         env["HOME"] = str(self.data_root)
         argv = [
             sys.executable, "-u", "-m", "pwnagotchi.cli",
@@ -680,6 +782,8 @@ api.rest on
     def _cleanup_workers(self) -> None:
         self._stop_process(self._pwn_proc)
         self._stop_process(self._bc_proc)
+        stopped = self._stop_pid(self.pwn_pid_path)
+        stopped = self._stop_pid(self.bc_pid_path) or stopped
         self._pwn_proc = None
         self._bc_proc = None
         for path in (self.pwn_pid_path, self.bc_pid_path):
@@ -696,6 +800,11 @@ api.rest on
         self._pwn_log = self._bc_log = None
         if not self.sim and self._iface:
             self._restore_monitor()
+        elif stopped and not self.sim:
+            try:
+                recon.restore_monitor_to_managed()
+            except Exception:  # noqa: BLE001 - best effort
+                pass
         if self._lease:
             radio.release("pwnagotchi")
             self._lease = False
@@ -708,6 +817,44 @@ api.rest on
 
     def _stop_worker(self, wait: float = 4.0) -> None:
         self._cleanup_workers()
+
+    def _stop_stale(self) -> None:
+        """Clean up a runtime left by a previous Cinder process."""
+        stopped = False
+        for path in (self.pwn_pid_path, self.bc_pid_path):
+            pid = _read_pid(path)
+            if _alive(pid):
+                self._stop_pid(path)
+                stopped = True
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        if stopped:
+            try:
+                recon.restore_monitor_to_managed()
+            except Exception:  # noqa: BLE001 - best effort
+                pass
+
+    @staticmethod
+    def _stop_pid(path: Path) -> bool:
+        pid = _read_pid(path)
+        if not _alive(pid):
+            return False
+        try:
+            os.kill(int(pid), 15)
+        except OSError:
+            return False
+        deadline = time.monotonic() + 4.0
+        while time.monotonic() < deadline:
+            if not _alive(pid):
+                return True
+            time.sleep(0.1)
+        try:
+            os.kill(int(pid), 9)
+        except OSError:
+            pass
+        return True
 
     @staticmethod
     def _stop_process(proc: subprocess.Popen | None) -> None:

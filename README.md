@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.61.0+ over the air) · SHA-256
+> (updates to 0.61.1+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -361,7 +361,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.61.0+ over the air) |
+| Cinder | 0.42.3 (updates to 0.61.1+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -430,7 +430,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.61.0 or newer).
+   **System → Updates** to apply the latest OTA (0.61.1 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -632,11 +632,12 @@ result, which is useful when Adapter / status says `monitor False`.
 runtime (GPL-3.0) as a separate process on top of **bettercap**. It is not a
 Cinder reimplementation. Cinder prepares the monitor adapter, starts bettercap
 on a private API port, starts Pwnagotchi with a generated config, and mirrors
-Pwnagotchi's own 320×153 rendered UI on the panel. The real Pwnagotchi web UI
+Pwnagotchi's own rendered UI on the panel with a large centered face and
+selectable green/amber/cyan/white/red themes. The real Pwnagotchi web UI
 is available on port 8080 while armed. It needs a monitor-capable adapter with
 injection, such as the ALFA AWUS036ACS (RTL8811AU), plus the packaged runtime:
-`sudo apt-get install -y bettercap python3-toml python3-prctl
-python3-pycryptodome python3-file-read-backwards`. ARM is explicit; DISARM
+Cinder stages the tested arm64 bettercap 2.42.0 and Python helpers from
+`vendor/pwnagotchi-runtime/`; no distribution bettercap is needed. ARM is explicit; DISARM
 stops Pwnagotchi and bettercap and restores the adapter. Captures go to
 `loot/handshakes/pwnagotchi` and are visible in Loot. The vendored upstream
 source and GPLv3 license live under `vendor/pwnagotchi-src/`.
