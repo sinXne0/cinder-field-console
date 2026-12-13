@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.64.8 — 2026-12-13
+
+### Cinder now talks to gpsd over TCP first
+
+- On this image `/run/gpsd.sock` accepts a connection but answers every
+  `?WATCH` with `{"class":"ERROR"}`. Cinder used the Unix socket first, so it
+  never received TPV fixes or SKY/antenna diagnostics even while `gpspipe`
+  worked over TCP 2947.
+- `_gpsd_connect()` now tries `127.0.0.1:2947` first and falls back to the Unix
+  socket only if TCP is unavailable.
+- Added a regression test for TCP preference.
+- This fixes Cinder's gpsd data path; a remaining `0 SAT · ANT OPEN` is still
+  a receiver antenna/sky-view issue, not a connection issue.
+
 ## 0.64.7 — 2026-12-13
 
 ### GPS diagnostics no longer block the dashboard

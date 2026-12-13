@@ -57,7 +57,17 @@ class GpsFix:
 
 
 def _gpsd_connect(timeout: float = 0.4):
-    """Connect to gpsd over its Unix socket or the local TCP fallback."""
+    """Connect to gpsd over localhost TCP, then the Unix socket.
+
+    Some gpsd builds leave a control-oriented Unix socket that answers
+    ``?WATCH`` with ``{"class":"ERROR"}`` even though TCP 2947 works.  TCP is
+    therefore tried first; the Unix socket remains the fallback for builds
+    where TCP is disabled.
+    """
+    try:
+        return socket.create_connection(GPSD_TCP, timeout=timeout)
+    except OSError:
+        pass
     for path in GPSD_SOCKETS:
         if not path.exists():
             continue
@@ -71,10 +81,7 @@ def _gpsd_connect(timeout: float = 0.4):
                 sock.close()
             except OSError:
                 pass
-    try:
-        return socket.create_connection(GPSD_TCP, timeout=timeout)
-    except OSError:
-        return None
+    return None
 
 
 def _gpsd_fix(timeout: float = 1.2, wanted=None) -> GpsFix | None:
