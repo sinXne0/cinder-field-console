@@ -216,7 +216,7 @@ class Pet:
             result.update(animation="feeding", message=message)
 
         elif action == "train":
-            if self.energy < 14:
+            if self.energy < 10:
                 self.mood = "sleepy"
                 result.update(animation="exhausted", message="Too tired. Let Cinder rest.", mood=self.mood)
                 self.last_animation = result["animation"]

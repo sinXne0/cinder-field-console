@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.62.8 — 2026-12-13
+
+### Training no longer strands a recovering pet
+
+- Training now starts at 10 energy instead of 14, so a pet that just ate the
+  one-time care package can begin earning more food immediately.
+- Added a regression test for starting a drill at 11 energy.
+
 ## 0.62.7 — 2026-12-13
 
 ### Gentler needs and a repeatable food loop

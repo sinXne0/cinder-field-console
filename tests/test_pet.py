@@ -203,6 +203,14 @@ def test_nap_refills_energy_in_minutes():
     assert 20.5 <= pet.energy <= 21.5
 
 
+def test_training_starts_with_a_little_energy():
+    pet = Pet()
+    pet.hunger = 60
+    pet.energy = 11
+    result = pet.interact("train")
+    assert result.get("training_started") is True
+
+
 def test_training_rounds_drop_food():
     pet = Pet()
     pet.hunger = 100
