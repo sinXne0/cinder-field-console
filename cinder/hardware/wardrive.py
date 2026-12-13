@@ -144,6 +144,8 @@ class GpsReader:
         self.max_age = max(0.1, float(max_age))
         self.source = self.normalize_source(source)
         self.last_error = ""
+        self._diag_at = 0.0
+        self._diag_cache: dict = {}
 
     @classmethod
     def normalize_source(cls, source) -> str:
@@ -160,6 +162,61 @@ class GpsReader:
     def source_label(self) -> str:
         return {"auto": "auto", "phone": "phone",
                 "dongle": "dongle", "cap": "LoRa cap"}.get(self.source, "auto")
+
+    def diagnostics(self, max_age: float = 2.5) -> dict:
+        """Best-effort satellite/antenna facts from gpsd, cached briefly."""
+        now = time.monotonic()
+        with self._lock:
+            if self._diag_cache and now - self._diag_at < max_age:
+                return dict(self._diag_cache)
+        result = {"satellites": 0, "used": 0, "antenna": "", "driver": ""}
+        sock = _gpsd_connect(0.25)
+        if sock is not None:
+            try:
+                sock.sendall(b'?WATCH={"enable":true,"json":true,'
+                             b'"nmea":true}\n')
+                deadline = time.monotonic() + 0.8
+                while time.monotonic() < deadline:
+                    try:
+                        data = sock.recv(4096)
+                    except (socket.timeout, OSError):
+                        break
+                    if not data:
+                        break
+                    for line in data.decode("utf-8", "replace").splitlines():
+                        if "ANTSTATUS=" in line:
+                            result["antenna"] = (
+                                line.split("ANTSTATUS=", 1)[1]
+                                .split("*", 1)[0].split(",", 1)[0].strip())
+                            continue
+                        if not line.startswith("{"):
+                            continue
+                        try:
+                            obj = json.loads(line)
+                        except ValueError:
+                            continue
+                        cls = obj.get("class")
+                        if cls == "SKY":
+                            sats = obj.get("satellites") or []
+                            result["satellites"] = len(sats)
+                            result["used"] = sum(1 for sat in sats
+                                                 if sat.get("used"))
+                        elif cls == "DEVICES":
+                            devices = obj.get("devices") or []
+                            if devices:
+                                subtype = str(devices[0].get("subtype") or "")
+                                result["driver"] = subtype.split(",", 1)[0]
+            except OSError:
+                pass
+            finally:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+        with self._lock:
+            self._diag_at = now
+            self._diag_cache = result
+        return dict(result)
 
     def phone_update(self, lat: float, lon: float, accuracy: float = 0,
                      altitude: float = 0, manual: bool = False) -> None:

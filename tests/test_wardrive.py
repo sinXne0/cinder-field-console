@@ -189,3 +189,30 @@ def test_upload_rejects_csv_without_rows(tmp_path, monkeypatch):
     ok, message = wardrive.upload(SimpleNamespace(data=tmp_path), target)
     assert not ok
     assert "no observations" in message
+
+
+def test_gps_diagnostics_parses_sky_and_antenna(monkeypatch):
+    class FakeSock:
+        def __init__(self):
+            self.chunks = [
+                b'{"class":"SKY","satellites":[{"used":true},{"used":false}]}\n'
+                b'$GPTXT,01,01,02,ANTSTATUS=OPEN*2B\n'
+                b'{"class":"DEVICES","devices":[{"subtype":"Quectel-LC86LIC,x"}]}\n'
+            ]
+
+        def sendall(self, data):
+            self.sent = data
+
+        def recv(self, size):
+            return self.chunks.pop(0) if self.chunks else b""
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(wardrive, "_gpsd_connect", lambda timeout=0.4: FakeSock())
+    reader = wardrive.GpsReader()
+    data = reader.diagnostics(max_age=0)
+    assert data["satellites"] == 2
+    assert data["used"] == 1
+    assert data["antenna"] == "OPEN"
+    assert data["driver"] == "Quectel-LC86LIC"

@@ -313,6 +313,7 @@ class NightriderScreen(Screen):
         self._pill(c, x1, top + 1, label, colour)
 
         source = getattr(self.app.settings, "gps_source", "auto")
+        diag = session.gps.diagnostics() if session is not None else {}
         gps_text = "press q for phone GPS"
         gps_colour = theme.TEXT_FAINT
         if session is not None:
@@ -325,7 +326,11 @@ class NightriderScreen(Screen):
                 gps_colour = theme.AMBER
             else:
                 hint = "r reconnect" if source in ("auto", "dongle", "cap") else "q phone"
-                gps_text = "NO FIX · " + hint
+                sats = diag.get("satellites")
+                if sats is not None:
+                    gps_text = f"NO FIX · {sats} SAT · {hint}"
+                else:
+                    gps_text = "NO FIX · " + hint
                 gps_colour = theme.RED if running else theme.TEXT_FAINT
         c.text((x0, top + 17), "GPS", 7, theme.TEXT_FAINT, bold=True)
         source_label = {"auto": "auto", "phone": "phone",
@@ -377,10 +382,22 @@ class NightriderScreen(Screen):
                        theme.TEXT_DIM)
         elif not feed:
             if session is not None and not session.gps.fresh():
-                text = "Waiting for phone GPS · press q"
+                sats = diag.get("satellites", 0)
+                antenna = str(diag.get("antenna") or "")
+                if source == "phone":
+                    text = "Waiting for phone GPS · press q"
+                else:
+                    label = {"auto": "GPS", "dongle": "USB GPS",
+                             "cap": "LoRa GPS"}.get(source, "GPS")
+                    text = f"Waiting for {label} fix · {sats} SAT"
+                    if antenna and antenna.upper() != "OK":
+                        text += f" · ANT {antenna.upper()}"
+                    text = c.fit(text, x1 - x0 - 20, 8)
+                colour = theme.AMBER if "ANT" in text else theme.TEXT_DIM
             else:
                 text = "Scanning Wi-Fi and BLE…"
-            c.text((x0 + 10, top + 80), text, 8, theme.TEXT_DIM)
+                colour = theme.TEXT_DIM
+            c.text((x0 + 10, top + 80), text, 8, colour)
         else:
             for index, row in enumerate(feed[:4]):
                 y = top + 75 + index * 9

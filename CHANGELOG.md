@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.64.5 — 2026-12-13
+
+### GPS diagnostics on the Nightrider screen
+
+- The live GPS line now shows satellite count while waiting for a fix:
+  `NO FIX · 0 SAT · r reconnect · auto`.
+- The live-feed panel explains a missing USB/cap fix and shows the LC86 antenna
+  status: `Waiting for GPS fix · 0 SAT · ANT OPEN`.
+- This distinguishes “receiver is connected but has no sky view/antenna” from
+  “gpsd is not running”, which previously both looked like `NO FIX`.
+- Diagnostics are cached briefly so the dashboard does not open a gpsd query
+  on every frame.
+
 ## 0.64.4 — 2026-12-13
 
 ### USB GPS starts with Nightrider
