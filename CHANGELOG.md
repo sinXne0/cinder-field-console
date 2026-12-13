@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.62.1 — 2026-12-13
+
+### Cinder Pet training polish
+
+- Widened the strike window to 1.15 s (1.35 s for Bold) so the cue is usable
+  on the small panel.
+- Training result now shows HIT, MISS or DODGE instead of always HIT.
+- Added the per-item food art to the feed screen and kept the 160px action,
+  cosmetic and drone art, 32px icons and optional WAV effects in `assets/pet`.
+
 ## 0.62.0 — 2026-12-13
 
 ### Cinder Pet

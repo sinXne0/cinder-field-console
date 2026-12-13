@@ -611,8 +611,9 @@ class PetService:
         self._cue_state = ""
         self._cue_at = 0.0
         self._cue_until = 0.0
-        self._cue_window = 0.65
+        self._cue_window = 1.15
         self._next_cue = 0.0
+        self._last_result = ""
         self._load()
         if app is not None and getattr(app, "log", None) is not None:
             app.log.listener = self.log_event
@@ -837,7 +838,8 @@ class PetService:
         self._training_active = True
         self._cue_state = "waiting"
         self._cue_at = time.monotonic() + random.uniform(1.0, 2.2)
-        self._cue_window = 0.62 + (0.12 if self.pet.personality == "bold" else 0)
+        self._cue_window = 1.15 + (0.20 if self.pet.personality == "bold" else 0)
+        self._last_result = ""
         self._set_animation("training", loop=True)
         self._set_drone("idle", loop=True)
 
@@ -870,6 +872,7 @@ class PetService:
         self._set_animation("dodge")
         self._set_drone("spar", loop=False)
         self._cue_state = "result"
+        self._last_result = "dodge"
         self._next_cue = now + 0.9
         self.message = "Dodged the drone. No XP lost."
         self._sound("train")
@@ -893,6 +896,7 @@ class PetService:
         self._set_animation(animation)
         self._set_drone(result.get("opponent_animation") or
                         ("hit" if hit else "spar"), loop=False)
+        self._last_result = "hit" if hit else "miss"
         self.message = message or result.get("message") or ""
         self._check_goals()
         self.save()
@@ -923,6 +927,7 @@ class PetService:
             return
         if self._cue_state == "result" and now >= self._next_cue:
             self._cue_state = "waiting"
+            self._last_result = ""
             self._cue_at = now + random.uniform(0.9, 1.9)
             self.message = "Watch the drone..."
             self._set_animation("training", loop=True)

@@ -178,8 +178,12 @@ class PetScreen(Screen):
             c.draw.ellipse((dx - 5, dy - 5, dx + 81, dy + 81),
                            outline=theme.ACID, width=2)
         c.text((PANEL_X, 24), "TRAINING", 12, theme.ACID, bold=True)
-        cue = {"waiting": "WAIT", "strike": "STRIKE!", "result": "HIT",
-               "done": "ROUND"}.get(snap["cue"], "READY")
+        if snap["cue"] == "result":
+            cue = {"hit": "HIT", "miss": "MISS",
+                   "dodge": "DODGE"}.get(self.service._last_result, "MISS")
+        else:
+            cue = {"waiting": "WAIT", "strike": "STRIKE!",
+                   "done": "ROUND"}.get(snap["cue"], "READY")
         colour = theme.ACID if snap["cue"] == "strike" else theme.TEXT_DIM
         c.text((PANEL_X, 42), cue, 18, colour, bold=True)
         c.text((PANEL_X, 68), f"HITS {snap['hits']}/{snap['hits_required']}",
