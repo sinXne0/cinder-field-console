@@ -135,6 +135,21 @@ def test_simulator_screen_constructs(tmp_path):
         app.shutdown()
 
 
+def test_clear_loot_keeps_config(tmp_path):
+    service = _service(tmp_path)
+    service.handshake_dir.mkdir(parents=True, exist_ok=True)
+    (service.handshake_dir / "capture.pcapng").write_text("x")
+    service.loot_root.mkdir(parents=True, exist_ok=True)
+    (service.loot_root / "session.json").write_text("{}")
+    service.config_path.parent.mkdir(parents=True, exist_ok=True)
+    service.config_path.write_text("[main]\n")
+    ok, message = service.clear_loot()
+    assert ok, message
+    assert list(service.handshake_dir.iterdir()) == []
+    assert list(service.loot_root.iterdir()) == []
+    assert service.config_path.exists()
+
+
 def test_handshake_files_only_capture_types(tmp_path):
     service = _service(tmp_path)
     service.handshake_dir.mkdir(parents=True, exist_ok=True)

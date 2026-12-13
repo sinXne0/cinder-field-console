@@ -51,6 +51,14 @@ install -m 0644 "$ROOT/packaging/kali-desktop.service" \
 
 systemctl daemon-reload
 
+# Pwnagotchi needs the memory that XFCE/ZeroDesk would consume.  A Cinder
+# restart can happen while the Pwnagotchi runtime is still armed; do not start
+# the desktop underneath it.
+if pgrep -f '[p]wnagotchi.cli' >/dev/null 2>&1; then
+    echo "==> Pwnagotchi runtime is active; not starting Kali desktop"
+    exit 0
+fi
+
 # Keep the user manager (and /run/user/1000) alive without a login session.
 loginctl enable-linger kali >/dev/null 2>&1 || true
 

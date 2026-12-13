@@ -547,7 +547,7 @@ class WebHandler(BaseHTTPRequestHandler):
         content_type = self.headers.get("Content-Type", "")
         if path in ("/api/login", "/api/key", "/api/terminal/input",
                     "/api/nightrider/keys", "/api/nightrider/gps",
-                    "/api/nightrider/delete") and                 "application/json" not in content_type.lower():
+                    "/api/nightrider/delete", "/api/loot/clear") and                 "application/json" not in content_type.lower():
             self._discard(length)
             return self._json(415, {"ok": False, "error": "json content-type required"})
         if path == "/api/subghz/upload" and                 "application/octet-stream" not in content_type.lower():
@@ -565,6 +565,19 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(401, {"ok": False, "error": "unauthorized"})
         if path == "/api/subghz/upload":
             return self._upload_subghz(length)
+        if path == "/api/loot/clear":
+            if length <= 0 or length > MAX_BODY:
+                self.close_connection = True
+                return self._json(400, {"ok": False, "error": "bad body"})
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(payload, dict) or payload.get("confirm") != "CLEAR":
+                    raise ValueError("confirmation required")
+            except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                return self._json(400, {"ok": False, "error": str(exc)})
+            ok, message = self.server.ui.clear_loot()
+            return self._json(200 if ok else 409,
+                              {"ok": ok, "message": message})
         if path == "/api/nightrider/keys":
             if length <= 0 or length > MAX_BODY:
                 self.close_connection = True
@@ -1110,6 +1123,14 @@ class VirtualWebUI:
         from .hardware import wardrive
         source = getattr(self.app.settings, "gps_source", "auto")
         return wardrive.ensure_gpsd(restart=True, source=source)
+
+    def clear_loot(self) -> tuple[bool, str]:
+        """Empty the local loot tree after a web confirmation."""
+        from .hardware import loot
+        active = loot.active_capture(self.app)
+        if active:
+            return False, f"stop {active} before clearing loot"
+        return loot.clear(self.paths)
 
     def start_nightrider_upload(self, file_name=None) -> tuple[bool, str]:
         from .hardware import wardrive
@@ -1835,12 +1856,14 @@ main{
     </div>
     <div class="setting-links">
       <a class="act" href="/export/loot.zip">EXPORT LOOT (.zip)</a>
+      <button class="act danger" id="loot-clear" type="button">CLEAR ALL LOOT</button>
       <a class="act" href="/terminal" target="_blank"
          rel="noopener">KALI TERMINAL</a>
     </div>
     <p class="note">Loot export includes handshakes, captures, PCAPs and portal
-      loot from <b>/var/lib/cinder/loot</b>. The terminal is a real Kali shell
-      as <b>kali</b>. Shell colour is saved in this browser.</p>
+      loot from <b>/var/lib/cinder/loot</b>. <b>CLEAR ALL LOOT</b> permanently
+      deletes that tree; stop active captures first. The terminal is a real Kali
+      shell as <b>kali</b>. Shell colour is saved in this browser.</p>
     <button class="act" id="settings-close" type="button">CLOSE</button>
   </div>
 </div>
@@ -2237,6 +2260,18 @@ function drawFrame(nextSeq, force=false){
 const settingsModal = document.getElementById('settings');
 const settingsOpen = document.getElementById('settings-open');
 const settingsClose = document.getElementById('settings-close');
+const lootClear = document.getElementById('loot-clear');
+if (lootClear) lootClear.addEventListener('click', async () => {
+  if (!confirm('Delete EVERY file under /var/lib/cinder/loot?')) return;
+  if (!confirm('Last confirmation: permanently clear all loot?')) return;
+  try {
+    const response = await post('/api/loot/clear', {confirm: 'CLEAR'});
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    flash(data.message || (response.ok ? 'loot cleared' : 'clear failed'),
+          !response.ok || !data.ok);
+  } catch (_) { flash('link down', true); }
+});
 const shellImage = document.querySelector('.device-shell');
 const hueInput = document.getElementById('hue');
 const swatches = document.getElementById('swatches');

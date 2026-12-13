@@ -137,6 +137,52 @@ def _hexdump(data: bytes) -> list[str]:
     return lines
 
 
+def active_capture(app) -> str:
+    """Return a human label for an active capture that owns loot, if any."""
+    for attr, label in (
+        ("pwnagotchi", "Pwnagotchi"),
+        ("wardrive_session", "Wardrive"),
+        ("nightrider_session", "Nightrider"),
+        ("rfsurvey_session", "RF survey"),
+        ("spectrum_session", "Wi-Fi Spectrum"),
+    ):
+        obj = getattr(app, attr, None)
+        if obj is not None and getattr(obj, "running", False):
+            return label
+    scanner = getattr(app, "recon_scanner", None)
+    if (scanner is not None and getattr(scanner, "running", False)
+            and getattr(scanner, "pcap_proc", None) is not None):
+        return "Recon PCAP"
+    return ""
+
+
+def clear(paths) -> tuple[bool, str]:
+    """Empty the loot tree without removing the loot directory itself."""
+    base = root(paths)
+    if not base.exists():
+        return True, "loot is already empty"
+    if base.is_symlink() or not base.is_dir():
+        return False, "loot path is not a directory"
+    try:
+        children = list(base.iterdir())
+    except OSError as exc:
+        return False, str(exc)
+    removed = 0
+    errors: list[str] = []
+    for child in children:
+        try:
+            if child.is_symlink() or not child.is_dir():
+                child.unlink()
+            else:
+                shutil.rmtree(child)
+            removed += 1
+        except OSError as exc:
+            errors.append(f"{child.name}: {exc}")
+    if errors:
+        return False, (f"cleared {removed} entries; " + "; ".join(errors[:3]))
+    return True, f"cleared {removed} loot entries"
+
+
 def delete(path: Path, paths) -> tuple[bool, str]:
     """Delete one file or directory, only inside the loot tree."""
     base = root(paths)

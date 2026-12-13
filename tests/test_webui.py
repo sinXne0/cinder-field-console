@@ -855,3 +855,21 @@ def test_nightrider_select_upload_and_delete_files(tmp_path, monkeypatch):
         assert ui.delete_nightrider_file("../wigle.json")[0] is False
     finally:
         app.shutdown()
+
+
+def test_web_ui_clears_loot_only_after_confirmation(tmp_path):
+    from cinder.app import App
+    from cinder.webui import VirtualWebUI
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        ui = VirtualWebUI(app.paths, app, port=0, host="127.0.0.1")
+        root = app.paths.data / "loot"
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "capture.pcap").write_text("x", encoding="utf-8")
+        ok, message = ui.clear_loot()
+        assert ok, message
+        assert root.is_dir()
+        assert list(root.iterdir()) == []
+    finally:
+        app.shutdown()

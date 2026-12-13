@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.61.5 — 2026-12-13
+
+### Loot clearing
+
+- **System → Loot → `c` (Clear all)** empties the entire local loot tree after
+  an explicit danger confirmation. It refuses while a known capture is active,
+  keeps the loot directory itself, and never follows symlinks.
+- **Recon → Pwnagotchi → Setup → Clear Pwnagotchi loot** deletes Pwnagotchi
+  handshakes, session stats and PWND CSV without touching config, logs or the
+  staged runtime. It requires Pwnagotchi to be disarmed.
+- The Cinder web UI has a **CLEAR ALL LOOT** button (double confirmation) and
+  `POST /api/loot/clear`; both use the same guards.
+- Cinder’s Kali desktop setup now skips starting XFCE when a Pwnagotchi runtime
+  is already active, so an OTA/restart cannot silently reintroduce the memory
+  pressure that wedged the device.
+
 ## 0.61.4 — 2026-12-13
 
 ### Pwnagotchi warm-up and channel strategy

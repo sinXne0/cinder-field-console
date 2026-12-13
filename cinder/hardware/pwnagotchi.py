@@ -181,6 +181,10 @@ class PwnagotchiService:
         return Path(self.paths.data) / "loot" / "handshakes" / "pwnagotchi"
 
     @property
+    def loot_root(self) -> Path:
+        return Path(self.paths.data) / "loot" / "pwnagotchi"
+
+    @property
     def log_path(self) -> Path:
         return self.data_root / "log" / "pwnagotchi.log"
 
@@ -450,7 +454,37 @@ class PwnagotchiService:
             except OSError:
                 label = "?"
             lines.append(f"{label:>7}  {path.name}")
+        lines += ["", "Clear from Setup → Clear Pwnagotchi loot."]
         return lines
+
+    def clear_loot(self) -> tuple[bool, str]:
+        """Delete Pwnagotchi handshakes and session loot. Never touches config."""
+        if self.running:
+            return False, "DISARM Pwnagotchi before clearing loot"
+        removed = 0
+        errors: list[str] = []
+        for base in (self.handshake_dir, self.loot_root):
+            if not base.exists() or base.is_symlink() or not base.is_dir():
+                continue
+            try:
+                children = list(base.iterdir())
+            except OSError as exc:
+                errors.append(str(exc))
+                continue
+            for child in children:
+                try:
+                    if child.is_symlink() or not child.is_dir():
+                        child.unlink()
+                    else:
+                        shutil.rmtree(child)
+                    removed += 1
+                except OSError as exc:
+                    errors.append(f"{child.name}: {exc}")
+        self._shot_cache = (0.0, "", None)
+        if errors:
+            return False, (f"cleared {removed} Pwnagotchi entries; "
+                           + "; ".join(errors[:3]))
+        return True, f"cleared {removed} Pwnagotchi loot entries"
 
     # -- lifecycle -------------------------------------------------------
     def start(self) -> tuple[bool, str]:

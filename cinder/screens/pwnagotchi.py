@@ -299,10 +299,35 @@ class PwnagotchiSettingsScreen(ListScreen):
                 "drives bettercap. Cinder only prepares the adapter,",
                 "starts the processes and mirrors the real /ui frame.",
             ], "Recon / Pwnagotchi / Upstream"))
+        elif item.label == "Clear Pwnagotchi loot":
+            self._clear_loot()
         elif item.label == "Safety / legal":
             self.app.push(TextScreen(self.app, "Pwnagotchi / Safety",
                                      _safety_lines(),
                                      "Recon / Pwnagotchi / Safety"))
+
+    def _clear_loot(self) -> None:
+        service = self.service
+        if service is None:
+            return
+        if service.running:
+            self.app.toast("DISARM Pwnagotchi before clearing loot")
+            return
+        count = service.status().get("handshakes", 0)
+        self.app.confirm(
+            "Clear Pwnagotchi loot",
+            f"Delete {count} captured handshake files and Pwnagotchi session "
+            "loot?\n\nConfig, runtime and logs are kept. This cannot be undone.",
+            "CLEAR", self._do_clear_loot, danger=True, confirm_key="CLEAR")
+
+    def _do_clear_loot(self) -> None:
+        if self.service is None:
+            return
+        ok, message = self.service.clear_loot()
+        self.app.toast(message)
+        if ok:
+            self._build()
+            self.app.invalidate()
 
     def _save(self, key: str, value) -> None:
         if self.service is None:

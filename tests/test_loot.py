@@ -88,6 +88,40 @@ def test_delete_refuses_symlink(tmp_path):
     assert target.exists()
 
 
+def test_clear_all_keeps_root_and_blocks_active_capture(tmp_path):
+    base = tmp_path / "loot"
+    (base / "handshakes").mkdir(parents=True)
+    (base / "handshakes" / "a.22000").write_text("x", encoding="utf-8")
+    (base / "notes.txt").write_text("x", encoding="utf-8")
+    paths = make_paths(tmp_path)
+
+    class Running:
+        running = True
+
+    app = SimpleNamespace(pwnagotchi=Running())
+    assert loot.active_capture(app) == "Pwnagotchi"
+    ok, message = loot.clear(paths)
+    assert ok, message
+    assert base.is_dir()
+    assert list(base.iterdir()) == []
+
+
+def test_clear_all_removes_symlink_without_following(tmp_path):
+    base = tmp_path / "loot"
+    base.mkdir()
+    target = tmp_path / "keep.txt"
+    target.write_text("keep", encoding="utf-8")
+    link = base / "link.txt"
+    try:
+        os.symlink(target, link)
+    except OSError:
+        return
+    ok, message = loot.clear(make_paths(tmp_path))
+    assert ok, message
+    assert target.exists()
+    assert not link.exists()
+
+
 def test_loot_screen_constructs_and_previews(tmp_path):
     from cinder.app import App
     from cinder.screens.loot import LootScreen

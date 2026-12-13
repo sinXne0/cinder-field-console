@@ -15,7 +15,8 @@ class LootScreen(ListScreen):
     subtitle = "Local captures, handshakes, portal logs and payload output."
     empty_text = "No loot yet. Run a capture, portal or payload."
     key_hints = (("up/down", "Move"), ("enter", "View"),
-                 ("d", "Delete"), ("p", "Path"), ("r", "Refresh"))
+                 ("d", "Delete"), ("c", "Clear all"), ("p", "Path"),
+                 ("r", "Refresh"))
 
     def on_enter(self) -> None:
         self.refresh()
@@ -52,6 +53,9 @@ class LootScreen(ListScreen):
         if event.key == "p":
             self._policy()
             return True
+        if event.key == "c" and not event.ctrl:
+            self._clear()
+            return True
         return super().on_key(event)
 
     def _delete(self, path: Path) -> None:
@@ -64,6 +68,27 @@ class LootScreen(ListScreen):
         self.app.confirm(
             "Delete loot", f"Delete {path.name}?\n\nThis cannot be undone.",
             "Delete", do, danger=True)
+
+    def _clear(self) -> None:
+        active = loot.active_capture(self.app)
+        if active:
+            self.app.toast(f"stop {active} before clearing loot")
+            return
+        info = loot.summary(self.app.paths)
+        if not info["files"]:
+            self.app.toast("loot is already empty")
+            return
+        self.app.confirm(
+            "Clear all loot",
+            f"Delete every one of the {info['files']} files under\n"
+            f"{info['root']}?\n\nThis cannot be undone.",
+            "CLEAR", self._do_clear, danger=True, confirm_key="CLEAR")
+
+    def _do_clear(self) -> None:
+        ok, message = loot.clear(self.app.paths)
+        self.app.toast(message)
+        if ok:
+            self.refresh()
 
     def _policy(self) -> None:
         info = loot.summary(self.app.paths)
@@ -91,6 +116,13 @@ class LootScreen(ListScreen):
             "confirmation. Deletion is permanent.",
             "Only paths inside the loot folder are",
             "accepted; symlinks are refused.",
+            "",
+            "# clear all",
+            "C empties the entire loot folder after an",
+            "explicit danger confirmation. Stop active captures",
+            "first; the screen refuses while one is",
+            "running. The loot directory itself is",
+            "kept and will be repopulated by new runs.",
             "",
             "# export",
             "The web UI's SETTINGS panel can export",
