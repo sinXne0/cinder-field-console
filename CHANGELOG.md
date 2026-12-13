@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.64.6 — 2026-12-13
+
+### GPS diagnostics stay visible with scan rows
+
+- The live-feed header now shows satellite count and LC86 antenna state when
+  there is no fix, e.g. `0 SAT · ANT OPEN`, even while Wi-Fi/BLE rows are
+  already filling the feed.
+- The GPS status line keeps the source and `r reconnect` hint.
+
 ## 0.64.5 — 2026-12-13
 
 ### GPS diagnostics on the Nightrider screen

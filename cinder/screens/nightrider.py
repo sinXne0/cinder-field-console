@@ -367,7 +367,15 @@ class NightriderScreen(Screen):
         c.draw.rounded_rectangle(panel, radius=5, fill=theme.PANEL,
                                  outline=theme.LINE_SOFT)
         c.text((x0 + 8, top + 61), "LIVE FEED", 7, theme.TEXT_FAINT, bold=True)
-        c.text((x1 - 8, top + 61), "Wi-Fi + BLE", 7, theme.TEXT_FAINT,
+        feed_label = "Wi-Fi + BLE"
+        if (session is not None and not session.gps.fresh()
+                and source != "phone"):
+            feed_label = f"{diag.get('satellites', 0)} SAT"
+            antenna = str(diag.get("antenna") or "")
+            if antenna and antenna.upper() != "OK":
+                feed_label += f" · ANT {antenna.upper()}"
+        c.text((x1 - 8, top + 61), feed_label, 7,
+               theme.AMBER if "ANT" in feed_label else theme.TEXT_FAINT,
                anchor="ra")
         feed = stats.get("feed", []) if session is not None else []
         if not running and session is None:
