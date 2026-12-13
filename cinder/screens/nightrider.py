@@ -233,7 +233,7 @@ class NightriderScreen(Screen):
             self.app.log.event(
                 "nightrider", "upload",
                 file=target.name if target is not None else "",
-                ok=ok, message=str(message)[:160])
+                ok=ok, detail=str(message)[:160])
             job.progress(1.0, "done")
             return ok, message
 
@@ -507,7 +507,7 @@ class NightriderFilesScreen(ListScreen):
             ok, message = wardrive.upload_both(self.app.paths, path, job)
             self.app.log.event(
                 "nightrider", "upload", file=path.name, ok=ok,
-                message=str(message)[:160])
+                detail=str(message)[:160])
             return ok, message
 
         def done(result):

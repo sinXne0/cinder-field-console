@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.62.5+ over the air) · SHA-256
+> (updates to 0.62.6+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -366,7 +366,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.62.5+ over the air) |
+| Cinder | 0.42.3 (updates to 0.62.6+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -435,7 +435,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.62.5 or newer).
+   **System → Updates** to apply the latest OTA (0.62.6 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -648,10 +648,14 @@ stops Pwnagotchi and bettercap and restores the adapter. Captures go to
 source and GPLv3 license live under `vendor/pwnagotchi-src/`.
 
 **Recon → WiGLE wardrive** records AP observations as WiGLE CSV v1.6 with GPS.
-GPS comes from gpsd (Cap LoRa-1262 on `/dev/serial0`) or from a phone browser
-that posts geolocation to CINDER's local HTTPS wardrive page. That page also
-stores the WiGLE API name/token and can upload the latest CSV. Credentials stay
-in `wardrive/wigle.json` mode 0600; uploads always require confirmation. The
+GPS comes from gpsd (Cap LoRa-1262 on `/dev/serial0`, or a USB GPS dongle on
+`/dev/ttyUSB*`/`/dev/ttyACM*`) or from a phone browser that posts geolocation
+to CINDER's local HTTPS wardrive page. Select **Auto**, **Phone**, **Cap** or
+**USB dongle** in Nightrider or Cinder Pet; Auto prefers the dongle, then the
+cap, then the phone. That page also stores the WiGLE API name/token and
+WDGWars API key and can upload the latest CSV. Credentials stay in
+`wardrive/wigle.json` and `wardrive/wdgwars.json`, both mode 0600; uploads
+always require confirmation. The
 internal brcmfmac radio cannot monitor but does support the managed Recon
 fallback; USB Realtek 8812AU/8821AU and ALFA AWUS036ACS (RTL8811AU) adapters
 are supported by the image's `rtl88XXau` driver for full monitor capture.
@@ -663,12 +667,15 @@ Cinder Pet asset pack. It renders the 160px master frames on the 320×170 panel
 and keeps its own atomic save at `/var/lib/cinder/pet/pet.json`.
 
 ```text
+w      start / stop wardriving (W button)
+u      upload the latest CSV (U button)
+g      cycle Auto / Phone / Cap / USB dongle GPS (G button)
 e      quick-feed the favourite food
 f      full food inventory
 t      timed strike training
 p      pet
 n      nap / wake
-m      menu: goals, journal, looks, settings
+m      menu: goals, journal, looks, settings, wardrive help
 space  strike during training
 x      dodge during training
 esc    back
@@ -684,6 +691,15 @@ With event reactions enabled, the pet reacts to local Cinder activity: new
 Pwnagotchi handshakes become discoveries, new Recon APs raise an alert, and
 WiGLE/WDGWars upload results mark task complete or failed. Payload and SCALPEL
 exits are also mapped.
+
+The Pet home screen can also drive the same Nightrider wardrive engine. **W**
+starts or stops a Wi-Fi + BLE recording, **U** uploads the latest local CSV
+after a confirmation, and **G** changes the GPS source. The recording is a
+WiGLE CSV v1.6 with SSID, BSSID/MAC, encryption, channel/frequency, RSSI,
+first-seen time and GPS latitude, longitude, altitude and accuracy. WiGLE
+receives the whole file; WDGWars receives a Wi-Fi-only subset because it
+rejects mixed/BLE-only files. Pet state itself never leaves the device.
+
 Optimized art lives under `assets/pet/`; `tools/prepare_pet_assets.py` rebuilds
 it from the source pack.
 

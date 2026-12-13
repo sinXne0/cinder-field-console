@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .. import theme
 from ..hardware.pet import PetService
+from ..hardware.pet_wardrive import PetWardrive
 from ..ui.canvas import Canvas
 from ..ui.widgets import MenuItem, draw_bottom_bar, draw_top_bar
 from .base import ListScreen, Screen, TextScreen
@@ -46,6 +47,7 @@ class PetScreen(Screen):
     def __init__(self, app):
         super().__init__(app)
         self.service = _service(app)
+        self.wardrive = PetWardrive(app.paths, app.settings, app)
         self._last_draw = 0.0
 
     def on_enter(self) -> None:
@@ -59,7 +61,9 @@ class PetScreen(Screen):
     def hints(self):
         if self.service._training_active:
             return [("space", "Strike"), ("x", "Dodge"), ("esc", "Stop")]
-        return [("e", "Feed"), ("p", "Pet"), ("n", "Nap"), ("m", "Menu")]
+        running = self.wardrive.status(max_age=1.0)["running"]
+        return [("w", "Stop" if running else "Wardrive"), ("u", "Upload"),
+                ("e", "Feed"), ("m", "Menu")]
 
     def on_tick(self, now: float) -> bool:
         self.service.tick(now)
@@ -87,6 +91,15 @@ class PetScreen(Screen):
                 self.app.invalidate()
                 return True
             return False
+        if event.key == "w":
+            self._toggle_wardrive()
+            return True
+        if event.key == "u":
+            self._upload_wardrive()
+            return True
+        if event.key == "g":
+            self._cycle_gps()
+            return True
         if event.key == "f":
             self.app.push(PetFoodScreen(self.app, self.service))
             return True
@@ -112,6 +125,118 @@ class PetScreen(Screen):
             return True
         return False
 
+    # -- wardriving ------------------------------------------------------
+    def _toggle_wardrive(self) -> None:
+        if self.wardrive.status(max_age=0.0)["running"]:
+            self._stop_wardrive()
+            return
+        self.app.require_active(
+            "",
+            "Start wardriving from Cinder Pet. It performs active Wi-Fi and "
+            "BLE scans, records a local WiGLE CSV using the selected GPS "
+            "source, and opens the local phone-GPS page. Nothing is uploaded "
+            "until you press Upload and confirm.",
+            self._start_wardrive, confirm_label="Start")
+
+    def _start_wardrive(self) -> None:
+        def work(job):
+            ok, message = self.wardrive.start()
+            job.progress(1.0, "done")
+            return ok, message
+
+        def done(job):
+            if job.error:
+                self.app.toast("wardrive failed: " + job.error[:44])
+                return
+            result = job.result or (False, "")
+            ok, message = result if isinstance(result, tuple) else (bool(result), "")
+            self.app.toast(str(message)[:64] if ok else "wardrive failed: "
+                           + str(message)[:44])
+            self.app.invalidate()
+
+        self.app.start_job("Pet wardrive start", work, timeout=40, on_done=done)
+
+    def _stop_wardrive(self) -> None:
+        def work(job):
+            ok, message = self.wardrive.stop()
+            job.progress(1.0, "done")
+            return ok, message
+
+        def done(job):
+            if job.error:
+                self.app.toast("stop failed: " + job.error[:48])
+                return
+            result = job.result or (False, "")
+            _ok, message = result if isinstance(result, tuple) else (bool(result), "")
+            self.app.toast(str(message)[:64])
+            self.app.invalidate()
+
+        self.app.start_job("Pet wardrive stop", work, timeout=20, on_done=done)
+
+    def _upload_wardrive(self) -> None:
+        status = self.wardrive.status(max_age=0.0)
+        if not status["latest_name"]:
+            self.app.toast("no wardrive CSV to upload")
+            return
+        if status["running"] and status["file"] == status["latest_name"]:
+            self.app.toast("stop wardriving before uploading the active CSV")
+            return
+        missing = [name for name, ready in (("WiGLE", status["wigle"]),
+                                            ("WDGWars", status["wdgwars"]))
+                   if not ready]
+        if len(missing) == 2:
+            self.app.toast("set WiGLE + WDGWars keys in the Cinder web UI")
+            return
+        body = (
+            "Upload " + status["latest_name"] + " to WiGLE and WDGWars?\n\n"
+            "This sends the recorded Wi-Fi rows (SSID, BSSID/MAC, encryption, "
+            "channel/frequency, RSSI, first-seen time and GPS latitude, "
+            "longitude, altitude and accuracy) to WiGLE and to WDGWars. BLE "
+            "rows, if any, go to WiGLE only; WDGWars receives a Wi-Fi-only "
+            "subset. Nothing else leaves the device.")
+        if missing:
+            body += ("\n\n" + missing[0] + " has no key saved, so only the "
+                     "other service will receive this file.")
+        self.app.require_active("", body, self._do_upload_wardrive,
+                                confirm_label="Upload")
+
+    def _do_upload_wardrive(self) -> None:
+        def work(job):
+            ok, message = self.wardrive.upload(job)
+            job.progress(1.0, "done")
+            return ok, message
+
+        def done(job):
+            if job.error:
+                self.app.toast("upload failed: " + job.error[:44])
+                return
+            result = job.result or (False, "")
+            ok, message = result if isinstance(result, tuple) else (bool(result), "")
+            parts = [line.split(" — ", 1)[0]
+                     for line in str(message).splitlines() if line.strip()]
+            summary = " · ".join(parts) or ("upload OK" if ok else "upload failed")
+            self.app.toast(summary[:64])
+            self.app.invalidate()
+
+        self.app.start_job("Pet wardrive upload", work, timeout=420, on_done=done)
+
+    def _cycle_gps(self) -> None:
+        def work(job):
+            ok, message = self.wardrive.cycle_gps()
+            job.progress(1.0, "done")
+            return ok, message
+
+        def done(job):
+            if job.error:
+                self.app.toast("GPS change failed: " + job.error[:40])
+                return
+            result = job.result or (False, "")
+            _ok, message = result if isinstance(result, tuple) else (bool(result), "")
+            self.app.toast(str(message)[:64])
+            self.app.invalidate()
+
+        self.app.start_job("Pet GPS source", work, timeout=30, on_done=done)
+
     # ------------------------------------------------------------------
     def draw(self, c: Canvas) -> None:
         draw_top_bar(c, self.app, self)
@@ -121,7 +246,9 @@ class PetScreen(Screen):
             draw_bottom_bar(c, self, "TRAINING")
             return
         self._draw_pet(c, snap)
-        draw_bottom_bar(c, self, f"esc back · Lv {snap['level']}")
+        wardrive = self.wardrive.status(max_age=0.45)
+        right = f"Lv {snap['level']} · GPS {self.wardrive.gps_short(wardrive['gps_source'])}"
+        draw_bottom_bar(c, self, right)
 
     def _glow(self, c: Canvas, snap: dict) -> None:
         level = {"low": 1, "standard": 2, "high": 3}.get(snap.get("glow"), 2)
@@ -139,33 +266,66 @@ class PetScreen(Screen):
         image = self.service.visual()
         if image is not None:
             c.image.paste(image, (SPRITE_X, SPRITE_Y), image)
+        wardrive = self.wardrive.status(max_age=0.45)
 
-        c.text((PANEL_X, 25), "Cinder", 14,
+        c.text((PANEL_X, 22), "Cinder", 14,
                theme.TEXT, bold=True)
-        c.text((PANEL_X, 41), snap["mood"].upper(), 9,
+        c.text((PANEL_X, 35), snap["mood"].upper(), 9,
                theme.AMBER, bold=True)
-        c.text((PANEL_X + 60, 41), snap["personality"], 8,
+        c.text((PANEL_X + 60, 35), snap["personality"], 8,
                theme.TEXT_FAINT)
-        _bar(c, 58, "HUNGER", snap["hunger"], theme.AMBER, high)
-        _bar(c, 74, "ENERGY", snap["energy"], theme.ACID, high)
-        _bar(c, 90, "BOND", snap["bond"], theme.RED, high)
-        _bar(c, 106, "CURIO", snap["curiosity"], theme.BLUE, high)
+        _bar(c, 51, "HUNGER", snap["hunger"], theme.AMBER, high)
+        _bar(c, 63, "ENERGY", snap["energy"], theme.ACID, high)
+        _bar(c, 75, "BOND", snap["bond"], theme.RED, high)
+        _bar(c, 87, "CURIO", snap["curiosity"], theme.BLUE, high)
 
         xp = snap["xp_to_next"]
         level = snap["level"]
-        c.text((PANEL_X, 122), f"LV {level} · {snap['ember_bits']}e", 7,
+        c.text((PANEL_X, 100), f"LV {level} · {snap['ember_bits']}e", 7,
                theme.TEXT_DIM, bold=True)
-        c.rect((BAR_X - 36, 122, BAR_X + BAR_W, 128), fill=theme.PANEL_HI)
-        fill = int(BAR_W * max(0, min(1, snap["xp"] / max(1, xp)))) if xp else 0
+        xp_w = BAR_W - 20
+        c.rect((BAR_X - 36, 100, BAR_X - 36 + xp_w, 106), fill=theme.PANEL_HI)
+        fill = int(xp_w * max(0, min(1, snap["xp"] / max(1, xp)))) if xp else 0
         if fill:
-            c.rect((BAR_X - 36, 122, BAR_X - 36 + fill, 128), fill=theme.ACID)
-        c.text((BAR_X + BAR_W + 4, 125), f"{snap['xp']}/{xp}", 7,
-               theme.TEXT_FAINT, anchor="lm")
-        c.text((PANEL_X, 136),
+            c.rect((BAR_X - 36, 100, BAR_X - 36 + fill, 106), fill=theme.ACID)
+        c.text((theme.WIDTH - 7, 103), f"{snap['xp']}/{xp}", 7,
+               theme.TEXT_FAINT, anchor="rm")
+        c.text((PANEL_X, 111),
                c.fit(snap["message"], theme.WIDTH - PANEL_X - 7, 8), 8,
                theme.TEXT_DIM)
-        c.text((PANEL_X, 145), f"{snap['training_wins']} wins · "
-               f"{snap['hits_required']} hits/round", 7, theme.TEXT_FAINT)
+        status = self.wardrive.summary()
+        c.text((PANEL_X, 122), c.fit(status, theme.WIDTH - PANEL_X - 7, 7),
+               7, theme.ACID if wardrive["running"] else theme.TEXT_FAINT)
+        self._draw_wardrive_buttons(c, wardrive)
+
+    def _draw_wardrive_buttons(self, c: Canvas, wardrive: dict) -> None:
+        x = PANEL_X
+        y = 134
+        running = bool(wardrive["running"])
+        self._wardrive_button(
+            c, x, y, 55, "W STOP" if running else "W START",
+            theme.RED if running else theme.ACCENT)
+        upload_ready = bool(wardrive["uploadable"])
+        upload_colour = (theme.ACID if wardrive["keys_ok"]
+                         else theme.AMBER if upload_ready else theme.TEXT_FAINT)
+        self._wardrive_button(
+            c, x + 59, y, 55, "U UPLOAD",
+            upload_colour if upload_ready else theme.TEXT_FAINT,
+            enabled=upload_ready)
+        self._wardrive_button(
+            c, x + 118, y, 43,
+            "G " + self.wardrive.gps_short(wardrive["gps_source"]),
+            theme.ACCENT)
+
+    @staticmethod
+    def _wardrive_button(c: Canvas, x: int, y: int, w: int, label: str,
+                         colour, enabled: bool = True) -> None:
+        fill = theme.PANEL_HI if enabled else theme.PANEL
+        c.draw.rounded_rectangle((x, y, x + w, y + 16), radius=3,
+                                 fill=fill, outline=colour)
+        c.text((x + w // 2, y + 8), label, 8,
+               colour if enabled else theme.TEXT_FAINT,
+               bold=True, anchor="mm")
 
     def _draw_training(self, c: Canvas, snap: dict) -> None:
         c.rect((0, theme.TOP_H, theme.WIDTH, theme.CONTENT_BOTTOM - 1),
@@ -225,6 +385,8 @@ class PetMenuScreen(ListScreen):
             MenuItem("Looks", "cosmetics + drones", status="available", icon="settings"),
             MenuItem("Animation gallery", "all loops + one-shots",
                      status="available", icon="media"),
+            MenuItem("Wardrive & uploads", "start, stop, GPS, WiGLE",
+                     status="available", icon="wifi"),
             MenuItem("Settings", "personality, glow, sound", status="available",
                      icon="settings"),
             MenuItem("Back", "return to Cinder", status="available", icon="power"),
@@ -257,6 +419,11 @@ class PetMenuScreen(ListScreen):
             self.app.push(PetLooksScreen(self.app, self.service))
         elif item.label == "Animation gallery":
             self.app.push(PetGalleryScreen(self.app, self.service))
+        elif item.label == "Wardrive & uploads":
+            wardrive = PetWardrive(self.app.paths, self.app.settings, self.app)
+            self.app.push(TextScreen(self.app, "Cinder wardrive",
+                                     _wardrive_help_lines(wardrive),
+                                     "Pet / Wardrive"))
         elif item.label == "Settings":
             self.app.push(PetSettingsScreen(self.app, self.service))
         elif item.label == "Back":
@@ -499,6 +666,46 @@ class PetSettingsScreen(ListScreen):
         self.app.invalidate()
 
 
+def _wardrive_help_lines(wardrive: PetWardrive) -> list[str]:
+    status = wardrive.status(max_age=0.0)
+    source = status["gps_source"]
+    keys = ("WiGLE + WDGWars keys saved" if status["keys_ok"]
+            else "one or both API keys are missing")
+    fix = "GPS fix" if status["gps_fix"] else "no GPS fix yet"
+    if status["running"]:
+        state = (f"Recording {status['rows']} rows · "
+                 f"{status['wifi']} Wi-Fi / {status['ble']} BLE · {fix}")
+    else:
+        state = ("Idle · " + (status["latest_name"]
+                              or "no wardrive CSV yet"))
+    return [
+        "# Wardrive from Cinder Pet",
+        "W  start / stop recording",
+        "U  upload the latest CSV to WiGLE + WDGWars",
+        "G  cycle Auto / Phone / LoRa cap / USB dongle",
+        "",
+        "# Current",
+        state,
+        "GPS source: " + source,
+        "Credentials: " + keys,
+        "",
+        "# What is uploaded",
+        "The WiGLE CSV contains each observed Wi-Fi",
+        "SSID, BSSID/MAC, encryption, channel/frequency,",
+        "RSSI, first-seen timestamp and GPS latitude,",
+        "longitude, altitude and accuracy. BLE rows also",
+        "contain device name, address, RSSI and position.",
+        "",
+        "WiGLE receives the whole CSV. WDGWars receives a",
+        "Wi-Fi-only subset and rejects BLE-only files.",
+        "Recording uses active Wi-Fi and BLE scans; only",
+        "record where you are allowed to be.",
+        "",
+        "Keys are entered in the Cinder web UI under",
+        "Nightrider keys and are stored root-only.",
+    ]
+
+
 def _help_lines() -> list[str]:
     return [
         "# Cinder Pet",
@@ -522,8 +729,18 @@ def _help_lines() -> list[str]:
         "Offline progress is capped at eight hours at 20%.",
         "There is no death or permanent loss.",
         "",
+        "# Wardriving",
+        "W  start / stop the wardrive (also the W button)",
+        "U  upload the latest CSV (also the U button)",
+        "G  cycle Auto / Phone / Cap / USB dongle GPS",
+        "A drive records Wi-Fi + BLE rows with GPS and",
+        "writes a local WiGLE CSV. Upload is a separate,",
+        "confirmed action to WiGLE and WDGWars.",
+        "WiGLE gets all rows; WDGWars gets Wi-Fi only.",
+        "",
         "# Privacy",
-        "Everything is local under /var/lib/cinder/pet.",
+        "Pet state stays local under /var/lib/cinder/pet.",
         "The journal stores category-only milestones, never",
-        "task contents. No network requests are made.",
+        "task contents. The only network requests are the",
+        "wardrive uploads you explicitly confirm.",
     ]

@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.62.6 — 2026-12-13
+
+### Wardriving controls on the Cinder Pet screen
+
+- Added a wardrive control strip to **Pet → Cinder Pet**:
+  - **W START / W STOP** records the same Wi-Fi + BLE wardrive as Nightrider.
+  - **U UPLOAD** sends the latest CSV to WiGLE and WDGWars after a separate
+    confirmation.
+  - **G AUTO / PHONE / CAP / USB** cycles the GPS source and starts gpsd for
+    the LoRa cap or USB dongle.
+- Pet wardriving uses the global `gps_source` setting, so Auto, phone, LoRa cap
+  and the USB GPS dongle behave exactly like the Nightrider screen.
+- The main Pet screen shows live row/Wi-Fi/BLE/GPS state, the latest CSV,
+  API-key readiness and a disabled upload button while the active file is
+  still recording.
+- Upload keys remain root-only under `/var/lib/cinder/wardrive`; the
+  confirmation explains that WiGLE receives the full CSV while WDGWars gets a
+  Wi-Fi-only subset. Successful/failed Pet uploads also trigger the pet's task
+  reaction.
+- Added Pet menu help for wardriving and upload contents. Fixed upload log
+  events to use a non-conflicting `detail` field.
+
 ## 0.62.5 — 2026-12-13
 
 ### Pet reactions and quick care

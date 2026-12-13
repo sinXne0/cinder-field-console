@@ -159,7 +159,7 @@ class WardriveScreen(ListScreen):
             self.app.log.event(
                 "wardrive", "upload",
                 file=target.name if target is not None else "",
-                ok=ok, message=str(message)[:160])
+                ok=ok, detail=str(message)[:160])
             job.log(("+ " if ok else "!") + message)
             job.progress(1.0, "done")
             return ok

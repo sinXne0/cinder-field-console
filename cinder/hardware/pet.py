@@ -1134,7 +1134,8 @@ class PetService:
             event = "task_complete" if int(fields.get("code", 1) or 0) == 0 else "task_failed"
         elif kind == "scalpel" and message == "finish":
             event = "task_complete" if fields.get("path") else "task_failed"
-        elif kind in ("wardrive", "nightrider") and message in ("upload", "uploaded"):
+        elif kind in ("wardrive", "nightrider", "pet") and message in (
+                "upload", "uploaded"):
             event = "task_complete" if fields.get("ok", True) else "task_failed"
         if event and self.pet.settings.get("event_reactions_enabled", True):
             self.route_event(event)
