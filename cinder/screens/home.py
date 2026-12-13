@@ -444,6 +444,21 @@ class HomeScreen(Screen):
         for global_index, delta, t in sorted(cards, key=lambda row: row[2]):
             self._draw_card(c, global_index, delta, t)
 
+    def _draw_pet_icon(self, c: Canvas, key: str, x: int, y: int,
+                       size: int, t: float) -> bool:
+        if key != "pet":
+            return False
+        service = getattr(self.app, "pet", None)
+        if service is None:
+            from ..hardware.pet import PetService
+            service = PetService(self.app.paths, self.app)
+            self.app.pet = service
+        image = service.visual(size=size)
+        if image is None:
+            return False
+        c.image.paste(image, (x, y), image)
+        return True
+
     def _draw_card(self, c: Canvas, index: int, delta: float, t: float) -> None:
         key, label, icon, sub, _category = MODULES[index]
         accent = self.category_colour
@@ -462,8 +477,9 @@ class HomeScreen(Screen):
         status_colour = _mix(theme.TEXT_FAINT,
                              theme.status_colour(self._module_colour(key)), t)
         if w >= self.rich_threshold:
-            c.icon(icon, x0 + 12, y0 + 11,
-                   _mix(theme.TEXT_DIM, accent, t), self.icon_size)
+            if not self._draw_pet_icon(c, key, x0 + 8, y0 + 8, 30, t):
+                c.icon(icon, x0 + 12, y0 + 11,
+                       _mix(theme.TEXT_DIM, accent, t), self.icon_size)
             c.text((x0 + 42, y0 + 17),
                    c.fit(label, max(20, w - 54), self.name_size, bold=True),
                    self.name_size, _mix(theme.TEXT_DIM, theme.TEXT, t),
@@ -477,8 +493,10 @@ class HomeScreen(Screen):
                 c.text((x1 - 12, y0 + 65), "\u203a", self.arrow_size,
                        _mix(theme.TEXT_FAINT, accent, t), anchor="rm")
         else:
-            c.icon(icon, cx - self.side_icon_size // 2, y0 + 8,
-                   _mix(theme.TEXT_FAINT, accent, t), self.side_icon_size)
+            if not self._draw_pet_icon(c, key, cx - (self.side_icon_size + 4) // 2,
+                                       y0 + 6, self.side_icon_size + 4, t):
+                c.icon(icon, cx - self.side_icon_size // 2, y0 + 8,
+                       _mix(theme.TEXT_FAINT, accent, t), self.side_icon_size)
             c.text((cx, y0 + 33),
                    c.fit(label, w - 8, self.side_name_size, bold=True),
                    self.side_name_size,

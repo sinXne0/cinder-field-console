@@ -701,7 +701,8 @@ class PetService:
         return min(frames - 1, index)
 
     @_serialized
-    def visual(self, now: float | None = None) -> Image.Image | None:
+    def visual(self, now: float | None = None,
+               size: int = 144) -> Image.Image | None:
         now = time.monotonic() if now is None else now
         still = bool(self.pet.settings.get("reduce_motion", False))
         if self._anim_name and (self._anim_loop or now < self._anim_until):
@@ -709,7 +710,7 @@ class PetService:
             index = 0 if still else self._frame_index(
                 now, self._anim_started, self.assets.frame_ms(name),
                 4, self._anim_loop)
-            image = self.assets.action(name, index, 144)
+            image = self.assets.action(name, index, size)
             if image is not None:
                 return image
         mood = self.pet.mood or "idle"
@@ -719,10 +720,10 @@ class PetService:
         cycle = max(1, frame_ms * 4)
         index = 0 if still else int((now * 1000) % cycle // frame_ms)
         if self.pet.equipped_cosmetic != "none":
-            image = self.assets.cosmetic(self.pet.equipped_cosmetic, index, 144)
+            image = self.assets.cosmetic(self.pet.equipped_cosmetic, index, size)
             if image is not None:
                 return image
-        return self.assets.mood(mood, index, 144)
+        return self.assets.mood(mood, index, size)
 
     @_serialized
     def drone_visual(self, now: float | None = None) -> Image.Image | None:
@@ -815,6 +816,14 @@ class PetService:
             return
         self.pet.equipped_cosmetic = name
         self.message = f"{name.title()} equipped."
+        self.save()
+
+    def play_preview(self, kind: str, name: str) -> None:
+        if kind == "mood":
+            self._set_animation(name, loop=True)
+        else:
+            self._set_animation(name)
+        self.message = f"Preview: {name.replace('_', ' ')}"
         self.save()
 
     def equip_drone(self, name: str) -> None:

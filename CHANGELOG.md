@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.62.3 — 2026-12-13
+
+### Cinder Pet animation pass
+
+- The Home PET card now renders the actual animated Cinder frame instead of a
+  generic Cinder icon.
+- Added **Animation gallery** under Pet → Menu. It plays all eight mood loops
+  and every one-shot action/rare-moment animation from the asset pack:
+  feeding, training, training target, level-up, miss, exhausted, victory,
+  recovery, dodge, task complete/failed, alert reaction, discovery, rare tail,
+  rare sneeze and rare play.
+- All pet screens continue to honor reduced motion and use the optimized
+  160px/80px/32px assets committed under `assets/pet`.
+
 ## 0.62.2 — 2026-12-13
 
 ### Cinder Pet training safety

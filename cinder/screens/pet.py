@@ -219,6 +219,8 @@ class PetMenuScreen(ListScreen):
             MenuItem("Journal", f"{len(snap['journal'])} local entries",
                      status="available", icon="logs"),
             MenuItem("Looks", "cosmetics + drones", status="available", icon="settings"),
+            MenuItem("Animation gallery", "all loops + one-shots",
+                     status="available", icon="media"),
             MenuItem("Settings", "personality, glow, sound", status="available",
                      icon="settings"),
             MenuItem("Back", "return to Cinder", status="available", icon="power"),
@@ -249,6 +251,8 @@ class PetMenuScreen(ListScreen):
                                      "Pet / Journal"))
         elif item.label == "Looks":
             self.app.push(PetLooksScreen(self.app, self.service))
+        elif item.label == "Animation gallery":
+            self.app.push(PetGalleryScreen(self.app, self.service))
         elif item.label == "Settings":
             self.app.push(PetSettingsScreen(self.app, self.service))
         elif item.label == "Back":
@@ -382,6 +386,37 @@ class PetLooksScreen(ListScreen):
         self.app.toast(self.service.message)
         self._build()
         self.app.invalidate()
+
+
+class PetGalleryScreen(ListScreen):
+    title = "Cinder Animations"
+    breadcrumb = "Pet / Animations"
+
+    MOODS = ("idle", "happy", "curious", "alert", "hungry", "sleepy",
+             "lonely", "affectionate")
+    ACTIONS = ("feeding", "training", "training_target", "level_up",
+               "miss", "exhausted", "victory", "recovery", "dodge",
+               "task_complete", "task_failed", "alert_reaction", "discovery",
+               "rare_tail", "rare_sneeze", "rare_play")
+
+    def __init__(self, app, service: PetService):
+        super().__init__(app)
+        self.service = service
+        self.set_items([
+            *[MenuItem(f"Mood: {name}", "loop", status="available",
+                       icon="media", data=("mood", name))
+              for name in self.MOODS],
+            *[MenuItem(f"Action: {name.replace('_', ' ')}", "one-shot",
+                       status="available", icon="wifi",
+                       data=("action", name))
+              for name in self.ACTIONS],
+        ], keep=False)
+
+    def on_activate(self, item: MenuItem) -> None:
+        kind, name = item.data
+        self.service.play_preview(kind, name)
+        self.app.back()
+        self.app.back()
 
 
 class PetSettingsScreen(ListScreen):
