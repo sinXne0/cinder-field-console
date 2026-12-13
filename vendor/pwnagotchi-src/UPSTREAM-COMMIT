@@ -1,0 +1,3 @@
+upstream: https://github.com/jayofelony/pwnagotchi
+commit: 43fc990d2baa2b24e62fd1c43ef35877ab6ff11b
+vendored: 2026-12-13T02:04:10Z

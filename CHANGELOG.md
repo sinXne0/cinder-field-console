@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.61.0 — 2026-12-13
+
+### Real Pwnagotchi runtime
+
+- Replaced the earlier native handshake engine with the actual maintained
+  **jayofelony/pwnagotchi** runtime (GPL-3.0), vendored under
+  `vendor/pwnagotchi-src` and run as a separate process.
+- Cinder prepares the monitor adapter, starts **bettercap** on port 8082, and
+  starts Pwnagotchi with a generated config (`ui.display=dummydisplay`,
+  `320x153`, web UI on port 8080).
+- The Pwnagotchi screen now mirrors Pwnagotchi's own rendered `/ui` PNG instead
+  of drawing a Cinder imitation. The full Pwnagotchi web UI remains available
+  on `http://<cinder-ip>:8080/` while armed.
+- Explicit ARM starts the real runtime; DISARM stops Pwnagotchi and bettercap
+  and restores the adapter to managed mode. Captures stay in
+  `loot/handshakes/pwnagotchi`.
+- Setup exposes the real upstream version/commit and reports missing runtime
+  dependencies with the exact install command.
+
 ## 0.60.0 — 2026-12-13
 
 ### Pwnagotchi autonomous WPA capture

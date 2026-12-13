@@ -519,7 +519,9 @@ class HomeScreen(Screen):
                 return "auto handshakes"
             snap = engine.status()
             if snap["running"]:
-                return f"{snap['pwnd']} pwnd · {snap['state']}"
+                return f"{snap['handshakes']} hs · {snap['state']}"
+            if snap.get("missing"):
+                return "runtime setup"
             if snap["error"]:
                 return "adapter needed"
             return "auto handshakes"

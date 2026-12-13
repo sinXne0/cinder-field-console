@@ -106,13 +106,6 @@ class Settings:
     start_screen: str = "home"  # "home" | "wifi"
     # Nightrider / wardrive GPS preference: auto, phone, cap or dongle (gpsd).
     gps_source: str = "auto"
-    # Pwnagotchi autonomous WPA capture.  Only runs after an explicit ARM.
-    pwnagotchi_bands: str = "2.4/5"
-    pwnagotchi_whitelist: str = ""
-    pwnagotchi_deauth: bool = True
-    pwnagotchi_epoch_seconds: int = 20
-    pwnagotchi_capture_seconds: int = 18
-    pwnagotchi_max_targets: int = 2
     webui_autostart: bool = False
     webui_port: int = 8081
     # Open access is the default: no login is needed for the web UI or Store.
@@ -165,9 +158,6 @@ def _coerce(value, default):
             "arasa_idle_fps": (1, 30),
             "arasa_idle_seconds": (1, 120),
             "arasa_low_battery": (0, 100),
-            "pwnagotchi_epoch_seconds": (10, 180),
-            "pwnagotchi_capture_seconds": (8, 90),
-            "pwnagotchi_max_targets": (1, 5),
         }
         for key, (low, high) in limits.items():
             if default == getattr(Settings, key, object()):
@@ -206,8 +196,6 @@ def load_settings(paths: Paths) -> Settings:
         values["start_screen"] = "home"
     if values.get("gps_source") not in ("auto", "phone", "dongle", "cap"):
         values["gps_source"] = "auto"
-    if values.get("pwnagotchi_bands") not in ("2.4", "2.4/5"):
-        values["pwnagotchi_bands"] = "2.4/5"
     try:
         return Settings(**values)
     except TypeError:
