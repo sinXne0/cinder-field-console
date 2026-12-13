@@ -41,6 +41,8 @@ BETTERCAP_PORT = 8082
 PWN_WEB_PORT = 8080
 SCREEN_W = 320
 SCREEN_H = 145
+DEFAULT_CHANNELS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+                    36, 40, 44, 48, 149, 153, 157, 161, 165]
 SCREEN_THEMES = {
     "green": (176, 226, 92),
     "amber": (232, 178, 84),
@@ -102,6 +104,10 @@ class PwnagotchiService:
         self._pwn_log = None
         self._bc_log = None
         self._lease = False
+        self._desktop_active = False
+        self._zerodesk_active = False
+        self._watchdog: threading.Thread | None = None
+        self._cleanup_lock = threading.Lock()
         self._iface = ""
         self._created = ""
         self._state = "idle"
@@ -503,6 +509,7 @@ class PwnagotchiService:
             except OSError:
                 pass
             self._ensure_runtime()
+            self._pause_desktop()
             recon.ensure_driver_ready()
             mon, created, error = recon.ensure_monitor()
             if not mon:
@@ -523,6 +530,10 @@ class PwnagotchiService:
                 self._state = "running"
                 self._error = ""
                 self.revision += 1
+            self._watchdog = threading.Thread(
+                target=self._watchdog_loop, name="pwnagotchi-watchdog",
+                daemon=True)
+            self._watchdog.start()
         except Exception as exc:  # noqa: BLE001 - report to the UI
             self._fail(f"{type(exc).__name__}: {exc}")
         finally:
@@ -584,7 +595,7 @@ class PwnagotchiService:
             if value and value not in whitelist:
                 whitelist.append(value)
         channels = [int(value) for value in self.user.get("channels", [])
-                    if str(value).isdigit()]
+                    if str(value).isdigit()] or list(DEFAULT_CHANNELS)
         theme = SCREEN_THEMES.get(self.user.get("theme", "green"),
                                   SCREEN_THEMES["green"])
         accent_r, accent_g, accent_b = theme
@@ -647,10 +658,10 @@ rotation = 0
 position_x = 0
 position_y = 54
 # Block-element glyphs render as solid rectangles in DejaVuSansMono.
-intense = "(°_°)"
-cool = "(⌐_⌐)"
-smart = "(*_*)"
-motivated = "(☼_☼)"
+intense = ["(°_°)"]
+cool = ["(⌐_⌐)"]
+smart = ["(*_*)"]
+motivated = ["(☼_☼)"]
 
 [ui.web]
 enabled = true
@@ -705,8 +716,8 @@ api.rest on
         try:
             self._bc_log = self.bettercap_log_path.open("ab")
             env = os.environ.copy()
-            env.setdefault("GOMEMLIMIT", "96MiB")
-            env.setdefault("GOGC", "30")
+            env.setdefault("GOMEMLIMIT", "64MiB")
+            env.setdefault("GOGC", "20")
             self._bc_proc = subprocess.Popen(
                 argv, stdout=self._bc_log, stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL, start_new_session=True, env=env)
@@ -748,6 +759,7 @@ api.rest on
         env["PYTHONPATH"] = os.pathsep.join(python_paths)
         env["PYTHONUNBUFFERED"] = "1"
         env["CINDER_PWNAGOTCHI_NO_HOSTNAME"] = "1"
+        env["MALLOC_ARENA_MAX"] = "2"
         env["HOME"] = str(self.data_root)
         argv = [
             sys.executable, "-u", "-m", "pwnagotchi.cli",
@@ -785,6 +797,10 @@ api.rest on
         return False
 
     def _cleanup_workers(self) -> None:
+        with self._cleanup_lock:
+            self._cleanup_workers_locked()
+
+    def _cleanup_workers_locked(self) -> None:
         self._stop_process(self._pwn_proc)
         self._stop_process(self._bc_proc)
         stopped = self._stop_pid(self.pwn_pid_path)
@@ -813,6 +829,10 @@ api.rest on
         if self._lease:
             radio.release("pwnagotchi")
             self._lease = False
+        self._desktop_active = False
+        self._zerodesk_active = False
+        self._watchdog: threading.Thread | None = None
+        self._cleanup_lock = threading.Lock()
         self._iface = ""
         self._created = ""
         with self._lock:
@@ -822,6 +842,43 @@ api.rest on
 
     def _stop_worker(self, wait: float = 4.0) -> None:
         self._cleanup_workers()
+
+    def _watchdog_loop(self) -> None:
+        while not self._stop.wait(3.0):
+            pwn, bc = self._pwn_proc, self._bc_proc
+            if ((pwn is not None and pwn.poll() is not None)
+                    or (bc is not None and bc.poll() is not None)):
+                self._note("Pwnagotchi or bettercap exited; stopping the runtime")
+                with self._lock:
+                    self._error = "Pwnagotchi or bettercap exited"
+                    self._state = "error"
+                    self.revision += 1
+                self._stop.set()
+                self._cleanup_workers()
+                return
+
+    @staticmethod
+    def _unit_active(unit: str) -> bool:
+        rc, out, _ = run(["systemctl", "is-active", unit], timeout=5)
+        return rc == 0 and out.strip() == "active"
+
+    def _pause_desktop(self) -> None:
+        """Free the XFCE/ZeroDesk memory before Pwnagotchi needs it."""
+        self._desktop_active = self._unit_active("kali-desktop.service")
+        self._zerodesk_active = self._unit_active("zerodesk-cp0.service")
+        for unit in ("cinder-kali-desktop-setup.service",
+                     "zerodesk-cp0.service", "zerodesk-cp0.path",
+                     "kali-desktop.service"):
+            run(["systemctl", "stop", unit], timeout=20)
+        if self._desktop_active or self._zerodesk_active:
+            self._note("paused Kali desktop to free memory")
+
+    def _resume_desktop(self) -> None:
+        if self._zerodesk_active:
+            run(["systemctl", "start", "zerodesk-cp0.service"], timeout=30)
+        if self._desktop_active:
+            run(["systemctl", "start", "kali-desktop.service"], timeout=30)
+        self._desktop_active = self._zerodesk_active = False
 
     def _stop_stale(self) -> None:
         """Clean up a runtime left by a previous Cinder process."""

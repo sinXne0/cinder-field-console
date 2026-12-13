@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.61.3 — 2026-12-13
+
+### Pwnagotchi reliability on the 415 MiB CardputerZero
+
+- Pausing XFCE/ZeroDesk while Pwnagotchi is armed frees the memory that was
+  causing the device to wedge. The desktop is stopped before bettercap starts
+  and restored on DISARM if it was running.
+- bettercap is capped at 64 MiB (`GOMEMLIMIT`) with `GOGC=20`; Pwnagotchi uses
+  `MALLOC_ARENA_MAX=2`.
+- A watchdog stops the runtime and reports an error if Pwnagotchi or bettercap
+  exits, instead of leaving a retry loop or a half-dead monitor behind.
+- Pwnagotchi now scans an explicit valid channel list (1–13 plus non-DFS 5 GHz)
+  instead of the driver’s over-broad channel list, eliminating bettercap
+  `400: <n> is not a valid wifi channel` errors.
+- Custom face overrides are written as TOML arrays, matching upstream’s face
+  handling and avoiding the `String + Array` render exception.
+
 ## 0.61.2 — 2026-12-13
 
 ### Pwnagotchi screen fit and themes
