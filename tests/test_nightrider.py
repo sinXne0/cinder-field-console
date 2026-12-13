@@ -164,10 +164,26 @@ def test_gps_cap_source(monkeypatch):
 def test_gps_dongle_helpers(monkeypatch):
     from cinder.hardware import wardrive
     monkeypatch.setattr(wardrive, "serial_gps_devices", lambda: [])
+    monkeypatch.setattr(wardrive, "cap_gps_present", lambda: False)
     assert wardrive.ensure_gpsd()[0] is False
-    assert wardrive.ensure_gpsd(restart=True)[0] is False
+    assert wardrive.ensure_gpsd(restart=True, source="dongle")[0] is False
+    assert wardrive.gps_devices_for("cap") == []
+    assert wardrive.gps_devices_for("auto") == []
     status = wardrive.gps_dongle_status()
     assert "gpsd" in status and "devices" in status and "cap" in status
+
+
+def test_gps_device_selection(monkeypatch):
+    from cinder.hardware import wardrive
+    monkeypatch.setattr(
+        wardrive, "serial_gps_devices", lambda: ["/dev/ttyUSB0"])
+    monkeypatch.setattr(wardrive, "cap_gps_present", lambda: True)
+    monkeypatch.setattr(wardrive, "cap_gps_device", lambda: "/dev/ttyS0")
+    assert wardrive.gps_devices_for("dongle") == ["/dev/ttyUSB0"]
+    assert wardrive.gps_devices_for("cap") == ["/dev/ttyS0"]
+    assert wardrive.gps_devices_for("auto") == ["/dev/ttyUSB0"]
+    monkeypatch.setattr(wardrive, "serial_gps_devices", lambda: [])
+    assert wardrive.gps_devices_for("auto") == ["/dev/ttyS0"]
 
 
 def test_gps_staleness_and_manual_fix():

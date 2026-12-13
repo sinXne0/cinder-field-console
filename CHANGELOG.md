@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.59.37 — 2026-12-12
+
+### GPS source routing
+
+- gpsd now runs only the receiver selected by the GPS source. Switching
+  between the LoRa cap (115200 on `ttyS0`) and a USB dongle (9600) no longer
+  mixes incompatible baud rates when both are attached.
+- Auto uses the USB dongle when present, otherwise the cap, and still falls
+  back to phone GPS when no receiver is attached.
+
 ## 0.59.36 — 2026-12-12
 
 ### LoRa cap GPS
@@ -8,8 +18,8 @@
   third source next to phone GPS and the USB dongle.
 - GPS source choices are now Auto, Phone, LoRa cap, and USB dongle. Auto
   prefers a fresh phone fix, then gpsd (cap or dongle).
-- gpsd can read the cap and a USB dongle together; the receiver is identified
-  from the gpsd `device` field so the active source is reported correctly.
+- The receiver is identified from the gpsd `device` field so the active
+  source is reported correctly (source routing is refined in 0.59.37).
 - The Cinder web UI shows whether the cap is detected and keeps Auto usable
   with phone GPS when no receiver is attached.
 - `g` on the Nightrider screen cycles Auto / Phone / LoRa cap / USB dongle.

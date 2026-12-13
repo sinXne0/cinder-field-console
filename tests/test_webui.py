@@ -777,7 +777,7 @@ def test_nightrider_keys_are_in_the_cinder_web_ui(tmp_path, monkeypatch):
             wardrive, "serial_gps_devices", lambda: ["/dev/ttyUSB0"])
         monkeypatch.setattr(
             wardrive, "ensure_gpsd",
-            lambda restart=False: (True, "gpsd started"))
+            lambda restart=False, source="auto": (True, "gpsd started"))
         ok, message = ui.save_nightrider_gps("dongle")
         assert ok, message
         assert app.settings.gps_source == "dongle"
@@ -794,7 +794,7 @@ def test_nightrider_keys_are_in_the_cinder_web_ui(tmp_path, monkeypatch):
         monkeypatch.setattr(wardrive, "serial_gps_devices", lambda: [])
         monkeypatch.setattr(
             wardrive, "ensure_gpsd",
-            lambda restart=False: (False, "no GPS device"))
+            lambda restart=False, source="auto": (False, "no GPS device"))
         ok, message = ui.save_nightrider_gps("auto")
         assert ok, message
         assert app.settings.gps_source == "auto"

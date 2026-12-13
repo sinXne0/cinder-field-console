@@ -314,16 +314,26 @@ def gps_dongle_status() -> dict:
     }
 
 
-def ensure_gpsd(restart: bool = False) -> tuple[bool, str]:
-    """Start gpsd on the first USB GPS receiver.
+def gps_devices_for(source: str = "auto") -> list[str]:
+    """Pick gpsd devices for a source without mixing incompatible baud rates."""
+    usb = serial_gps_devices()
+    cap = cap_gps_device() if cap_gps_present() else ""
+    if source == "cap":
+        return [cap] if cap else []
+    if source == "dongle":
+        return usb
+    # Auto prefers the USB dongle and falls back to the cap.
+    return usb or ([cap] if cap else [])
+
+
+def ensure_gpsd(restart: bool = False, source: str = "auto") -> tuple[bool, str]:
+    """Start gpsd on the receiver selected by ``source``.
 
     ``restart`` stops a gpsd that is already running on another receiver
-    (for example the Cap LoRa GPS) so the plugged-in USB dongle is used.
+    (for example switching between the Cap LoRa GPS and a USB dongle).
     """
-    devices = serial_gps_devices()
+    devices = gps_devices_for(source)
     cap_device = cap_gps_device()
-    if cap_gps_present() and cap_device and cap_device not in devices:
-        devices.append(cap_device)
     if gpsd_running():
         if not (restart and devices):
             return True, "gpsd is running"

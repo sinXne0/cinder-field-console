@@ -1089,12 +1089,12 @@ class VirtualWebUI:
             return False, "no USB GPS dongle detected"
         suffix = " · gpsd ready"
         if value in ("cap", "dongle"):
-            ok, message = wardrive.ensure_gpsd(restart=True)
+            ok, message = wardrive.ensure_gpsd(restart=True, source=value)
             if not ok:
                 return False, message
         elif value == "auto":
             # Auto must still work with phone GPS when no receiver is attached.
-            ok, _message = wardrive.ensure_gpsd(restart=True)
+            ok, _message = wardrive.ensure_gpsd(restart=True, source=value)
             suffix = " · gpsd ready" if ok else " · phone only"
         self.app.settings.gps_source = value
         try:
@@ -1108,7 +1108,8 @@ class VirtualWebUI:
 
     def start_nightrider_gpsd(self) -> tuple[bool, str]:
         from .hardware import wardrive
-        return wardrive.ensure_gpsd(restart=True)
+        source = getattr(self.app.settings, "gps_source", "auto")
+        return wardrive.ensure_gpsd(restart=True, source=source)
 
     def start_nightrider_upload(self, file_name=None) -> tuple[bool, str]:
         from .hardware import wardrive
