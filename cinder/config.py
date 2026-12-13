@@ -85,13 +85,8 @@ class Settings:
     accent: str = "teal"
     theme: str = "cinder-default"
     reduced_motion: bool = False
-    arasa_background: bool = True
-    # Dashboard rain cadence.  It drops to the idle rate after a few seconds
-    # without input and freezes on low battery.
-    arasa_fps: int = 5
-    arasa_idle_fps: int = 2
-    arasa_idle_seconds: float = 8.0
-    arasa_low_battery: int = 20
+    # One cached 320x170 dashboard image instead of an animated field.
+    home_background: bool = True
     # Wi-Fi Radar Geiger clicks; speeds up as the tracked signal strengthens.
     geiger_sound: bool = True
     # Keep the selected SSID/BSSID off the radar screens for filming.
@@ -154,10 +149,6 @@ def _coerce(value, default):
             "payload_timeout_default": (1, 600),
             "payload_memory_mb": (32, 2048),
             "log_retention_days": (1, 365),
-            "arasa_fps": (1, 30),
-            "arasa_idle_fps": (1, 30),
-            "arasa_idle_seconds": (1, 120),
-            "arasa_low_battery": (0, 100),
         }
         for key, (low, high) in limits.items():
             if default == getattr(Settings, key, object()):
@@ -189,6 +180,10 @@ def load_settings(paths: Paths) -> Settings:
     # open access when the new flag is absent from an older settings file.
     if raw.get("webui_password_hash") and "webui_passwordless" not in raw:
         raw["webui_passwordless"] = False
+    # Keep an explicit background preference when the old animated-rain
+    # setting is the only one present.
+    if "home_background" not in raw and "arasa_background" in raw:
+        raw["home_background"] = raw["arasa_background"]
     values = {}
     for key, default in asdict(defaults).items():
         values[key] = _coerce(raw.get(key, default), default)

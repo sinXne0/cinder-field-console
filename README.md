@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.62.9+ over the air) · SHA-256
+> (updates to 0.63.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -24,10 +24,11 @@ any earlier firmware
 > remote database. See [docs/compatibility.md](docs/compatibility.md) and
 > [docs/testing.md](docs/testing.md) for exactly what was and was not tested.
 
-At boot, an animated ARASAKA-themed rain splash plays, then continues as the
-live dashboard background behind the carousel.
+At boot, an ARASAKA-themed rain splash plays. The dashboard itself uses one
+static ember-fox image behind the carousel, so no rain simulation or particle
+updates run while Cinder is idle.
 
-![CINDER dashboard](docs/screenshots/34-home-arasa.png)
+![CINDER dashboard with static ember background](docs/screenshots/34-home-static.png)
 
 ## What it is
 
@@ -56,7 +57,8 @@ live dashboard background behind the carousel.
   `theme.json`, JSON components/layers, templates and PNG assets. Built-ins are
   **Cinder Default** and **Pager Amber**; user themes go in
   `/var/lib/cinder/themes/`. **Settings → Dashboard background** switches
-  between the live ARASAKA rain and the theme background. See
+  between the static ember-fox art and the theme background. The art is one
+  cached 320×170 PNG, rebuilt with `tools/make_home_background.py`. See
   [docs/themes.md](docs/themes.md).
 - A **Kali Linux terminal** PTY, running as the `kali` user with the normal
   Kali PATH and profile. Open the **Terminal** card on the home carousel, press
@@ -366,7 +368,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.62.9+ over the air) |
+| Cinder | 0.42.3 (updates to 0.63.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -435,7 +437,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.62.9 or newer).
+   **System → Updates** to apply the latest OTA (0.63.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open

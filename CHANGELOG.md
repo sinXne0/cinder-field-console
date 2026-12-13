@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.63.0 — 2026-12-13
+
+### Static dashboard art replaces the rain simulation
+
+- The Home dashboard now uses one cached **320×170 ember-fox image** instead of
+  simulating ARASAKA rain, ripples, sparks and a moving scanline every frame.
+- Home no longer runs a 5 fps background timer. It only requests a redraw while
+  the carousel is moving; the normal clock refresh keeps the status bar live.
+- Added `assets/ui/home_background.png` and
+  `tools/make_home_background.py` to rebuild the art. A missing image falls
+  back to a simple code-drawn grid.
+- **Settings → Dashboard background** now switches between the static art and
+  the active theme's background. The old `arasa_background` preference is
+  migrated automatically.
+- The separate ARASAKA boot splash is unchanged; it only runs before Cinder.
+
 ## 0.62.9 — 2026-12-13
 
 ### Pet food drops fit on the screen

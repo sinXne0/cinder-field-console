@@ -37,7 +37,7 @@ class SettingsScreen(ListScreen):
                      status="available", icon="shield"),
             MenuItem("Theme", theme_name, status="available", icon="settings"),
             MenuItem("Dashboard background",
-                     "ARASAKA rain" if s.arasa_background else "theme only",
+                     "static ember art" if s.home_background else "theme only",
                      status="available", icon="settings"),
             MenuItem("Accent colour", accent_detail, status="available", icon="settings"),
             MenuItem("Clock in status bar", _onoff(s.show_clock), status="available", icon="clock"),
@@ -96,9 +96,9 @@ class SettingsScreen(ListScreen):
         elif item.label == "Theme":
             self.app.push(ThemePickerScreen(self.app))
         elif item.label == "Dashboard background":
-            s.arasa_background = not s.arasa_background
+            s.home_background = not s.home_background
             self._apply()
-            self.app.toast("ARASAKA background " + _onoff(s.arasa_background))
+            self.app.toast("Dashboard background " + _onoff(s.home_background))
         elif item.label == "Accent colour":
             if s.theme != "cinder-default":
                 self.app.toast("this theme controls its own accent")
@@ -424,7 +424,7 @@ class SettingsScreen(ListScreen):
         self.app.log.event("settings", "changed", **{
             k: getattr(self.app.settings, k)
             for k in ("theme", "accent", "show_clock", "scope_enabled",
-                      "arasa_background", "payload_timeout_default",
+                      "home_background", "payload_timeout_default",
                       "payload_memory_mb", "log_retention_days",
                       "privacy_blur", "privacy_hostnames",
                       "privacy_auto_webui")

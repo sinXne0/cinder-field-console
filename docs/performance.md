@@ -6,8 +6,8 @@ Cinder includes a safe, idempotent tuning script:
 sudo /opt/cinder/packaging/tune.sh
 ```
 
-It applies five OS changes. A sixth optimization (ARASAKA background + shared
-Wi-Fi scanner) is built into Cinder itself. It does **not** change CPU
+It applies five OS changes. A sixth optimization (static dashboard background
+and shared Wi-Fi scanner) is built into Cinder itself. It does **not** change CPU
 governors or overclock anything.
 
 ## 1. GPU memory
@@ -56,14 +56,16 @@ Bluetooth stay enabled.
 
 Faster next start, less repeated compilation.
 
-## 6. ARASAKA background and shared Wi-Fi scanner
+## 6. Static dashboard background and shared Wi-Fi scanner
 
-- The dashboard caches the static ARASAKA grid/wordmark and redraws only rain,
-  ripples and the scanline.
-- Rain runs at **5 fps** while active, drops to **2 fps** after 8 seconds
-  without input, and freezes on low battery or when **Reduced motion** is on.
-  Tune with `arasa_fps`, `arasa_idle_fps`, `arasa_idle_seconds` and
-  `arasa_low_battery`.
+- The Home dashboard loads one cached 320×170 PNG
+  (`assets/ui/home_background.png`) and pastes it as-is. There are no rain
+  particles, ripples, scanline updates or background frame timers.
+- The carousel only requests a redraw while it is moving. Cinder's normal clock
+  refresh still updates the status bar, so the dashboard stays live without a
+  5 fps animation loop.
+- Rebuild the artwork with `tools/make_home_background.py`. A missing image
+  falls back to a simple code-drawn grid instead of leaving the screen blank.
 - Live Scan and Spectrum share one ref-counted `iw scan` loop per interface,
   instead of starting separate scanners.
 

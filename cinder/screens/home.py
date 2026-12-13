@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import time
-
 from .. import theme
-from ..hardware import power
-from ..ui.arasa_bg import ArasaBackground
 from ..ui.canvas import Canvas
+from ..ui.static_bg import StaticBackground
 from ..ui.widgets import draw_bottom_bar, draw_top_bar
 from .base import Screen
 
@@ -150,13 +147,10 @@ class HomeScreen(Screen):
         self.visual_index = 0.0
         self.index = self.current_deck()[0]
         self.right_hint = f"{len(self.current_deck())} modules"
-        self._last_bg = 0.0
-        self._last_power = 0.0
-        self._low_battery = False
-        background = getattr(app, "arasa_background", None)
+        background = getattr(app, "home_background", None)
         if background is None:
-            background = ArasaBackground()
-            app.arasa_background = background
+            background = StaticBackground(app.paths)
+            app.home_background = background
         self.background = background
         self._load_style()
 
@@ -282,41 +276,9 @@ class HomeScreen(Screen):
         self.visual_index = 0.0
         self.index = self.current_deck()[0]
 
-    def _battery_saver(self, now: float) -> bool:
-        """Pause the rain when the battery is low and not charging."""
-        if now - self._last_power < 30.0:
-            return self._low_battery
-        self._last_power = now
-        limit = getattr(self.app.settings, "arasa_low_battery", 20)
-        try:
-            self._low_battery = any(
-                battery.present and battery.capacity is not None
-                and battery.capacity <= limit
-                and battery.status.lower() not in ("charging", "full")
-                for battery in power.batteries()
-            )
-        except Exception:
-            self._low_battery = False
-        return self._low_battery
-
-    def _background_fps(self, now: float) -> int:
-        settings = self.app.settings
-        if getattr(settings, "reduced_motion", False):
-            return 0
-        if self._battery_saver(now):
-            return 0
-        idle_for = now - getattr(self.app, "last_input", now)
-        if idle_for >= getattr(settings, "arasa_idle_seconds", 8.0):
-            return max(1, getattr(settings, "arasa_idle_fps", 2))
-        return max(1, getattr(settings, "arasa_fps", 5))
-
     def on_tick(self, now: float) -> bool:
+        # The background is one cached image; only the carousel needs frames.
         changed = False
-        fps = (self._background_fps(now)
-               if getattr(self.app.settings, "arasa_background", True) else 0)
-        if fps and now - self._last_bg >= 1.0 / fps:
-            self._last_bg = now
-            changed = True
         count = len(self.current_deck())
         if count <= 1:
             self.visual_index = float(self.local_index)
@@ -374,8 +336,8 @@ class HomeScreen(Screen):
         self.app.push(PowerScreen(self.app))
 
     def draw(self, c: Canvas) -> None:
-        if getattr(self.app.settings, "arasa_background", True):
-            self.background.draw(c, time.monotonic())
+        if getattr(self.app.settings, "home_background", True):
+            self.background.draw(c)
         else:
             themed = getattr(self.app, "theme", None)
             if themed is not None:
