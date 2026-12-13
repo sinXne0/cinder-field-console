@@ -180,10 +180,10 @@ class PwnagotchiScreen(Screen):
                      f"handshakes {snap['handshakes']}",
                      theme.WIDTH - 2 * theme.PAD, 9),
                9, theme.TEXT_FAINT)
-        if snap["log"]:
-            c.text((theme.PAD, y + 70),
-                   c.fit(snap["log"][-1], theme.WIDTH - 2 * theme.PAD, 8),
-                   8, theme.TEXT_FAINT)
+        note = snap["notes"][-1] if snap.get("notes") else "ready to ARM"
+        c.text((theme.PAD, y + 70),
+               c.fit(note, theme.WIDTH - 2 * theme.PAD, 8), 8,
+               theme.TEXT_FAINT)
 
 
 class PwnagotchiSettingsScreen(ListScreen):

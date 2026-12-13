@@ -510,7 +510,18 @@ class PwnagotchiService:
                 pass
             self._ensure_runtime()
             self._pause_desktop()
-            recon.ensure_driver_ready()
+            # Force one clean driver warm-up per boot.  The RTL8811AU can
+            # enumerate and enter monitor mode while still deaf; the reset is
+            # done before monitor mode, with the desktop already paused.
+            # Later ARMs in the same boot reuse the warm adapter.
+            warm = Path("/run/cinder-pwnagotchi-warm")
+            if not warm.exists():
+                try:
+                    Path("/run/cinder-wifi-driver-ready").unlink(missing_ok=True)
+                except OSError:
+                    pass
+                recon.ensure_driver_ready()
+                self._note("USB adapter warmed")
             mon, created, error = recon.ensure_monitor()
             if not mon:
                 self._fail(error or "no monitor-capable Wi-Fi adapter")
@@ -530,6 +541,11 @@ class PwnagotchiService:
                 self._state = "running"
                 self._error = ""
                 self.revision += 1
+            try:
+                Path("/run/cinder-pwnagotchi-warm").write_text(
+                    "ok\n", encoding="utf-8")
+            except OSError:
+                pass
             self._watchdog = threading.Thread(
                 target=self._watchdog_loop, name="pwnagotchi-watchdog",
                 daemon=True)
@@ -607,6 +623,8 @@ mon_start_cmd = ""
 mon_stop_cmd = ""
 no_restart = false
 mon_max_blind_epochs = 1000000
+restrict_channels = {_toml_array(DEFAULT_CHANNELS)}
+extra_channels = 8
 confd = {_toml_string(str(self.data_root / "conf.d"))}
 custom_plugins = {_toml_string(str(self.data_root / "custom-plugins"))}
 custom_plugin_repos = []

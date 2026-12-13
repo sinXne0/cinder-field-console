@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.61.4 — 2026-12-13
+
+### Pwnagotchi warm-up and channel strategy
+
+- The RTL8811AU is warmed once per boot before monitor mode (USB reset plus one
+  managed scan), then later ARMs reuse the warm adapter. This restores reliable
+  AP reception without paying the reset cost every time.
+- Restrict the upstream channel strategy to valid 2.4 GHz and non-DFS 5 GHz
+  channels. This stops the strategy from adding driver-only channel numbers
+  such as 15/18/20/84/92, which bettercap rejects with HTTP 400.
+- Fixed the upstream view startup race that logged
+  `Display object has no attribute _ignore_changes`.
+- The idle Pwnagotchi screen shows the latest adapter/start note instead of a
+  stale error line from a previous session.
+
 ## 0.61.3 — 2026-12-13
 
 ### Pwnagotchi reliability on the 415 MiB CardputerZero
