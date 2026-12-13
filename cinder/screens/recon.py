@@ -218,6 +218,10 @@ class ReconScreen(Screen):
             from .wardrive import WardriveScreen
             self.app.push(WardriveScreen(self.app))
             return True
+        if event.key == "p":
+            from .pwnagotchi import PwnagotchiScreen
+            self.app.push(PwnagotchiScreen(self.app))
+            return True
         return False
 
     def _clamp(self, rows) -> None:
@@ -279,10 +283,12 @@ class ReconScreen(Screen):
         if snap is None:
             c.text((WIDTH // 2, 70), "NO RECON DATA", 15, theme.TEXT_FAINT,
                    anchor="mm", bold=True)
-            c.text((WIDTH // 2, 88), "a start   c cached   s settings", 9,
+            c.text((WIDTH // 2, 88),
+                   "a start   c cached   p pwnagotchi   s settings", 9,
                    theme.TEXT_DIM, anchor="mm")
             _bottom_bar(c, self.app, [("a", "Start"), ("c", "Cached"),
-                                      ("s", "Settings"), ("esc", "Back")])
+                                      ("p", "Pwng"), ("s", "Settings"),
+                                      ("esc", "Back")])
             return
         key, label, history_key = METRICS[self.metric_index]
         value = snap["pps"] if key == "pps" else (
@@ -295,7 +301,7 @@ class ReconScreen(Screen):
                      WIDTH - 2 * theme.PAD, 8), 8, theme.TEXT_DIM)
         _draw_graph(c, snap, history_key, 44, 76, theme.PAD, WIDTH - theme.PAD)
         self._draw_devices(c, snap)
-        hints = [("a", "Run"), ("d", "List"), ("<>", "Metric"),
+        hints = [("a", "Run"), ("d", "List"), ("p", "Pwng"),
                  ("s", "Menu"), ("esc", "Back")]
         _bottom_bar(c, self.app, hints)
 
@@ -492,6 +498,8 @@ class ReconSettingsScreen(ListScreen):
             MenuItem("Export snapshot", "JSON", status="available", icon="logs"),
             MenuItem("Nightrider wardrive", "WiFi + BLE + phone GPS",
                      status="available", icon="net"),
+            MenuItem("Pwnagotchi", "autonomous WPA handshakes",
+                     status="available", icon="wifi", meta={"active": True}),
             MenuItem("Adapter / status", "monitor / managed",
                      status="available", icon="shield"),
         ]
@@ -548,6 +556,9 @@ class ReconSettingsScreen(ListScreen):
         elif item.label == "Nightrider wardrive":
             from .nightrider import NightriderScreen
             self.app.push(NightriderScreen(self.app))
+        elif item.label == "Pwnagotchi":
+            from .pwnagotchi import PwnagotchiScreen
+            self.app.push(PwnagotchiScreen(self.app))
         elif item.label == "Adapter / status":
             self.app.push(TextScreen(self.app, "Recon status",
                                      _status_lines(self.app), "Recon / Status"))

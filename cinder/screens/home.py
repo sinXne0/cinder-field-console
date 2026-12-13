@@ -39,6 +39,7 @@ MODULES = [
     ("wifi", "Wi-Fi", "wifi", "passive scan", "field"),
     ("bluetooth", "Bluetooth", "bt", "recon", "field"),
     ("recon", "Recon", "net", "APs + clients", "field"),
+    ("pwnagotchi", "Pwnagotchi", "wifi", "auto handshakes", "field"),
     ("nightrider", "Nightrider", "wifi", "WiFi + BLE wardrive", "field"),
     ("lora", "LoRa", "net", "APRS", "field"),
     ("rfops", "RF Ops", "net", "2 field tools", "field"),
@@ -512,6 +513,16 @@ class HomeScreen(Screen):
                 return "start recon"
             snap = scanner.snapshot()
             return f"{len(snap['aps'])}a {len(snap['clients'])}c"
+        if key == "pwnagotchi":
+            engine = getattr(self.app, "pwnagotchi", None)
+            if engine is None:
+                return "auto handshakes"
+            snap = engine.status()
+            if snap["running"]:
+                return f"{snap['pwnd']} pwnd · {snap['state']}"
+            if snap["error"]:
+                return "adapter needed"
+            return "auto handshakes"
         if key == "lora":
             session = getattr(self.app, "lora_session", None)
             if session is not None and session.running:
@@ -639,6 +650,9 @@ def _make_screen(app, key: str):
     if key == "recon":
         from .recon import ReconScreen
         return ReconScreen(app)
+    if key == "pwnagotchi":
+        from .pwnagotchi import PwnagotchiScreen
+        return PwnagotchiScreen(app)
     if key == "nightrider":
         from .nightrider import NightriderScreen
         return NightriderScreen(app)

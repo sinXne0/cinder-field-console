@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.60.0 — 2026-12-13
+
+### Pwnagotchi autonomous WPA capture
+
+- New **Pwnagotchi** app on the home carousel and under Recon (`p`). It is a
+  native implementation of the Pwnagotchi behaviour, not the upstream
+  bettercap/TensorFlow runtime.
+- Explicit ARM starts monitor mode on the ALFA AWUS036ACS or another
+  monitor/injection adapter. It hops 2.4/5 GHz channels, discovers WPA/WPA2
+  APs and clients, sends deauth bursts, and keeps handshakes and PMKIDs.
+- **DISARM** stops all radio traffic and restores the adapter to managed mode.
+  The default-route/home AP is automatically whitelisted; users can add their
+  own SSIDs and BSSID prefixes.
+- Live face, mood, epoch, PWND/handshake/AP/client/channel counters, adapter
+  status and local loot. Captures land in
+  `loot/handshakes/pwnagotchi` and appear in the existing Loot screens.
+- Configurable bands, auto-deauth, epoch length, capture length and targets per
+  epoch. The app reports a missing monitor adapter instead of pretending to
+  run on the internal `wlan0`, which cannot monitor or inject.
+
 ## 0.59.37 — 2026-12-12
 
 ### GPS source routing

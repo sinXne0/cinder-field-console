@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.59.37+ over the air) · SHA-256
+> (updates to 0.60.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -41,7 +41,8 @@ live dashboard background behind the carousel.
   **System**. Left/right picks a card in the current category; up/down changes
   category. Field holds Wi-Fi scan (live scan → target → payloads), **Recon**
   (passive AP/client/probe mapping with a monitor adapter, or an AP-only managed
-  scan on the built-in Wi-Fi chip), Bluetooth (active
+  scan on the built-in Wi-Fi chip), **Pwnagotchi** (autonomous WPA handshake
+  hunting with a monitor adapter), Bluetooth (active
   BLE/Classic recon, defensive adapter posture, paired inventory and
   new-device baseline), LoRa, RF Ops, **Wi-Fi Spectrum** and Planes. Network, Tools and System hold
   the remaining utilities, terminal, payloads, hardware I/O, logs, settings and
@@ -360,7 +361,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.59.37+ over the air) |
+| Cinder | 0.42.3 (updates to 0.60.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -429,7 +430,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.59.37 or newer).
+   **System → Updates** to apply the latest OTA (0.60.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -627,14 +628,24 @@ managed AP scan instead of sitting empty. **Recon → Settings → Prepare
 monitor** explicitly enables monitor mode on a connected adapter and logs the
 result, which is useful when Adapter / status says `monitor False`.
 
+**Recon → Pwnagotchi** is CINDER's native autonomous WPA handshake hunter:
+it hops channels, maps access points and clients, deauthenticates clients to
+force reconnects, and keeps the handshakes and PMKIDs it captures. It needs a
+monitor-capable adapter with injection, such as the ALFA AWUS036ACS
+(RTL8811AU). ARM it explicitly; DISARM stops the hunt and restores the
+adapter. Captures go to `loot/handshakes/pwnagotchi` and are visible in Loot.
+This is an independent native implementation of Pwnagotchi behaviour, not the
+upstream bettercap/TensorFlow runtime; it uses Cinder's existing `iw`,
+`airodump-ng`/`aireplay-ng`, scapy, `hcxdumptool` and `hcxpcapngtool` stack.
+
 **Recon → WiGLE wardrive** records AP observations as WiGLE CSV v1.6 with GPS.
 GPS comes from gpsd (Cap LoRa-1262 on `/dev/serial0`) or from a phone browser
 that posts geolocation to CINDER's local HTTPS wardrive page. That page also
 stores the WiGLE API name/token and can upload the latest CSV. Credentials stay
 in `wardrive/wigle.json` mode 0600; uploads always require confirmation. The
 internal brcmfmac radio cannot monitor but does support the managed Recon
-fallback; the USB Realtek 8812AU/8821AU adapter (currently `wlan0`) is supported
-by the image's `rtl88XXau` driver for full monitor capture.
+fallback; USB Realtek 8812AU/8821AU and ALFA AWUS036ACS (RTL8811AU) adapters
+are supported by the image's `rtl88XXau` driver for full monitor capture.
 
 ## LoRa / APRS
 

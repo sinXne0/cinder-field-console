@@ -103,6 +103,7 @@ class App:
         self.caps: dict[str, Capability] = {}
         self.recon_scanner = None
         self.recon_bands = {"2.4", "5"}
+        self.pwnagotchi = None
         self.suspended_app = None
         self.suspended_name = ""
         self.suspended_log = None
@@ -659,7 +660,8 @@ class App:
                 except Exception:
                     pass
         for attr in ("wardrive_session", "nightrider_session", "lora_session",
-                     "tracker_monitor", "rfsurvey_session", "spectrum_session"):
+                     "tracker_monitor", "rfsurvey_session", "spectrum_session",
+                     "pwnagotchi"):
             obj = getattr(self, attr, None)
             if obj is not None:
                 try:
@@ -678,6 +680,7 @@ class App:
         self.tracker_monitor = None
         self.rfsurvey_session = None
         self.spectrum_session = None
+        self.pwnagotchi = None
         self.recon_scanner = None
         try:
             from .hardware import mitm
@@ -1104,7 +1107,7 @@ class App:
                 pass
             self.rfsurvey_session = None
         for attr in ("spectrum_session", "people_radar", "wifi_finder",
-                     "subghz", "nightrider_session"):
+                     "subghz", "nightrider_session", "pwnagotchi"):
             obj = getattr(self, attr, None)
             if obj is None:
                 continue
