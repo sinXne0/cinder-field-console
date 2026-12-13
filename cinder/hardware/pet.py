@@ -614,6 +614,7 @@ class PetService:
         self._cue_window = 1.15
         self._next_cue = 0.0
         self._last_result = ""
+        self._training_misses = 0
         self._load()
         if app is not None and getattr(app, "log", None) is not None:
             app.log.listener = self.log_event
@@ -829,6 +830,8 @@ class PetService:
     def start_training(self) -> None:
         if self._training_active:
             return
+        if self.pet._napping:
+            self.pet.interact("wake")
         result = self.pet.interact("train")
         self.message = result.get("message", "Training.")
         if not result.get("training_started"):
@@ -840,6 +843,7 @@ class PetService:
         self._cue_at = time.monotonic() + random.uniform(1.0, 2.2)
         self._cue_window = 1.15 + (0.20 if self.pet.personality == "bold" else 0)
         self._last_result = ""
+        self._training_misses = 0
         self._set_animation("training", loop=True)
         self._set_drone("idle", loop=True)
 
@@ -849,6 +853,7 @@ class PetService:
             return
         self._training_active = False
         self._cue_state = ""
+        self._training_misses = 0
         self.message = "Training stopped."
         self._set_animation(self.pet.mood or "idle", loop=True)
         self._set_drone("idle", loop=True)
@@ -897,6 +902,10 @@ class PetService:
         self._set_drone(result.get("opponent_animation") or
                         ("hit" if hit else "spar"), loop=False)
         self._last_result = "hit" if hit else "miss"
+        if hit:
+            self._training_misses = 0
+        else:
+            self._training_misses += 1
         self.message = message or result.get("message") or ""
         self._check_goals()
         self.save()
@@ -906,6 +915,12 @@ class PetService:
             self._training_active = False
             self._cue_state = "done"
             self._set_drone("reboot", loop=False)
+            return
+        if not hit and self._training_misses >= 2:
+            self._training_active = False
+            self._cue_state = "done"
+            self.message = "Two misses. Training paused; try again when ready."
+            self._set_animation("exhausted")
             return
         self._cue_state = "result"
         self._next_cue = now + 0.9

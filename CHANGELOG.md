@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.62.2 — 2026-12-13
+
+### Cinder Pet training safety
+
+- Training wakes a napping pet before starting.
+- Two consecutive misses pause training instead of draining energy through an
+  endless auto-miss loop. The cue window remains 1.15 s (1.35 s for Bold).
+- The HIT/MISS/DODGE result is kept until the next cue.
+
 ## 0.62.1 — 2026-12-13
 
 ### Cinder Pet training polish
