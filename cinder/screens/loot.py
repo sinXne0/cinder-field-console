@@ -11,6 +11,8 @@ from .base import ListScreen, TextScreen
 
 class LootScreen(ListScreen):
     title = "Loot"
+    # Keep c/d/p as real commands; Z/X/C/F are arrow aliases on the keyboard.
+    arrow_aliases = False
     breadcrumb = "System / Loot"
     subtitle = "Local captures, handshakes, portal logs and payload output."
     empty_text = "No loot yet. Run a capture, portal or payload."

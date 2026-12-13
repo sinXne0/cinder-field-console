@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.61.7 — 2026-12-13
+
+### Loot key conflict
+
+- The global Loot screen now disables the Z/X/C/F arrow aliases, so `c` opens
+  **Clear all** instead of being interpreted as the right-arrow alias. Arrow
+  keys themselves still work. This mirrors the earlier `f` fix on Nightrider.
+
 ## 0.61.6 — 2026-12-13
 
 ### Loot access
