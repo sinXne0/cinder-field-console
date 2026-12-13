@@ -427,6 +427,7 @@ class NightriderSession:
 
     def start(self) -> bool:
         self.started_at = time.monotonic()
+        self.gps.start_diagnostics()
         self.web = wardrive.WardriveWeb(self.paths, self.gps,
                                         stats=self.status)
         if not self.web.start():
@@ -437,6 +438,7 @@ class NightriderSession:
         return self.recorder.running
 
     def stop(self) -> None:
+        self.gps.stop_diagnostics()
         self.recorder.stop()
         self.wifi.stop()
         self.ble.stop()

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.64.7 — 2026-12-13
+
+### GPS diagnostics no longer block the dashboard
+
+- Satellite/antenna diagnostics now refresh in a short-lived background thread
+  while a Nightrider session is active. The draw loop reads only the cached
+  values.
+- This keeps the live feed responsive when gpsd has no NMEA sentence to send and
+  makes the LC86 `ANTSTATUS` value visible reliably.
+- The diagnostics thread stops with the wardrive session.
+
 ## 0.64.6 — 2026-12-13
 
 ### GPS diagnostics stay visible with scan rows

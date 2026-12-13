@@ -146,6 +146,8 @@ class GpsReader:
         self.last_error = ""
         self._diag_at = 0.0
         self._diag_cache: dict = {}
+        self._diag_stop = threading.Event()
+        self._diag_thread: threading.Thread | None = None
 
     @classmethod
     def normalize_source(cls, source) -> str:
@@ -163,19 +165,46 @@ class GpsReader:
         return {"auto": "auto", "phone": "phone",
                 "dongle": "dongle", "cap": "LoRa cap"}.get(self.source, "auto")
 
+    def start_diagnostics(self) -> None:
+        """Refresh satellite/antenna facts in the background, not the UI loop."""
+        if self._diag_thread is not None and self._diag_thread.is_alive():
+            return
+        self._diag_stop.clear()
+        self._diag_thread = threading.Thread(
+            target=self._diagnostics_loop, name="cinder-gps-diag", daemon=True)
+        self._diag_thread.start()
+
+    def stop_diagnostics(self) -> None:
+        self._diag_stop.set()
+        thread = self._diag_thread
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=2.0)
+        self._diag_thread = None
+
+    def _diagnostics_loop(self) -> None:
+        while not self._diag_stop.is_set():
+            try:
+                self._refresh_diagnostics(timeout=1.3)
+            except Exception:
+                pass
+            self._diag_stop.wait(2.5)
+
     def diagnostics(self, max_age: float = 2.5) -> dict:
-        """Best-effort satellite/antenna facts from gpsd, cached briefly."""
-        now = time.monotonic()
+        """Return cached satellite/antenna facts; never block the draw loop."""
+        if max_age <= 0:
+            self._refresh_diagnostics()
         with self._lock:
-            if self._diag_cache and now - self._diag_at < max_age:
-                return dict(self._diag_cache)
+            return dict(self._diag_cache)
+
+    def _refresh_diagnostics(self, timeout: float = 0.9) -> dict:
+        now = time.monotonic()
         result = {"satellites": 0, "used": 0, "antenna": "", "driver": ""}
         sock = _gpsd_connect(0.25)
         if sock is not None:
             try:
                 sock.sendall(b'?WATCH={"enable":true,"json":true,'
                              b'"nmea":true}\n')
-                deadline = time.monotonic() + 0.8
+                deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline:
                     try:
                         data = sock.recv(4096)
