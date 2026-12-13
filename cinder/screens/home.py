@@ -477,10 +477,12 @@ class HomeScreen(Screen):
         status_colour = _mix(theme.TEXT_FAINT,
                              theme.status_colour(self._module_colour(key)), t)
         if w >= self.rich_threshold:
-            if not self._draw_pet_icon(c, key, x0 + 8, y0 + 8, 30, t):
+            pet_card = key == "pet"
+            if not self._draw_pet_icon(c, key, x0 + 6, y0 + 7,
+                                       40 if pet_card else 30, t):
                 c.icon(icon, x0 + 12, y0 + 11,
                        _mix(theme.TEXT_DIM, accent, t), self.icon_size)
-            c.text((x0 + 42, y0 + 17),
+            c.text((x0 + (50 if pet_card else 42), y0 + 17),
                    c.fit(label, max(20, w - 54), self.name_size, bold=True),
                    self.name_size, _mix(theme.TEXT_DIM, theme.TEXT, t),
                    bold=True, anchor="lm")
