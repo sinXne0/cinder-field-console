@@ -25,7 +25,7 @@ class _Command:
 class SearchScreen(ListScreen):
     title = "Commands"
     breadcrumb = "Search / Commands"
-    subtitle = "Modules, actions, loot, logs and wardrive files."
+    subtitle = ""
     empty_text = "No matches."
     arrow_aliases = False
     key_hints = (("type", "Search"), ("enter", "Open"), ("esc", "Back"))

@@ -226,7 +226,7 @@ def summarize(kind: str, message: str, fields: dict) -> tuple[str, str, str, str
     if kind in IGNORE_KINDS or message not in NOTIFY_MESSAGES:
         return None
     # A few events are useful but too chatty at their generic wording.
-    if kind == "webui" and message == "stopped":
+    if kind == "webui" and message in ("start", "stopped"):
         return None
     title = TITLES.get(kind, kind.replace("_", " ").title())
     severity = _severity(kind, message, fields)

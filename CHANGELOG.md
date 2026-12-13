@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.64.1 — 2026-12-13
+
+### Health scan stays responsive
+
+- Storage health now uses a shared time budget for normal areas and measures
+  old OTA backups with one bounded `du -sb` call. On a device with many backups
+  the screen shows `size not scanned` instead of blocking for minutes.
+- Activity no longer records both `webui start` and `webui started`.
+- Removed the command-palette subtitle so the inline search field has a clean
+  line on the 320×170 panel.
+
 ## 0.64.0 — 2026-12-13
 
 ### Command palette, activity centre, health centre and safer OTA

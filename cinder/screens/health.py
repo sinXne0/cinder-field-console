@@ -50,6 +50,7 @@ class HealthScreen(ListScreen):
         memory_total = int(data.get("memory_total") or 0)
         memory_available = int(data.get("memory_available") or 0)
         total_storage = health.storage_total(self.report)
+        partial = any(not row.get("complete", True) for row in self.report)
         battery_detail = "not exposed"
         if battery:
             battery_detail = f"{battery.get('capacity', '?')}% · {battery.get('status', '?')}"
@@ -82,7 +83,8 @@ class HealthScreen(ListScreen):
             MenuItem("Throttling", data.get("throttled") or "not exposed",
                      status="available", icon="power"),
             MenuItem("Storage breakdown",
-                     f"{loot.size_text(total_storage)} · {len(self.report)} areas",
+                     f"{loot.size_text(total_storage)} · {len(self.report)} areas"
+                     + (" · partial" if partial else ""),
                      status="available", icon="logs"),
             MenuItem("Services", "cinder, network, radios", status="available",
                      icon="net"),
@@ -166,6 +168,9 @@ class HealthScreen(ListScreen):
     def _storage_lines(self) -> list[str]:
         lines = ["# storage by area", ""]
         for row in self.report:
+            if row.get("note"):
+                lines.append(f"{row['name']:<16} {row['note']}")
+                continue
             suffix = "" if row.get("complete", True) else " (partial)"
             lines.append(f"{row['name']:<16} {loot.size_text(row['bytes']):>10}"
                          f"  {row['files']} files{suffix}")

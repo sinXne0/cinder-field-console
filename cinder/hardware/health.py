@@ -67,6 +67,30 @@ def directory_bytes(path: Path, deadline: float | None = None) -> tuple[int, int
     return total, count, complete
 
 
+def _du_total(paths: list[Path], timeout: float = 2.5) -> tuple[int, bool]:
+    paths = [path for path in paths if path.exists()]
+    if not paths:
+        return 0, True
+    try:
+        result = subprocess.run(
+            ["du", "-sb", "--", *[str(path) for path in paths]],
+            capture_output=True, text=True, timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return 0, False
+    total = 0
+    found = 0
+    for line in (result.stdout or "").splitlines():
+        parts = line.split("\t", 1)
+        if len(parts) != 2:
+            continue
+        try:
+            total += int(parts[0])
+            found += 1
+        except ValueError:
+            continue
+    return total, result.returncode == 0 and found == len(paths)
+
+
 def storage_report(paths) -> list[dict]:
     data = Path(paths.data)
     ota = update.download_dir(paths)
@@ -83,21 +107,22 @@ def storage_report(paths) -> list[dict]:
         ("OTA downloads", ota),
     ]
     report = []
+    deadline = time.monotonic() + 4.0
     for name, path in rows:
-        size, files, complete = directory_bytes(path)
+        size, files, complete = directory_bytes(path, deadline=deadline)
         report.append({
             "name": name, "path": str(path), "bytes": size,
             "files": files, "complete": complete,
         })
     backups = sorted(Path("/opt").glob("cinder-backup-*"))
-    backup_bytes = 0
-    for backup in backups:
-        size, _files, _complete = directory_bytes(backup)
-        backup_bytes += size
-    report.append({
+    backup_bytes, complete = _du_total(backups)
+    row = {
         "name": "OTA backups", "path": "/opt/cinder-backup-*",
-        "bytes": backup_bytes, "files": len(backups), "complete": True,
-    })
+        "bytes": backup_bytes, "files": len(backups), "complete": complete,
+    }
+    if not complete:
+        row["note"] = f"{len(backups)} backups · size not scanned"
+    report.append(row)
     return report
 
 
