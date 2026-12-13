@@ -374,3 +374,88 @@ def test_files_screen_lists_and_deletes(tmp_path):
         assert screen.menu.items == []
     finally:
         app.shutdown()
+
+
+def test_nightrider_start_starts_gpsd_for_dongle(tmp_path, monkeypatch):
+    from cinder.app import App
+    from cinder.screens.home import HomeScreen
+    from cinder.screens.nightrider import NightriderScreen
+
+    calls = []
+
+    class FakeSession:
+        def __init__(self, paths, gps_source="auto"):
+            self.gps_source = gps_source
+            self.running = True
+            self.error = ""
+
+        def start(self):
+            return True
+
+        def stop(self):
+            self.running = False
+
+        def set_gps_source(self, source):
+            self.gps_source = source
+
+        def status(self):
+            return {"file": "", "gps_source": self.gps_source,
+                    "gps_fresh": False}
+
+    monkeypatch.setattr(wardrive, "ensure_gpsd",
+                        lambda restart=False, source="auto": (
+                            calls.append((restart, source)) or (True, "ready")))
+    monkeypatch.setattr(nightrider, "NightriderSession", FakeSession)
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.replace_root(HomeScreen(app))
+        app.settings.gps_source = "dongle"
+        screen = NightriderScreen(app)
+        app.push(screen)
+        screen._start()
+        assert calls == [(True, "dongle")]
+        assert isinstance(app.nightrider_session, FakeSession)
+        assert app.nightrider_session.gps_source == "dongle"
+    finally:
+        app.shutdown()
+
+
+def test_nightrider_start_refuses_missing_dongle(tmp_path, monkeypatch):
+    from cinder.app import App
+    from cinder.screens.home import HomeScreen
+    from cinder.screens.nightrider import NightriderScreen
+
+    monkeypatch.setattr(wardrive, "ensure_gpsd",
+                        lambda restart=False, source="auto": (
+                            False, "no USB GPS dongle found"))
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.replace_root(HomeScreen(app))
+        app.settings.gps_source = "dongle"
+        screen = NightriderScreen(app)
+        app.push(screen)
+        screen._start()
+        assert app.nightrider_session is None
+    finally:
+        app.shutdown()
+
+
+def test_nightrider_r_reconnects_selected_gps(tmp_path, monkeypatch):
+    from cinder.app import App
+    from cinder.screens.home import HomeScreen
+    from cinder.screens.nightrider import NightriderScreen
+
+    calls = []
+    monkeypatch.setattr(wardrive, "set_gps_source",
+                        lambda paths, settings, source, restart=True: (
+                            calls.append((source, restart)) or (True, "GPS ok")))
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.replace_root(HomeScreen(app))
+        app.settings.gps_source = "dongle"
+        screen = NightriderScreen(app)
+        app.push(screen)
+        assert screen.on_key(__import__("cinder.input.keys", fromlist=["KeyEvent"]).KeyEvent("r"))
+        assert calls == [("dongle", True)]
+    finally:
+        app.shutdown()

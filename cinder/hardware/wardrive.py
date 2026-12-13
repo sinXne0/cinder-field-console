@@ -379,6 +379,34 @@ def ensure_gpsd(restart: bool = False, source: str = "auto") -> tuple[bool, str]
     return False, "gpsd did not become ready on " + ", ".join(devices)
 
 
+def set_gps_source(paths, settings, source: str, restart: bool = True,
+                   save: bool = True) -> tuple[bool, str]:
+    """Apply a GPS source and start gpsd for dongle/cap/auto.
+
+    Missing hardware does not silently change the saved preference.  ``auto``
+    is allowed to fall back to phone GPS when no receiver is present.
+    """
+    value = GpsReader.normalize_source(source)
+    if value == "dongle" and not serial_gps_devices():
+        return False, "USB GPS dongle not detected; source unchanged"
+    if value == "cap" and not cap_gps_present():
+        return False, "LoRa cap GPS not detected; source unchanged"
+    suffix = ""
+    if value in ("auto", "dongle", "cap"):
+        ok, message = ensure_gpsd(restart=restart, source=value)
+        if not ok and value != "auto":
+            return False, message
+        suffix = " · gpsd ready" if ok else " · phone only"
+    settings.gps_source = value
+    if save:
+        try:
+            from ..config import save_settings
+            save_settings(paths, settings)
+        except OSError as exc:
+            return False, str(exc)
+    return True, f"GPS source: {value}{suffix}"
+
+
 # ---------------------------------------------------------------------------
 # files and WiGLE CSV
 
@@ -618,6 +646,18 @@ class WardriveRecorder:
 # WiGLE upload
 
 
+def has_observations(path: Path) -> bool:
+    """True when a WiGLE CSV contains at least one data row."""
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            for index, line in enumerate(handle):
+                if index >= 2 and line.strip():
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
     creds = load_credentials(paths)
     name = str(creds.get("name") or "").strip()
@@ -627,6 +667,9 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
     target = csv_path or latest_file(paths)
     if target is None or not target.exists():
         return False, "no wardrive CSV to upload"
+    if not has_observations(target):
+        return False, ("CSV has no observations (check GPS fix and scan "
+                       "before uploading)")
     if tool("curl") is None:
         return False, "curl is not installed"
     if job:

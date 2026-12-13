@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.64.4 — 2026-12-13
+
+### USB GPS starts with Nightrider
+
+- Starting Nightrider now starts gpsd for Auto, USB dongle and LoRa cap
+  sources. Previously the screen opened a session without bringing gpsd up,
+  so a plugged-in USB GPS could show NO FIX.
+- `g` now skips absent receivers, starts gpsd for the selected one and reports
+  what was skipped.
+- Added `r` on the Nightrider dashboard to restart gpsd on the current source
+  after plugging in a receiver. The NO FIX line points at `r`.
+- Documented the Glytch/Pager Quectel LC86 USB GPS: LC86L is 9600, LC86G is
+  115200, and gpsd autobauds USB serial devices.
+- WiGLE upload now rejects a CSV with no observation rows with a clear
+  `check GPS fix and scan` message instead of sending a header-only file.
+
 ## 0.64.3 — 2026-12-13
 
 ### Update backups are pruned automatically

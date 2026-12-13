@@ -35,10 +35,13 @@ tagged with an old position.
 Press g to cycle Auto / Phone /
 LoRa cap / USB dongle. Auto uses
 the phone while fresh, then gpsd.
-The LoRa cap uses its ttyS0 GPS;
-the USB dongle uses gpsd on its
-CH340. Use the Cinder web UI to
-start gpsd and see which is present.
+The LoRa cap uses its ttyS0 GPS.
+The USB dongle uses gpsd on its
+CH340; the Glytch/Pager LC86 mod
+is this type. Press r to restart
+gpsd on the selected source after
+plugging it in. LC86L is 9600,
+LC86G is 115200; gpsd autobauds.
 
 ## Web UI and keys
 
@@ -128,6 +131,9 @@ class NightriderScreen(Screen):
         if key == "g":
             self._cycle_gps()
             return True
+        if key == "r":
+            self._reconnect_gps()
+            return True
         if key in ("h", "?"):
             self.app.push(TextScreen(self.app, "Nightrider help", _HELP,
                                      "Field / Nightrider / Help"))
@@ -150,9 +156,14 @@ class NightriderScreen(Screen):
             self._start, confirm_label="Start")
 
     def _start(self) -> None:
+        source = getattr(self.app.settings, "gps_source", "auto")
+        if source in ("auto", "dongle", "cap"):
+            ok, message = wardrive.ensure_gpsd(restart=True, source=source)
+            if not ok and source != "auto":
+                self.app.toast(message[:64])
+                return
         self.session = nightrider.NightriderSession(
-            self.app.paths,
-            gps_source=getattr(self.app.settings, "gps_source", "auto"))
+            self.app.paths, gps_source=source)
         self._stopping = False
         if not self.session.start():
             self.app.toast(f"nightrider failed: {self.session.error}")
@@ -184,21 +195,40 @@ class NightriderScreen(Screen):
         self.app.start_job("Nightrider stop", work, timeout=20, on_done=done)
 
     def _cycle_gps(self) -> None:
-        from ..config import save_settings
         order = ("auto", "phone", "cap", "dongle")
         current = getattr(self.app.settings, "gps_source", "auto")
         try:
-            value = order[(order.index(current) + 1) % len(order)]
+            start = order.index(current)
         except ValueError:
-            value = "auto"
-        self.app.settings.gps_source = value
-        try:
-            save_settings(self.app.paths, self.app.settings)
-        except OSError:
-            pass
+            start = 0
+        skipped = []
+        value = "auto"
+        for step in range(1, len(order) + 1):
+            candidate = order[(start + step) % len(order)]
+            if candidate == "cap" and not wardrive.cap_gps_present():
+                skipped.append("cap")
+                continue
+            if candidate == "dongle" and not wardrive.serial_gps_devices():
+                skipped.append("dongle")
+                continue
+            value = candidate
+            break
+        ok, message = wardrive.set_gps_source(
+            self.app.paths, self.app.settings, value)
+        if skipped:
+            message += " · skipped " + "/".join(skipped)
         if self.session is not None:
             self.session.set_gps_source(value)
-        self.app.toast(f"GPS source: {value}")
+        self.app.toast(message[:72] if ok else message[:64])
+        self.app.invalidate()
+
+    def _reconnect_gps(self) -> None:
+        source = getattr(self.app.settings, "gps_source", "auto")
+        ok, message = wardrive.set_gps_source(
+            self.app.paths, self.app.settings, source, restart=True)
+        if self.session is not None:
+            self.session.set_gps_source(source)
+        self.app.toast(message[:72] if ok else message[:64])
         self.app.invalidate()
 
     def _qr(self) -> None:
@@ -294,7 +324,8 @@ class NightriderScreen(Screen):
                 gps_text = "STALE" + (f" · {age:.0f}s" if age is not None else "")
                 gps_colour = theme.AMBER
             else:
-                gps_text = "NO FIX · press q"
+                hint = "r reconnect" if source in ("auto", "dongle", "cap") else "q phone"
+                gps_text = "NO FIX · " + hint
                 gps_colour = theme.RED if running else theme.TEXT_FAINT
         c.text((x0, top + 17), "GPS", 7, theme.TEXT_FAINT, bold=True)
         source_label = {"auto": "auto", "phone": "phone",

@@ -143,3 +143,49 @@ def test_wardrive_file_lookup_rejects_traversal(tmp_path):
     assert wardrive.find_file(paths, str(good)) is None
     rows = wardrive.file_rows(paths)
     assert rows and rows[0]["name"] == good.name and rows[0]["size"] == 1
+
+
+def test_set_gps_source_starts_gpsd_and_saves(tmp_path, monkeypatch):
+    calls = []
+    saved = []
+    monkeypatch.setattr(wardrive, "ensure_gpsd",
+                        lambda restart=False, source="auto": (
+                            calls.append((restart, source)) or (True, "ready")))
+    monkeypatch.setattr(wardrive, "serial_gps_devices",
+                        lambda: ["/dev/ttyUSB0"])
+    monkeypatch.setattr("cinder.config.save_settings",
+                        lambda paths, settings: saved.append(settings.gps_source))
+    settings = SimpleNamespace(gps_source="auto")
+    ok, message = wardrive.set_gps_source(
+        SimpleNamespace(data=tmp_path, settings=tmp_path / "settings.json"),
+        settings, "dongle")
+    assert ok
+    assert calls == [(True, "dongle")]
+    assert settings.gps_source == "dongle"
+    assert saved == ["dongle"]
+
+
+def test_set_gps_source_rejects_missing_dongle(tmp_path, monkeypatch):
+    monkeypatch.setattr(wardrive, "serial_gps_devices", lambda: [])
+    settings = SimpleNamespace(gps_source="auto")
+    ok, message = wardrive.set_gps_source(
+        SimpleNamespace(data=tmp_path, settings=tmp_path / "settings.json"),
+        settings, "dongle")
+    assert not ok
+    assert "not detected" in message
+    assert settings.gps_source == "auto"
+
+
+def test_upload_rejects_csv_without_rows(tmp_path, monkeypatch):
+    root = wardrive.wardrive_dir(SimpleNamespace(data=tmp_path))
+    root.mkdir(parents=True)
+    target = root / "wardrive-20260101-000000.csv"
+    target.write_text(
+        "WigleWifi-1.6,appRelease=CINDER\n" + wardrive.CSV_HEADER + "\n",
+        encoding="utf-8")
+    wardrive.save_credentials(SimpleNamespace(data=tmp_path),
+                              "name", "token")
+    monkeypatch.setattr(wardrive, "tool", lambda name: "/usr/bin/curl")
+    ok, message = wardrive.upload(SimpleNamespace(data=tmp_path), target)
+    assert not ok
+    assert "no observations" in message
