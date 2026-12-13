@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.64.2 — 2026-12-13
+
+### Storage cleanup is easier to judge
+
+- Health → Prune update backups now shows how many backups are present and
+  turns amber when more than three exist.
+- The storage breakdown labels the measured total explicitly and explains that
+  unmeasured backup trees are skipped for speed.
+
 ## 0.64.1 — 2026-12-13
 
 ### Health scan stays responsive

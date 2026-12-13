@@ -51,6 +51,9 @@ class HealthScreen(ListScreen):
         memory_available = int(data.get("memory_available") or 0)
         total_storage = health.storage_total(self.report)
         partial = any(not row.get("complete", True) for row in self.report)
+        backups = next((row for row in self.report
+                        if row.get("name") == "OTA backups"), {})
+        backup_count = int(backups.get("files") or 0)
         battery_detail = "not exposed"
         if battery:
             battery_detail = f"{battery.get('capacity', '?')}% · {battery.get('status', '?')}"
@@ -90,8 +93,10 @@ class HealthScreen(ListScreen):
                      icon="net"),
             MenuItem("Clean OTA cache", "keep newest download", status="available",
                      icon="delete"),
-            MenuItem("Prune update backups", "keep newest backup",
-                     status="available", icon="delete"),
+            MenuItem("Prune update backups",
+                     f"keep newest · {backup_count} now",
+                     status=("degraded" if backup_count > 3 else "available"),
+                     icon="delete"),
             MenuItem("Purge old logs",
                      f"older than {self.app.settings.log_retention_days} days",
                      status="available", icon="delete"),
@@ -174,7 +179,12 @@ class HealthScreen(ListScreen):
             suffix = "" if row.get("complete", True) else " (partial)"
             lines.append(f"{row['name']:<16} {loot.size_text(row['bytes']):>10}"
                          f"  {row['files']} files{suffix}")
-        lines += ["", f"total            {loot.size_text(health.storage_total(self.report))}"]
+        lines += ["", f"measured total   "
+                  f"{loot.size_text(health.storage_total(self.report))}"]
+        if any(row.get("note") for row in self.report):
+            lines += ["", "# note",
+                      "Unmeasured backups are skipped for speed.",
+                      "Prune update backups to reclaim that space."]
         disk = self.snapshot.get("disk") or {}
         lines += [
             "",
