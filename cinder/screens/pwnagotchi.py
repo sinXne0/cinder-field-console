@@ -231,6 +231,9 @@ class PwnagotchiSettingsScreen(ListScreen):
                      icon="code"),
             MenuItem("Config file", str(service.config_path) if service else "-",
                      status="available", icon="logs"),
+            MenuItem("Clear Pwnagotchi loot",
+                     f"{status.get('handshakes', 0)} captures",
+                     status="available", icon="delete"),
             MenuItem("Safety / legal", "authorized use", status="available",
                      icon="help"),
         ], keep=False)

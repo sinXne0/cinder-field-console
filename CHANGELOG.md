@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.61.6 — 2026-12-13
+
+### Loot access
+
+- Added a **Loot** card to the Home carousel’s System group, so the global
+  clear action is one tap away instead of buried under Settings.
+- Fixed the Pwnagotchi Setup menu to expose **Clear Pwnagotchi loot** (the
+  handler existed but the item was missing from the list).
+- Reminder: System → Loot → `c` clears **all of `/var/lib/cinder/loot`**;
+  the web UI has the same action as **CLEAR ALL LOOT**. Both refuse while a
+  known capture is active.
+
 ## 0.61.5 — 2026-12-13
 
 ### Loot clearing

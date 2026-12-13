@@ -66,6 +66,7 @@ MODULES = [
     ("media", "Media", "media", "media", "tools"),
     # System
     ("logs", "Logs", "logs", "session", "system"),
+    ("loot", "Loot", "logs", "browse + clear", "system"),
     ("settings", "Settings", "settings", "policy", "system"),
     ("help", "Help", "help", "recovery", "system"),
 ]
@@ -507,6 +508,10 @@ class HomeScreen(Screen):
             return "policy"
         if key == "logs":
             return "session"
+        if key == "loot":
+            from ..hardware import loot as loot_hw
+            info = loot_hw.summary(self.app.paths)
+            return f"{info['files']} files"
         if key == "recon":
             scanner = getattr(self.app, "recon_scanner", None)
             if scanner is None:
@@ -741,6 +746,9 @@ def _make_screen(app, key: str):
     if key == "logs":
         from .logs import LogsScreen
         return LogsScreen(app)
+    if key == "loot":
+        from .loot import LootScreen
+        return LootScreen(app)
     if key == "system":
         from .system_screen import SystemScreen
         return SystemScreen(app)
