@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.65.1 — 2026-12-15
+
+### Stop gpsd socket activation from stealing the USB receiver
+
+- `gpsd.socket` is enabled on this image with `DEVICES=/dev/ttyS0` at 115200.
+  Probing gpsd could socket-activate it on the LoRa cap even when a USB GPS was
+  selected.
+- `_gpsd_connect()` now refuses to probe when no gpsd process exists, and
+  `gpsd_running()` checks `/proc` before connecting.
+- `ensure_gpsd()` reads the running gpsd command line, detects a mismatch with
+  the requested receiver, stops `gpsd.socket`/`gpsd.service`, and restarts a
+  raw gpsd on the selected USB or cap device.
+- The hotplug watcher now reliably starts the Quectel LC86 when it appears.
+
 ## 0.65.0 — 2026-12-15
 
 ### Mission Control, GPS diagnostics, adapters, upload queue and session summary

@@ -201,6 +201,8 @@ def test_ensure_gpsd_routes_selected_receiver(monkeypatch):
             FakePopen.calls.append(argv)
 
     monkeypatch.setattr(wardrive.subprocess, "Popen", FakePopen)
+    monkeypatch.setattr(wardrive.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(wardrive, "_gpsd_pids", lambda: [])
 
     def run(source, expected):
         FakePopen.calls.clear()

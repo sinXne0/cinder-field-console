@@ -220,6 +220,7 @@ def test_gps_diagnostics_parses_sky_and_antenna(monkeypatch):
 
 def test_gpsd_connect_prefers_tcp(monkeypatch):
     sentinel = object()
+    monkeypatch.setattr(wardrive, "_gpsd_pids", lambda: [123])
     monkeypatch.setattr(wardrive.socket, "create_connection",
                         lambda address, timeout=0: sentinel)
     assert wardrive._gpsd_connect() is sentinel

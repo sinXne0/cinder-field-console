@@ -65,6 +65,32 @@ class GpsFix:
             self.ts = time.time()
 
 
+def _gpsd_pids() -> list[int]:
+    pids: list[int] = []
+    for comm in sorted(Path("/proc").glob("[0-9]*/comm")):
+        try:
+            if comm.read_text().strip() == "gpsd":
+                pids.append(int(comm.parent.name))
+        except (OSError, ValueError):
+            continue
+    return pids
+
+
+def gpsd_device_paths() -> list[str]:
+    """Devices currently named on the gpsd command line."""
+    found: list[str] = []
+    for pid in _gpsd_pids():
+        try:
+            raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+        except OSError:
+            continue
+        for arg in raw.split(b"\0"):
+            text = arg.decode("utf-8", "replace").strip()
+            if text.startswith("/dev/"):
+                found.append(text)
+    return found
+
+
 def _gpsd_connect(timeout: float = 0.4):
     """Connect to gpsd over localhost TCP, then the Unix socket.
 
@@ -72,7 +98,13 @@ def _gpsd_connect(timeout: float = 0.4):
     ``?WATCH`` with ``{"class":"ERROR"}`` even though TCP 2947 works.  TCP is
     therefore tried first; the Unix socket remains the fallback for builds
     where TCP is disabled.
+
+    Do not probe when no gpsd process exists: on this image gpsd.socket is
+    enabled and would socket-activate gpsd on /dev/ttyS0 (the LoRa cap), which
+    steals the receiver selection from a plugged-in USB GPS.
     """
+    if not _gpsd_pids():
+        return None
     try:
         return socket.create_connection(GPSD_TCP, timeout=timeout)
     except OSError:
@@ -483,6 +515,8 @@ def cap_gps_present() -> bool:
 
 
 def gpsd_running() -> bool:
+    if not _gpsd_pids():
+        return False
     sock = _gpsd_connect(0.3)
     if sock is None:
         return False
@@ -523,9 +557,16 @@ def ensure_gpsd(restart: bool = False, source: str = "auto") -> tuple[bool, str]
     """
     devices = gps_devices_for(source)
     cap_device = cap_gps_device()
-    if gpsd_running():
-        if not (restart and devices):
-            return True, "gpsd is running"
+    running = gpsd_running()
+    current_devices = gpsd_device_paths() if running else []
+    mismatch = bool(devices and current_devices
+                    and sorted(current_devices) != sorted(devices))
+    if running and not (restart and devices) and not mismatch:
+        return True, "gpsd is running"
+    if running or _gpsd_pids() or devices:
+        # Always stop systemd's cap-oriented socket before starting our own
+        # receiver selection.  Otherwise socket activation can start gpsd on
+        # /dev/ttyS0 while a USB receiver is present.
         for command in (["systemctl", "stop", "gpsd.socket", "gpsd.service"],
                         ["pkill", "-x", "gpsd"]):
             try:
@@ -535,10 +576,10 @@ def ensure_gpsd(restart: bool = False, source: str = "auto") -> tuple[bool, str]
             except (OSError, subprocess.SubprocessError):
                 pass
         for _ in range(30):
-            if not gpsd_running():
+            if not _gpsd_pids():
                 break
             time.sleep(0.1)
-        if gpsd_running():
+        if _gpsd_pids():
             return False, "gpsd is still running; stop it manually"
         for path in GPSD_SOCKETS:
             try:
