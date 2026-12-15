@@ -1,0 +1,174 @@
+"""Persistent retry queue for WiGLE + WDGWars uploads.
+
+Wardriving usually happens away from Wi-Fi.  A failed upload stays in this
+local queue and is retried when network access returns; each service is
+tracked independently so a later retry does not resend a file to the service
+that already accepted it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import threading
+import time
+from pathlib import Path
+
+from . import wardrive
+
+QUEUE_NAME = "upload-queue.json"
+
+
+def queue_path(paths) -> Path:
+    return wardrive.wardrive_dir(paths) / QUEUE_NAME
+
+
+def load(paths) -> list[dict]:
+    try:
+        raw = json.loads(queue_path(paths).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    rows = raw.get("items") if isinstance(raw, dict) else raw
+    if not isinstance(rows, list):
+        return []
+    return [dict(row) for row in rows
+            if isinstance(row, dict) and row.get("file")]
+
+
+def save(paths, items: list[dict]) -> None:
+    target = queue_path(paths)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"schema": 1, "items": items}, indent=2) + "\n",
+                       encoding="utf-8")
+        os.replace(tmp, target)
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
+def enqueue(paths, file_name: str) -> dict | None:
+    name = str(file_name or "").strip()
+    if not name:
+        return None
+    items = load(paths)
+    for item in items:
+        if item.get("file") == name:
+            return item
+    item = {
+        "file": name, "added": time.time(), "attempts": 0,
+        "wigle_ok": False, "wdg_ok": False,
+        "wigle_msg": "", "wdg_msg": "", "last_ts": 0.0,
+    }
+    items.append(item)
+    save(paths, items)
+    return item
+
+
+def remove(paths, file_name: str) -> bool:
+    items = load(paths)
+    kept = [item for item in items if item.get("file") != file_name]
+    if len(kept) == len(items):
+        return False
+    save(paths, kept)
+    return True
+
+
+def pending_count(paths) -> int:
+    return len(load(paths))
+
+
+def online(timeout: float = 2.0) -> bool:
+    for host in ("api.wigle.net", "wdgwars.pl"):
+        try:
+            with socket.create_connection((host, 443), timeout=timeout):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def process_item(paths, item: dict, job=None,
+                 force: bool = True) -> tuple[str, bool, str]:
+    if not force:
+        attempts = int(item.get("attempts") or 0)
+        last = float(item.get("last_ts") or 0.0)
+        wait = min(300.0, 30.0 * max(1, attempts))
+        if attempts and time.time() - last < wait:
+            return "pending", False, "waiting for retry backoff"
+    target = wardrive.find_file(paths, str(item.get("file") or ""))
+    if target is None:
+        return "missing", False, "file no longer exists"
+    if not wardrive.has_observations(target):
+        return "empty", False, "CSV has no observations"
+    all_ok = True
+    if not item.get("wigle_ok"):
+        ok, message = wardrive.upload(paths, target, job)
+        item["wigle_ok"] = bool(ok)
+        item["wigle_msg"] = str(message)[:180]
+        if not ok:
+            all_ok = False
+    if not item.get("wdg_ok"):
+        ok, message = wardrive.upload_wdgwars(paths, target, job)
+        if not ok and "needs a CSV with Wi-Fi rows" in str(message):
+            item["wdg_ok"] = True
+            item["wdg_skip"] = True
+            item["wdg_msg"] = str(message)[:180]
+        else:
+            item["wdg_ok"] = bool(ok)
+            item["wdg_msg"] = str(message)[:180]
+            if not ok:
+                all_ok = False
+    item["attempts"] = int(item.get("attempts") or 0) + 1
+    item["last_ts"] = time.time()
+    summary = (f"WiGLE {'OK' if item.get('wigle_ok') else 'FAIL'} · "
+               f"WDGWars {'OK' if item.get('wdg_ok') else 'FAIL'}")
+    return ("done" if all_ok else "pending"), all_ok, summary
+
+
+def process_pending(paths, job=None, log=None, log_results: bool = False,
+                    force: bool = True) -> list[dict]:
+    items = load(paths)
+    remaining: list[dict] = []
+    results: list[dict] = []
+    for item in items:
+        state, ok, message = process_item(paths, item, job, force=force)
+        item["state"] = state
+        item["summary"] = message
+        results.append(dict(item))
+        if state == "pending":
+            remaining.append(item)
+        elif log is not None and (log_results or state in ("missing", "empty")):
+            log.event("nightrider", "upload", file=item.get("file", ""),
+                      ok=ok, detail=message[:160])
+    if items:
+        save(paths, remaining)
+    return results
+
+
+def worker_loop(paths, log=None, stop_event: threading.Event | None = None,
+                interval: float = 30.0) -> None:
+    stop = stop_event or threading.Event()
+    while not stop.wait(interval):
+        try:
+            if not load(paths):
+                continue
+            if not online():
+                continue
+            process_pending(paths, log=log, log_results=True, force=False)
+        except Exception:
+            continue
+
+
+def start_worker(paths, log=None, stop_event: threading.Event | None = None):
+    stop = stop_event or threading.Event()
+    thread = threading.Thread(
+        target=worker_loop, args=(paths, log, stop), name="cinder-upload-queue",
+        daemon=True)
+    thread.start()
+    return stop, thread

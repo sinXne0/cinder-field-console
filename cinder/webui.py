@@ -529,6 +529,10 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(200, ui.status())
         if path == "/api/nightrider":
             return self._json(200, ui.nightrider_status())
+        if path == "/api/mission":
+            return self._json(200, ui.mission_status())
+        if path == "/api/upload-queue":
+            return self._json(200, ui.upload_queue_status())
         return self._send(404, "not found\n", "text/plain; charset=utf-8")
 
     def do_POST(self):  # noqa: N802
@@ -547,7 +551,8 @@ class WebHandler(BaseHTTPRequestHandler):
         content_type = self.headers.get("Content-Type", "")
         if path in ("/api/login", "/api/key", "/api/terminal/input",
                     "/api/nightrider/keys", "/api/nightrider/gps",
-                    "/api/nightrider/delete", "/api/loot/clear") and                 "application/json" not in content_type.lower():
+                    "/api/nightrider/delete", "/api/loot/clear",
+                    "/api/upload-queue/remove") and                 "application/json" not in content_type.lower():
             self._discard(length)
             return self._json(415, {"ok": False, "error": "json content-type required"})
         if path == "/api/subghz/upload" and                 "application/octet-stream" not in content_type.lower():
@@ -635,6 +640,24 @@ class WebHandler(BaseHTTPRequestHandler):
             self._discard(length)
             ok, message = self.server.ui.start_nightrider_gpsd()
             return self._json(200 if ok else 400,
+                              {"ok": ok, "message": message})
+        if path == "/api/upload-queue/retry":
+            self._discard(length)
+            ok, message = self.server.ui.retry_upload_queue()
+            return self._json(200 if ok else 409,
+                              {"ok": ok, "message": message})
+        if path == "/api/upload-queue/remove":
+            if length <= 0 or length > MAX_BODY:
+                self.close_connection = True
+                return self._json(400, {"ok": False, "error": "bad body"})
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("body must be an object")
+            except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                return self._json(400, {"ok": False, "error": str(exc)})
+            ok, message = self.server.ui.remove_upload_queue(payload.get("file"))
+            return self._json(200 if ok else 404,
                               {"ok": ok, "message": message})
         # Drain the body on routes that do not consume it so the HTTP/1.1
         # connection stays in sync.
@@ -868,6 +891,10 @@ class VirtualWebUI:
         self._nr_lock = threading.Lock()
         self._nr_upload = {"running": False, "ok": None, "message": "",
                            "at": 0.0}
+        self._mission_gps = None
+        self._mission_gps_lock = threading.Lock()
+        self._mission_adapters: list[dict] = []
+        self._mission_adapters_at = 0.0
 
     # -- authentication --------------------------------------------------
     @property
@@ -1068,6 +1095,124 @@ class VirtualWebUI:
             "upload": upload,
         }
 
+    def _mission_reader(self):
+        from .hardware import wardrive
+        source = wardrive.GpsReader.normalize_source(
+            getattr(self.app.settings, "gps_source", "auto"))
+        with self._mission_gps_lock:
+            if self._mission_gps is None or self._mission_gps.source != source:
+                if self._mission_gps is not None:
+                    self._mission_gps.stop_diagnostics()
+                self._mission_gps = wardrive.GpsReader(source=source)
+                self._mission_gps.start_diagnostics()
+            return self._mission_gps
+
+    def mission_status(self) -> dict:
+        from .hardware import (health, power, radio, system, upload_queue,
+                               wardrive)
+        from .version import __version__
+        reader = self._mission_reader()
+        diag = reader.diagnostics()
+        source = getattr(self.app.settings, "gps_source", "auto")
+        devices = wardrive.serial_gps_details()
+        now = time.monotonic()
+        if now - self._mission_adapters_at >= 5.0:
+            try:
+                self._mission_adapters = radio.interface_rows()
+            except Exception:
+                self._mission_adapters = []
+            self._mission_adapters_at = now
+        session = getattr(self.app, "nightrider_session", None)
+        live = {}
+        if session is not None:
+            try:
+                live = session.status()
+            except Exception:
+                live = {}
+        scanner = getattr(self.app, "recon_scanner", None)
+        pwn = getattr(self.app, "pwnagotchi", None)
+        handshakes = 0
+        if pwn is not None and getattr(pwn, "running", False):
+            try:
+                handshakes = len(pwn.handshake_files())
+            except Exception:
+                handshakes = 0
+        queue = upload_queue.load(self.paths)
+        battery = next((b for b in power.batteries() if b.present), None)
+        last_upload = ""
+        try:
+            for item in self.app.activity.recent(20):
+                if item.kind in ("nightrider", "wardrive") and item.message == "upload":
+                    last_upload = item.detail
+                    break
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "version": __version__,
+            "at": time.time(),
+            "gps": {
+                "source": source,
+                "diagnostics": diag,
+                "devices": devices,
+                "fix": int(diag.get("mode") or 0) >= 2 and diag.get("lat") is not None,
+                "antenna_label": wardrive.antenna_label(
+                    str(diag.get("antenna") or "")),
+                "gpsd_uptime": wardrive.gpsd_uptime_seconds(),
+                "gpsd": wardrive.gpsd_running(),
+            },
+            "adapters": self._mission_adapters,
+            "nightrider": {
+                "running": bool(session is not None and session.running),
+                "rows": int(live.get("rows") or 0),
+                "wifi": int(live.get("wifi") or 0),
+                "ble": int(live.get("ble") or 0),
+                "file": live.get("file", ""),
+                "waiting_for_fix": bool(live.get("waiting_for_fix", False)),
+            },
+            "recon": {
+                "running": bool(scanner is not None and getattr(scanner, "running", False)),
+                "mode": getattr(scanner, "mode", "") if scanner is not None else "",
+            },
+            "pwnagotchi": {
+                "running": bool(pwn is not None and getattr(pwn, "running", False)),
+                "handshakes": handshakes,
+            },
+            "upload_queue": queue,
+            "online": upload_queue.online(timeout=0.8),
+            "last_upload": last_upload,
+            "health": {
+                "temp_c": system.temperature_c(),
+                "battery": battery.capacity if battery is not None else None,
+                "battery_status": battery.status if battery is not None else "",
+                "disk": health.disk_usage(),
+            },
+        }
+
+    def upload_queue_status(self) -> dict:
+        from .hardware import upload_queue
+        return {"ok": True, "online": upload_queue.online(timeout=1.0),
+                "items": upload_queue.load(self.paths)}
+
+    def retry_upload_queue(self) -> tuple[bool, str]:
+        from .hardware import upload_queue
+        if not upload_queue.load(self.paths):
+            return False, "upload queue is empty"
+        if not upload_queue.online():
+            return False, "no internet connection"
+        threading.Thread(
+            target=lambda: upload_queue.process_pending(
+                self.paths, log=self.app.log, log_results=True),
+            name="cinder-web-retry-queue", daemon=True).start()
+        return True, "upload retry started"
+
+    def remove_upload_queue(self, file_name) -> tuple[bool, str]:
+        from .hardware import upload_queue
+        name = str(file_name or "").strip()
+        if not name or not upload_queue.remove(self.paths, name):
+            return False, "queued file not found"
+        return True, f"removed {name} from queue"
+
     def save_nightrider_keys(self, payload: dict) -> tuple[bool, str]:
         from .hardware import wardrive
         name = str(payload.get("name") or "").strip()
@@ -1151,10 +1296,14 @@ class VirtualWebUI:
                                "file": target.name, "at": time.time()}
 
         def work():
+            from .hardware import upload_queue
             try:
                 ok, message = wardrive.upload_both(self.paths, target)
             except Exception as exc:  # a broken network must not kill the UI
                 ok, message = False, str(exc)
+            if not ok and target is not None and wardrive.has_observations(target):
+                upload_queue.enqueue(self.paths, target.name)
+                message = str(message) + "\nQueued for retry when online."
             with self._nr_lock:
                 self._nr_upload = {"running": False, "ok": bool(ok),
                                    "message": str(message),
@@ -1182,6 +1331,12 @@ class VirtualWebUI:
 
     def stop(self) -> None:
         self.running = False
+        if self._mission_gps is not None:
+            try:
+                self._mission_gps.stop_diagnostics()
+            except Exception:
+                pass
+            self._mission_gps = None
         self.stop_terminal()
         self._detach()
         self.keys.close()
@@ -1737,6 +1892,20 @@ main{
     </div>
   </section>
   <aside class="side">
+    <section class="panel">
+      <h2>Mission Control</h2>
+      <p class="note" id="mcSummary">checking&hellip;</p>
+      <p class="note" id="mcGps"></p>
+      <p class="note" id="mcAdapters"></p>
+      <p class="note" id="mcQueue"></p>
+      <p class="note" id="mcHealth"></p>
+      <div class="row">
+        <button class="act" id="mcGpsRestart" type="button">RESTART GPS</button>
+        <button class="act" id="mcQueueRetry" type="button">RETRY UPLOADS</button>
+        <button class="act" id="mcRefresh" type="button">REFRESH</button>
+      </div>
+      <p class="note" id="mcResult"></p>
+    </section>
     <section class="panel">
       <h2>Keys</h2>
       <p class="legend">Click the virtual keypad or type on your computer.
@@ -2588,11 +2757,112 @@ if (document.getElementById('nrGpsStart')) {
   document.getElementById('nrGpsStart').addEventListener('click', nrGpsStart);
 }
 
+const mcSummary = document.getElementById('mcSummary');
+const mcGps = document.getElementById('mcGps');
+const mcAdapters = document.getElementById('mcAdapters');
+const mcQueue = document.getElementById('mcQueue');
+const mcHealth = document.getElementById('mcHealth');
+const mcResult = document.getElementById('mcResult');
+
+async function mcRefresh(){
+  try {
+    const response = await fetch('/api/mission', {cache:'no-store',
+      credentials:'same-origin'});
+    if (response.status === 401) { showLock('Session expired. Sign in again.'); return; }
+    if (!response.ok) return;
+    const data = await response.json();
+    const gps = data.gps || {};
+    const diag = gps.diagnostics || {};
+    const devices = gps.devices || [];
+    const dev = devices[0] || {};
+    const nr = data.nightrider || {};
+    const recon = data.recon || {};
+    const pwn = data.pwnagotchi || {};
+    const health = data.health || {};
+    const queue = data.upload_queue || [];
+    if (mcSummary) {
+      const bits = [
+        gps.fix ? 'GPS LOCK' : (devices.length ? 'GPS SEARCH' : 'NO GPS'),
+        nr.running ? ('Nightrider ' + (nr.rows || 0) + ' rows') : 'Nightrider idle',
+        recon.running ? 'Recon on' : 'Recon off',
+        pwn.running ? 'Pwnagotchi armed' : 'Pwnagotchi off',
+      ];
+      mcSummary.textContent = bits.join(' · ');
+    }
+    if (mcGps) {
+      let line = 'Source ' + (gps.source || 'auto') + ' · ';
+      if (devices.length) {
+        line += (dev.device || 'USB') + ' ' +
+          (diag.driver || dev.by_id || '') + ' · ';
+      }
+      line += (diag.satellites || 0) + ' SAT · ' +
+        (gps.antenna_label || 'antenna ?');
+      if (gps.fix && diag.lat != null) {
+        line += ' · ' + Number(diag.lat).toFixed(5) + ', ' +
+          Number(diag.lon).toFixed(5);
+      } else if (devices.length) {
+        line += ' · searching ' + (gps.gpsd_uptime || 0) + 's';
+      }
+      mcGps.textContent = line;
+    }
+    if (mcAdapters) {
+      const rows = data.adapters || [];
+      const parts = rows.map(row => (row.name || '?') + ' ' +
+        (row.type || '') + (row.monitor ? ' monitor' : '') +
+        (row.default ? ' default' : ''));
+      mcAdapters.textContent = 'Adapters: ' + (parts.join(' · ') || 'none');
+    }
+    if (mcQueue) {
+      if (queue.length) {
+        mcQueue.textContent = 'Upload queue: ' + queue.length + ' waiting' +
+          (data.online ? ' (online)' : ' (offline)');
+      } else {
+        mcQueue.textContent = 'Upload queue: empty' +
+          (data.last_upload ? ' · last ' + data.last_upload : '');
+      }
+    }
+    if (mcHealth) {
+      const disk = health.disk || {};
+      mcHealth.textContent = 'Health: ' +
+        (health.temp_c != null ? health.temp_c.toFixed(0) + 'C' : 'temp ?') +
+        ' · ' + (health.battery != null ? health.battery + '%' : 'batt ?') +
+        ' · ' + Math.round((disk.free || 0) / 1073741824) + 'GB free';
+    }
+  } catch (_) {}
+}
+
+async function mcAction(path, label){
+  try {
+    const response = await fetch(path, {method:'POST', credentials:'same-origin',
+      headers:{'Content-Type':'application/json'}, body:'{}'});
+    const data = await response.json();
+    if (mcResult) mcResult.textContent =
+      (data.ok ? '' : 'error: ') + (data.message || label);
+  } catch (e) {
+    if (mcResult) mcResult.textContent = 'request failed';
+  }
+  mcRefresh();
+}
+
+if (document.getElementById('mcGpsRestart')) {
+  document.getElementById('mcGpsRestart').addEventListener('click',
+    () => mcAction('/api/nightrider/gps/start', 'gps'));
+}
+if (document.getElementById('mcQueueRetry')) {
+  document.getElementById('mcQueueRetry').addEventListener('click',
+    () => mcAction('/api/upload-queue/retry', 'queue'));
+}
+if (document.getElementById('mcRefresh')) {
+  document.getElementById('mcRefresh').addEventListener('click', mcRefresh);
+}
+
 function boot(){
   renderKeys();
   poll();
   nrRefresh();
+  mcRefresh();
   setInterval(nrRefresh, 3000);
+  setInterval(mcRefresh, 4000);
 }
 
 function setLayer(name){

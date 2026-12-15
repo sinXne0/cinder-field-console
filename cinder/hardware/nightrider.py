@@ -9,6 +9,8 @@ a QR code, and appends WiGLE CSV rows as observations arrive.
 from __future__ import annotations
 
 import csv
+import json
+import math
 import os
 import threading
 import time
@@ -226,12 +228,15 @@ class NightriderRecorder:
         self.file: Path | None = None
         self.last_fix = None
         self.error = ""
+        self._wait_for_fix = False
 
     @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def start(self) -> None:
+    def _create_file(self) -> None:
+        if self.file is not None:
+            return
         root = wardrive.wardrive_dir(self.paths)
         root.mkdir(parents=True, exist_ok=True)
         stamp = _stamp_name()
@@ -241,6 +246,12 @@ class NightriderRecorder:
             ",model=CardputerZero,release=Kali,device=cinder,display=320x170,"
             "board=CM0,brand=M5Stack,star=Sol,body=3,subBody=0\n" +
             wardrive.CSV_HEADER + "\n", encoding="utf-8")
+
+    def start(self, wait_for_fix: bool = False) -> None:
+        self._wait_for_fix = bool(wait_for_fix)
+        self.file = None
+        if not self._wait_for_fix:
+            self._create_file()
         self._stop.clear()
         self._thread = threading.Thread(target=self._loop,
                                         name="cinder-nightrider",
@@ -254,7 +265,19 @@ class NightriderRecorder:
             self._thread = None
 
     def _loop(self) -> None:
-        assert self.file is not None
+        if self.file is None:
+            while not self._stop.wait(1.0):
+                fix = self.gps.fix()
+                self.error = self.gps.last_error if fix is None else ""
+                for ap in self.wifi_source.snapshot():
+                    self._observe_wifi(ap)
+                for device in self.ble_source.snapshot():
+                    self._observe_ble(device)
+                if fix is not None:
+                    self._create_file()
+                    break
+            if self.file is None:
+                return
         with self.file.open("a", encoding="utf-8", newline="") as handle:
             writer = csv.writer(handle, lineterminator="\n")
             while not self._stop.wait(2.0):
@@ -404,12 +427,136 @@ class NightriderRecorder:
         }
 
 
+def _haversine_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    rad = math.radians
+    dlat = rad(lat2 - lat1)
+    dlon = rad(lon2 - lon1)
+    a = (math.sin(dlat / 2) ** 2
+         + math.cos(rad(lat1)) * math.cos(rad(lat2))
+         * math.sin(dlon / 2) ** 2)
+    return 6371000.0 * 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def summarize_file(path: Path | None, duration: float = 0.0,
+                   stats: dict | None = None, source: str = "auto",
+                   started_at: float | None = None,
+                   stopped_at: float | None = None) -> dict:
+    stats = stats or {}
+    summary = {
+        "file": path.name if path is not None else "",
+        "duration_seconds": round(max(0.0, float(duration)), 1),
+        "started_at": started_at or 0.0,
+        "stopped_at": stopped_at or time.time(),
+        "source": source,
+        "rows": 0, "wifi_rows": 0, "ble_rows": 0,
+        "unique_macs": 0, "fix_rows": 0,
+        "accuracy_avg": None, "distance_m": 0.0,
+        "first_lat": None, "first_lon": None,
+        "last_lat": None, "last_lon": None,
+        "wifi": int(stats.get("wifi") or 0),
+        "ble": int(stats.get("ble") or 0),
+        "open": int(stats.get("open") or 0),
+    }
+    if path is None or not path.is_file():
+        return summary
+    macs = set()
+    accuracies = []
+    previous = None
+    distance = 0.0
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as handle:
+            handle.readline()
+            handle.readline()
+            reader = csv.reader(handle)
+            for row in reader:
+                if len(row) < 14:
+                    continue
+                mac = row[0].strip().lower()
+                if mac:
+                    macs.add(mac)
+                summary["rows"] += 1
+                kind = row[13].strip().upper()
+                if kind == "BLE":
+                    summary["ble_rows"] += 1
+                else:
+                    summary["wifi_rows"] += 1
+                try:
+                    lat = float(row[7])
+                    lon = float(row[8])
+                except (TypeError, ValueError):
+                    continue
+                if abs(lat) > 90 or abs(lon) > 180 or (lat == 0 and lon == 0):
+                    continue
+                summary["fix_rows"] += 1
+                if summary["first_lat"] is None:
+                    summary["first_lat"], summary["first_lon"] = lat, lon
+                summary["last_lat"], summary["last_lon"] = lat, lon
+                try:
+                    acc = float(row[10])
+                    if acc > 0:
+                        accuracies.append(acc)
+                except (TypeError, ValueError):
+                    pass
+                if previous is not None:
+                    step = _haversine_m(previous[0], previous[1], lat, lon)
+                    if step >= 0.5:
+                        distance += step
+                previous = (lat, lon)
+    except OSError:
+        return summary
+    summary["unique_macs"] = len(macs)
+    if accuracies:
+        summary["accuracy_avg"] = round(sum(accuracies) / len(accuracies), 2)
+    summary["distance_m"] = round(distance, 1)
+    return summary
+
+
+def save_summary(path: Path | None, summary: dict) -> Path | None:
+    if path is None:
+        return None
+    target = path.with_suffix(".summary.json")
+    try:
+        target.write_text(json.dumps(summary, indent=2) + "\n",
+                          encoding="utf-8")
+        return target
+    except OSError:
+        return None
+
+
+def summary_lines(summary: dict, queued: bool = False) -> list[str]:
+    def ago(value) -> str:
+        return f"{value:.1f}" if isinstance(value, float) else "?"
+
+    lines = [
+        "# Wardrive summary",
+        f"file       {summary.get('file') or '(none)'}",
+        f"duration   {ago(float(summary.get('duration_seconds') or 0))} s",
+        f"source     {summary.get('source', '?')}",
+        "",
+        f"rows       {summary.get('rows', 0)}",
+        f"wifi rows  {summary.get('wifi_rows', 0)}",
+        f"ble rows   {summary.get('ble_rows', 0)}",
+        f"unique MAC {summary.get('unique_macs', 0)}",
+        f"fix rows   {summary.get('fix_rows', 0)}",
+        f"distance   {float(summary.get('distance_m') or 0) / 1000:.2f} km",
+    ]
+    if summary.get("accuracy_avg") is not None:
+        lines.append(f"avg acc    {summary['accuracy_avg']:.1f} m")
+    if summary.get("last_lat") is not None:
+        lines += ["", "# last position",
+                  f"{summary['last_lat']:.6f}, {summary['last_lon']:.6f}"]
+    lines += ["", "upload     " + ("queued for retry" if queued else
+                                    "not queued")]
+    return lines
+
+
 class NightriderSession:
     """Owns Wi-Fi, BLE, GPS and the phone-facing web UI for one drive."""
 
     def __init__(self, paths, wifi_iface: str | None = None,
-                 gps_source: str = "auto"):
+                 gps_source: str = "auto", wait_for_fix: bool = False):
         self.paths = paths
+        self.wait_for_fix = bool(wait_for_fix)
         self.gps = wardrive.GpsReader(max_age=30.0, source=gps_source)
         self.wifi = WifiSource(wifi_iface)
         self.ble = BleSource()
@@ -434,7 +581,7 @@ class NightriderSession:
             self.error = self.web.error
         self.wifi.start()
         self.ble.start()
-        self.recorder.start()
+        self.recorder.start(wait_for_fix=self.wait_for_fix)
         return self.recorder.running
 
     def stop(self) -> None:
@@ -462,6 +609,8 @@ class NightriderSession:
             "ble_error": self.ble.error,
             "web": web,
             "gps_source": self.gps.source,
+            "waiting_for_fix": bool(self.wait_for_fix and self.recorder.running
+                                    and self.recorder.file is None),
             "dongle": wardrive.gps_dongle_status(),
             "error": self.error or base.get("error", ""),
             "running": self.recorder.running,

@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.64.9+ over the air) · SHA-256
+> (updates to 0.65.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -128,6 +128,17 @@ updates run while Cinder is idle.
 - **System → Loot** browses the local loot tree, previews text/hex, deletes
   files with confirmation and shows the on-device path. The web UI can export
   the whole tree as a ZIP. See [docs/loot.md](docs/loot.md).
+- **Mission Control** (Field) shows GPS, receiver identity, Wi-Fi adapters,
+  Nightrider, Recon, Pwnagotchi, upload queue and battery/temperature/disk in
+  one live screen. **Adapters** lists Wi-Fi, Bluetooth and USB serial receivers
+  with prepare-monitor and restore-managed actions.
+- **GPS diagnostics** shows receiver model/baud, fix state, satellite and
+  constellation counts, antenna mode, search timer, position and an NMEA view.
+  gpsd auto-starts when USB/cap GPS appears, USB receivers prefer stable
+  by-id/by-path identity, and **Wardrive start on fix** avoids empty CSVs.
+- Failed wardrive uploads with rows enter a persistent **upload queue** and
+  retry WiGLE and WDGWars independently when internet returns. Stopping a
+  session shows a summary and saves a `.summary.json` beside the CSV.
 - **Command palette** on `Ctrl+K` / `F2` (or `s` / `/` on Home) searches
   modules, actions, loot files, session logs and wardrive CSVs and opens them
   directly. The terminal keeps its own Ctrl+K binding.
@@ -135,6 +146,8 @@ updates run while Cinder is idle.
   and storage events with an unread badge on Home.
 - **System → Health & storage** shows temperature, battery, memory, disk,
   service state, per-area storage usage and safe cleanup actions.
+- The **web UI** includes a live Mission Control panel with GPS/adapters/queue
+  status, one-click **Restart GPS** and **Retry uploads**.
 - Over-the-air updates from a self-hosted release feed, with free-space
   preflight, staged extraction, install verification and automatic rollback
   (see below).
@@ -377,7 +390,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.64.9+ over the air) |
+| Cinder | 0.42.3 (updates to 0.65.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -446,7 +459,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.64.9 or newer).
+   **System → Updates** to apply the latest OTA (0.65.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open

@@ -40,12 +40,14 @@ TITLES = {
     "system": "System",
     "app": "App",
     "webui": "Web UI",
+    "gps": "GPS",
     "health": "Health",
 }
 
 # Messages that are worth surfacing.  Filter/refresh noise stays in the log.
 NOTIFY_MESSAGES = {
-    "upload", "uploaded", "started", "stopped", "start", "stop", "finish",
+    "upload", "uploaded", "started", "reconnected", "stopped", "start",
+    "stop", "finish",
     "exit", "apply", "rollback", "check", "clean", "cleaned", "prune",
     "pruned", "purge", "purged", "error", "fail", "failed", "start_failed",
     "launch_failed", "capture", "handshake", "import", "export", "delete",

@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.65.0 — 2026-12-15
+
+### Mission Control, GPS diagnostics, adapters, upload queue and session summary
+
+- **Mission Control** — new Field card and command-palette action with GPS,
+  receiver, Wi-Fi adapter, Nightrider, Recon, Pwnagotchi, upload queue and
+  health summary.
+- **GPS diagnostics** — receiver model/baud/device, fix/search timer, satellite
+  and constellation counts, antenna mode (`OPEN` = internal patch `INT ANT`,
+  `OK` = `EXT ANT`, `SHORT` = `ANT SHORT`), position/speed, settings and a
+  read-only NMEA view. `r` restarts gpsd, `g` cycles source, `n` opens NMEA.
+- **Auto-start gpsd** — background hotplug watcher starts/rebinds gpsd when a
+  USB or cap GPS appears. Toggle in Settings.
+- **Stable USB GPS identity** — serial receiver ranking prefers CH340/Quectel
+  and diagnostics show by-id/by-path aliases.
+- **Start on fix** — Nightrider/Pet sessions wait for a fresh GPS fix before
+  creating the CSV, avoiding header-only files. Toggle in Settings; status
+  shows `waiting for fix`.
+- **Offline upload queue** — failed uploads with observations are queued in
+  `wardrive/upload-queue.json`. WiGLE and WDGWars are retried independently
+  with backoff when internet returns. New Nightrider `l` queue screen and web
+  UI retry controls.
+- **Wardrive summary** — stopping Nightrider writes `<csv>.summary.json` and
+  shows duration, rows, Wi-Fi/BLE counts, unique MACs, fix rows, distance,
+  average accuracy and last position.
+- **Adapter Manager** — new Tools card listing Wi-Fi interfaces, Bluetooth
+  adapter and USB serial receivers, with prepare-monitor and restore-managed
+  actions.
+- **Web UI 2.0** — live Mission Control panel with GPS/adapters/queue/health,
+  Restart GPS and Retry Uploads buttons, plus `/api/mission`,
+  `/api/upload-queue`, `/api/upload-queue/retry` and
+  `/api/upload-queue/remove`.
+
 ## 0.64.9 — 2026-12-13
 
 ### GPS reads survive the 1 Hz sentence gap

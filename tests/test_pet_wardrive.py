@@ -76,7 +76,7 @@ def test_start_uses_selected_dongle_and_gpsd(tmp_path, monkeypatch):
 
     created = {}
 
-    def fake_session(paths, gps_source="auto"):
+    def fake_session(paths, gps_source="auto", wait_for_fix=False):
         created["session"] = _FakeSession(paths, gps_source)
         return created["session"]
 
@@ -97,8 +97,8 @@ def test_auto_starts_with_phone_when_no_receiver(tmp_path, monkeypatch):
     monkeypatch.setattr(wardrive, "ensure_gpsd",
                         lambda restart=False, source="auto": (False, "none"))
     monkeypatch.setattr(nightrider, "NightriderSession",
-                        lambda paths, gps_source="auto": _FakeSession(
-                            paths, gps_source))
+                        lambda paths, gps_source="auto", wait_for_fix=False:
+                        _FakeSession(paths, gps_source))
     app = SimpleNamespace(nightrider_session=None)
     controller = PetWardrive(_paths(tmp_path),
                              SimpleNamespace(gps_source="auto"), app)

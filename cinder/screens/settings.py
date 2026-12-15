@@ -39,6 +39,12 @@ class SettingsScreen(ListScreen):
             MenuItem("Dashboard background",
                      "static ember art" if s.home_background else "theme only",
                      status="available", icon="settings"),
+            MenuItem("Auto-start gpsd",
+                     _onoff(getattr(s, "wardrive_auto_gpsd", True)),
+                     status="available", icon="wifi"),
+            MenuItem("Wardrive start on fix",
+                     _onoff(getattr(s, "wardrive_wait_fix", True)),
+                     status="available", icon="wifi"),
             MenuItem("Accent colour", accent_detail, status="available", icon="settings"),
             MenuItem("Clock in status bar", _onoff(s.show_clock), status="available", icon="clock"),
             MenuItem("Reduced motion", _onoff(s.reduced_motion), status="available", icon="settings"),
@@ -99,6 +105,14 @@ class SettingsScreen(ListScreen):
             s.home_background = not s.home_background
             self._apply()
             self.app.toast("Dashboard background " + _onoff(s.home_background))
+        elif item.label == "Auto-start gpsd":
+            s.wardrive_auto_gpsd = not getattr(s, "wardrive_auto_gpsd", True)
+            self._apply()
+            self.app.toast("Auto-start gpsd " + _onoff(s.wardrive_auto_gpsd))
+        elif item.label == "Wardrive start on fix":
+            s.wardrive_wait_fix = not getattr(s, "wardrive_wait_fix", True)
+            self._apply()
+            self.app.toast("Wait for GPS fix " + _onoff(s.wardrive_wait_fix))
         elif item.label == "Accent colour":
             if s.theme != "cinder-default":
                 self.app.toast("this theme controls its own accent")

@@ -101,6 +101,10 @@ class Settings:
     start_screen: str = "home"  # "home" | "wifi"
     # Nightrider / wardrive GPS preference: auto, phone, cap or dongle (gpsd).
     gps_source: str = "auto"
+    # Start gpsd automatically when a USB/cap receiver appears.
+    wardrive_auto_gpsd: bool = True
+    # Do not create the CSV until there is a fresh GPS fix.
+    wardrive_wait_fix: bool = True
     webui_autostart: bool = False
     webui_port: int = 8081
     # Open access is the default: no login is needed for the web UI or Store.

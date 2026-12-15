@@ -51,6 +51,18 @@ class SearchScreen(ListScreen):
         add("Notifications", "recent uploads, updates and radio events",
             "logs", "activity unread feed alerts", self.app.open_activity,
             "Action")
+        add("Mission Control", "GPS, radios, queue and health in one view",
+            "shield", "mission control dashboard status gps radios",
+            self._push_mission, "Action")
+        add("GPS diagnostics", "receiver, satellites, antenna and NMEA",
+            "net", "gps gnss satellites antenna nmea lc86 glytch",
+            self._push_gps, "Action")
+        add("Adapters", "Wi-Fi, Bluetooth and USB serial receivers",
+            "wifi", "adapter monitor restore bluetooth usb serial",
+            self._push_adapters, "Action")
+        add("Upload queue", "failed uploads waiting to retry",
+            "wifi", "upload queue retry offline wigle wdgwars",
+            self._push_queue, "Action")
         add("Health & storage", "temperature, battery, disk and cleanup",
             "shield", "health storage disk cleanup prune logs",
             lambda: self._push_health(), "Action")
@@ -148,6 +160,22 @@ class SearchScreen(ListScreen):
         screen = _make_screen(self.app, key)
         if screen is not None:
             self.app.push(screen)
+
+    def _push_mission(self) -> None:
+        from .mission import MissionControlScreen
+        self.app.push(MissionControlScreen(self.app))
+
+    def _push_gps(self) -> None:
+        from .gps import GpsScreen
+        self.app.push(GpsScreen(self.app))
+
+    def _push_adapters(self) -> None:
+        from .adapters import AdapterScreen
+        self.app.push(AdapterScreen(self.app))
+
+    def _push_queue(self) -> None:
+        from .upload_queue import UploadQueueScreen
+        self.app.push(UploadQueueScreen(self.app))
 
     def _push_health(self) -> None:
         from .health import HealthScreen

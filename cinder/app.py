@@ -133,6 +133,10 @@ class App:
         self._battery_cache = ("", 0.0)
         self._poll_stop = threading.Event()
         self._poller: threading.Thread | None = None
+        self._gps_stop = threading.Event()
+        self._gps_thread: threading.Thread | None = None
+        self._upload_stop = threading.Event()
+        self._upload_thread: threading.Thread | None = None
         self.theme = None
         self.webui = None
         self._probe_capabilities()
@@ -973,12 +977,62 @@ class App:
         self._poller = threading.Thread(
             target=self._poll_system, name="cinder-sysmon", daemon=True)
         self._poller.start()
+        if not self.sim:
+            self._gps_stop.clear()
+            self._gps_thread = threading.Thread(
+                target=self._gps_hotplug_loop, name="cinder-gps-hotplug",
+                daemon=True)
+            self._gps_thread.start()
+            from .hardware import upload_queue
+            self._upload_stop.clear()
+            self._upload_thread = upload_queue.start_worker(
+                self.paths, self.log, self._upload_stop)[1]
+
+    def _gps_hotplug_loop(self) -> None:
+        """Start/rebind gpsd when a USB or cap GPS appears."""
+        from .hardware import wardrive
+        last_devices: tuple[str, ...] | None = None
+        while not self._gps_stop.wait(2.0):
+            try:
+                if not getattr(self.settings, "wardrive_auto_gpsd", True):
+                    continue
+                source = getattr(self.settings, "gps_source", "auto")
+                if source not in ("auto", "dongle", "cap"):
+                    continue
+                usb = wardrive.serial_gps_devices()
+                cap = wardrive.cap_gps_present() if source in ("auto", "cap") else False
+                devices = tuple(usb or (["cap"] if cap else []))
+                if not devices:
+                    last_devices = ()
+                    continue
+                if source == "dongle" and not usb:
+                    continue
+                if source == "cap" and not cap:
+                    continue
+                changed = last_devices is not None and devices != last_devices
+                last_devices = devices
+                if not wardrive.gpsd_running():
+                    ok, message = wardrive.ensure_gpsd(restart=False, source=source)
+                    if ok:
+                        self.log.event("gps", "started", detail=message)
+                elif changed:
+                    ok, message = wardrive.ensure_gpsd(restart=True, source=source)
+                    if ok:
+                        self.log.event("gps", "reconnected", detail=message)
+            except Exception:
+                continue
 
     def stop_poller(self) -> None:
         self._poll_stop.set()
+        self._gps_stop.set()
+        self._upload_stop.set()
         thread, self._poller = self._poller, None
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=1.0)
+        gps_thread, self._gps_thread = self._gps_thread, None
+        if gps_thread is not None and gps_thread is not threading.current_thread():
+            gps_thread.join(timeout=1.0)
+        self._upload_thread = None
 
     def _poll_fb_owner(self) -> None:
         """Check for a foreign fullscreen app and publish the result."""

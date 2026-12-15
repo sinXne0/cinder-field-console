@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import time
 
 from .. import theme
-from ..hardware import nightrider, wardrive
+from ..hardware import nightrider, upload_queue, wardrive
 from ..ui.canvas import Canvas
 from ..ui.widgets import MenuItem, draw_bottom_bar, draw_top_bar
 from .base import ListScreen, Screen, TextScreen
@@ -51,12 +52,15 @@ keys, then upload. The same page
 links to the Nightrider live
 dashboard and phone GPS page.
 
-## Files
+## Files and queue
 
 Press f on the dashboard to pick a
 saved CSV. Enter uploads it to
 WiGLE + WDGWars; d deletes it. The
 active recording file is protected.
+Press l for the upload queue. A
+failed upload with rows is queued
+and retried when internet returns.
 
 CSV files live under:
   /var/lib/cinder/wardrive
@@ -128,6 +132,10 @@ class NightriderScreen(Screen):
         if key == "f":
             self._files()
             return True
+        if key == "l":
+            from .upload_queue import UploadQueueScreen
+            self.app.push(UploadQueueScreen(self.app))
+            return True
         if key == "g":
             self._cycle_gps()
             return True
@@ -163,7 +171,8 @@ class NightriderScreen(Screen):
                 self.app.toast(message[:64])
                 return
         self.session = nightrider.NightriderSession(
-            self.app.paths, gps_source=source)
+            self.app.paths, gps_source=source,
+            wait_for_fix=getattr(self.app.settings, "wardrive_wait_fix", True))
         self._stopping = False
         if not self.session.start():
             self.app.toast(f"nightrider failed: {self.session.error}")
@@ -180,19 +189,53 @@ class NightriderScreen(Screen):
             return
         self._stopping = True
         self.app.invalidate()
+        try:
+            stats = self.session.status()
+        except Exception:
+            stats = {}
+        file_name = str(stats.get("file") or "")
+        elapsed = float(stats.get("elapsed") or 0.0)
+        source = str(stats.get("gps_source") or
+                     getattr(self.app.settings, "gps_source", "auto"))
+        stopped_wall = time.time()
+        path = (wardrive.find_file(self.app.paths, file_name)
+                if file_name else None)
 
         def work(job):
             self.session.stop()
+            summary = nightrider.summarize_file(
+                path, duration=elapsed, stats=stats, source=source,
+                started_at=stopped_wall - elapsed, stopped_at=stopped_wall)
+            nightrider.save_summary(path, summary)
+            queued = any(item.get("file") == file_name
+                         for item in upload_queue.load(self.app.paths))
+            self.app.log.event(
+                "nightrider", "stop", ok=True,
+                detail=file_name or "waiting for GPS fix")
             job.progress(1.0, "stopped")
-            return True
+            return summary, queued
 
-        def done(_job):
+        def done(job):
             self._stopping = False
             self._last_running = False
+            if job.error:
+                self.app.toast("stop failed: " + job.error[:44])
+                self.app.invalidate()
+                return
+            summary, queued = (job.result if isinstance(job.result, tuple)
+                               else ({}, False))
             self.app.toast("Nightrider stopped")
+            if summary.get("file"):
+                from .base import TextScreen
+                self.app.push(TextScreen(
+                    self.app, "Wardrive summary",
+                    nightrider.summary_lines(summary, queued),
+                    "Field / Nightrider / Summary"))
+            else:
+                self.app.toast("stopped before GPS fix; no CSV created")
             self.app.invalidate()
 
-        self.app.start_job("Nightrider stop", work, timeout=20, on_done=done)
+        self.app.start_job("Nightrider stop", work, timeout=30, on_done=done)
 
     def _cycle_gps(self) -> None:
         order = ("auto", "phone", "cap", "dongle")
@@ -260,6 +303,10 @@ class NightriderScreen(Screen):
         target = wardrive.latest_file(self.app.paths)
         def work(job):
             ok, message = wardrive.upload_both(self.app.paths, target, job)
+            if (not ok and target is not None
+                    and wardrive.has_observations(target)):
+                upload_queue.enqueue(self.app.paths, target.name)
+                message += "\nQueued for retry when online."
             self.app.log.event(
                 "nightrider", "upload",
                 file=target.name if target is not None else "",
@@ -368,15 +415,19 @@ class NightriderScreen(Screen):
                                  outline=theme.LINE_SOFT)
         c.text((x0 + 8, top + 61), "LIVE FEED", 7, theme.TEXT_FAINT, bold=True)
         feed_label = "Wi-Fi + BLE"
+        feed_colour = theme.TEXT_FAINT
         if (session is not None and not session.gps.fresh()
                 and source != "phone"):
             feed_label = f"{diag.get('satellites', 0)} SAT"
-            antenna = str(diag.get("antenna") or "")
-            if antenna and antenna.upper() != "OK":
-                feed_label += f" · ANT {antenna.upper()}"
-        c.text((x1 - 8, top + 61), feed_label, 7,
-               theme.AMBER if "ANT" in feed_label else theme.TEXT_FAINT,
-               anchor="ra")
+            antenna = str(diag.get("antenna") or "").upper()
+            ant_label = wardrive.antenna_label(antenna)
+            if ant_label:
+                feed_label += " · " + ant_label
+            if antenna == "SHORT":
+                feed_colour = theme.RED
+            elif antenna == "OK":
+                feed_colour = theme.ACID
+        c.text((x1 - 8, top + 61), feed_label, 7, feed_colour, anchor="ra")
         feed = stats.get("feed", []) if session is not None else []
         if not running and session is None:
             lines = [
@@ -398,10 +449,17 @@ class NightriderScreen(Screen):
                     label = {"auto": "GPS", "dongle": "USB GPS",
                              "cap": "LoRa GPS"}.get(source, "GPS")
                     text = f"Waiting for {label} fix · {sats} SAT"
-                    if antenna and antenna.upper() != "OK":
-                        text += f" · ANT {antenna.upper()}"
+                    ant_label = wardrive.antenna_label(antenna)
+                    if ant_label:
+                        text += " · " + ant_label
+                    if stats.get("waiting_for_fix"):
+                        text += " · starts on lock"
+                    up = wardrive.gpsd_uptime_seconds()
+                    if up >= 60:
+                        text += f" · {up // 60}m"
                     text = c.fit(text, x1 - x0 - 20, 8)
-                colour = theme.AMBER if "ANT" in text else theme.TEXT_DIM
+                colour = (theme.RED if "SHORT" in text else
+                          theme.AMBER if sats == 0 else theme.TEXT_DIM)
             else:
                 text = "Scanning Wi-Fi and BLE…"
                 colour = theme.TEXT_DIM
@@ -561,6 +619,9 @@ class NightriderFilesScreen(ListScreen):
     def _do_upload(self, path) -> None:
         def work(job):
             ok, message = wardrive.upload_both(self.app.paths, path, job)
+            if not ok and path is not None and wardrive.has_observations(path):
+                upload_queue.enqueue(self.app.paths, path.name)
+                message += "\nQueued for retry when online."
             self.app.log.event(
                 "nightrider", "upload", file=path.name, ok=ok,
                 detail=str(message)[:160])

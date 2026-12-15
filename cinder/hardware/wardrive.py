@@ -36,6 +36,15 @@ APP_VERSION = "0.1"
 GPSD_SOCKET = Path("/run/gpsd.sock")
 GPSD_SOCKETS = (GPSD_SOCKET, Path("/var/run/gpsd.sock"))
 GPSD_TCP = ("127.0.0.1", 2947)
+ANTENNA_LABELS = {"OPEN": "INT ANT", "OK": "EXT ANT", "SHORT": "ANT SHORT"}
+GNSS_NAMES = {0: "GPS", 1: "SBAS", 2: "GAL", 3: "BDS", 4: "IMES",
+              5: "QZSS", 6: "GLO"}
+
+
+def antenna_label(status: str) -> str:
+    """Translate LC86 antenna NMEA state into a user-facing label."""
+    key = str(status or "").strip().upper()
+    return ANTENNA_LABELS.get(key, f"ANT {key}" if key else "")
 
 
 # ---------------------------------------------------------------------------
@@ -113,7 +122,9 @@ def _gpsd_fix(timeout: float = 1.2, wanted=None) -> GpsFix | None:
                 device = str(obj.get("device") or "")
                 if "ttyS0" in device or "serial0" in device:
                     source = "cap"
-                elif "ttyUSB" in device or "ttyACM" in device:
+                elif any(tag in device for tag in (
+                        "ttyUSB", "ttyACM", "serial/by-id",
+                        "serial/by-path")):
                     source = "dongle"
                 else:
                     source = "gpsd"
@@ -207,7 +218,12 @@ class GpsReader:
 
     def _refresh_diagnostics(self, timeout: float = 0.9) -> dict:
         now = time.monotonic()
-        result = {"satellites": 0, "used": 0, "antenna": "", "driver": ""}
+        result = {
+            "satellites": 0, "used": 0, "antenna": "", "driver": "",
+            "device": "", "bps": None, "mode": 0, "lat": None, "lon": None,
+            "alt": None, "speed": None, "track": None, "hdop": None,
+            "constellations": {},
+        }
         sock = _gpsd_connect(0.25)
         if sock is not None:
             try:
@@ -241,11 +257,30 @@ class GpsReader:
                             result["satellites"] = len(sats)
                             result["used"] = sum(1 for sat in sats
                                                  if sat.get("used"))
+                            counts: dict[str, int] = {}
+                            for sat in sats:
+                                name = GNSS_NAMES.get(
+                                    int(sat.get("gnssid", 0) or 0),
+                                    str(sat.get("gnssid", "?")))
+                                counts[name] = counts.get(name, 0) + 1
+                            result["constellations"] = counts
+                            if obj.get("hdop") is not None:
+                                result["hdop"] = obj.get("hdop")
+                        elif cls == "TPV":
+                            result["mode"] = int(obj.get("mode") or 0)
+                            for key in ("lat", "lon", "alt", "speed", "track"):
+                                if obj.get(key) is not None:
+                                    result[key] = obj.get(key)
+                            if obj.get("device"):
+                                result["device"] = str(obj.get("device"))
                         elif cls == "DEVICES":
                             devices = obj.get("devices") or []
                             if devices:
                                 subtype = str(devices[0].get("subtype") or "")
                                 result["driver"] = subtype.split(",", 1)[0]
+                                result["device"] = str(
+                                    devices[0].get("path") or "")
+                                result["bps"] = devices[0].get("bps")
             except OSError:
                 pass
             finally:
@@ -365,12 +400,69 @@ class GpsReader:
 # GPS dongle helpers
 
 
+def gps_device_identity(device: str) -> dict:
+    """Return stable by-id/by-path aliases for a serial GPS device."""
+    target = Path(device)
+    try:
+        resolved = target.resolve()
+    except OSError:
+        resolved = target
+    info = {"device": str(device), "by_id": "", "by_path": ""}
+    for key, folder in (("by_id", Path("/dev/serial/by-id")),
+                        ("by_path", Path("/dev/serial/by-path"))):
+        try:
+            if not folder.is_dir():
+                continue
+            for link in sorted(folder.iterdir()):
+                try:
+                    if link.resolve() == resolved:
+                        info[key] = str(link)
+                        break
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    return info
+
+
 def serial_gps_devices() -> list[str]:
-    """USB GPS receivers typically appear as ttyUSB* or ttyACM*."""
+    """USB GPS receivers: prefer CH340/Quectel, then ttyUSB*/ttyACM*."""
     found: list[str] = []
     for pattern in ("ttyUSB*", "ttyACM*"):
         found.extend(str(path) for path in sorted(Path("/dev").glob(pattern)))
-    return found
+
+    def rank(device: str):
+        ident = gps_device_identity(device)
+        text = f"{ident['by_id']} {ident['by_path']}".lower()
+        preferred = any(token in text for token in (
+            "1a86", "ch340", "quectel", "gps", "gnss"))
+        return (0 if preferred else 1, device)
+
+    return sorted(found, key=rank)
+
+
+def serial_gps_details() -> list[dict]:
+    return [gps_device_identity(device) for device in serial_gps_devices()]
+
+
+def gpsd_uptime_seconds() -> int:
+    """Seconds since the running gpsd process started, or 0."""
+    try:
+        uptime = float(Path("/proc/uptime").read_text().split()[0])
+        ticks = os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError):
+        return 0
+    for comm in sorted(Path("/proc").glob("[0-9]*/comm")):
+        try:
+            if comm.read_text().strip() != "gpsd":
+                continue
+            stat = comm.with_name("stat").read_text()
+            rest = stat.rsplit(")", 1)[1].split()
+            started = int(rest[19]) / ticks
+            return max(0, int(uptime - started))
+        except (OSError, ValueError, IndexError):
+            continue
+    return 0
 
 
 def cap_gps_device() -> str:

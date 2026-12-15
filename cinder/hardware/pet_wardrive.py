@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import time
 
-from . import nightrider, wardrive
+from . import nightrider, upload_queue, wardrive
 
 GPS_ORDER = ("auto", "phone", "cap", "dongle")
 
@@ -138,7 +138,9 @@ class PetWardrive:
                 message = "phone GPS only"
         else:
             message = "phone GPS"
-        session = nightrider.NightriderSession(self.paths, gps_source=source)
+        session = nightrider.NightriderSession(
+            self.paths, gps_source=source,
+            wait_for_fix=getattr(self.settings, "wardrive_wait_fix", True))
         if not session.start():
             error = session.error or "the wardrive engine did not start"
             return False, f"wardrive failed: {error}"
@@ -167,6 +169,9 @@ class PetWardrive:
             if target.name == active:
                 return False, "stop wardriving before uploading the active CSV"
         ok, message = wardrive.upload_both(self.paths, target, job)
+        if not ok and wardrive.has_observations(target):
+            upload_queue.enqueue(self.paths, target.name)
+            message += "\nQueued for retry when online."
         if self.app is not None and getattr(self.app, "log", None) is not None:
             self.app.log.event(
                 "pet", "upload", file=target.name, ok=ok,

@@ -35,11 +35,13 @@ CATEGORY_PALETTE_NAMES = {
 
 MODULES = [
     # Field
+    ("mission", "Mission Control", "shield", "GPS + radios + queue", "field"),
     ("wifi", "Wi-Fi", "wifi", "passive scan", "field"),
     ("bluetooth", "Bluetooth", "bt", "recon", "field"),
     ("recon", "Recon", "net", "APs + clients", "field"),
     ("pwnagotchi", "Pwnagotchi", "wifi", "auto handshakes", "field"),
     ("nightrider", "Nightrider", "wifi", "WiFi + BLE wardrive", "field"),
+    ("gps", "GPS", "net", "receiver + satellites", "field"),
     # Companion
     ("pet", "Cinder Pet", "media", "care + training", "pet"),
     ("lora", "LoRa", "net", "APRS", "field"),
@@ -63,6 +65,7 @@ MODULES = [
     ("ir", "Infrared", "ir", "LIRC", "tools"),
     ("bluekey", "BlueKey", "bt", "BLE HID", "tools"),
     ("usb", "USB", "usb", "serial", "tools"),
+    ("adapters", "Adapters", "wifi", "Wi-Fi + BT + USB serial", "tools"),
     ("gpio", "GPIO", "gpio", "read-only", "tools"),
     ("media", "Media", "media", "media", "tools"),
     # System
@@ -655,6 +658,15 @@ class HomeScreen(Screen):
 
 
 def _make_screen(app, key: str):
+    if key == "mission":
+        from .mission import MissionControlScreen
+        return MissionControlScreen(app)
+    if key == "gps":
+        from .gps import GpsScreen
+        return GpsScreen(app)
+    if key == "adapters":
+        from .adapters import AdapterScreen
+        return AdapterScreen(app)
     if key == "wifi":
         from .wifi import WifiScreen
         return WifiScreen(app)
