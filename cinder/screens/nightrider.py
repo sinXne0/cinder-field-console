@@ -18,9 +18,18 @@ Wi-Fi + BLE wardriving with phone GPS.
 
 ## Start
 
-Press s. Cinder starts a managed
-Wi-Fi scan, a BLE scan, the local
-HTTPS page and a WiGLE CSV.
+Press s. Cinder starts a Wi-Fi scan,
+a BLE scan, the local HTTPS page and
+a WiGLE CSV.
+
+## Wi-Fi mode
+
+With a monitor-capable USB adapter,
+Nightrider passively captures beacons,
+hidden SSIDs, assoc/data frames,
+clients and probes while hopping
+channels. Without one it falls back
+to a managed iw scan.
 
 ## Phone GPS
 
@@ -172,7 +181,10 @@ class NightriderScreen(Screen):
                 return
         self.session = nightrider.NightriderSession(
             self.app.paths, gps_source=source,
-            wait_for_fix=getattr(self.app.settings, "wardrive_wait_fix", True))
+            wait_for_fix=getattr(self.app.settings, "wardrive_wait_fix", True),
+            wifi_mode=("auto" if getattr(self.app.settings,
+                                         "wardrive_monitor", True)
+                       else "managed"))
         self._stopping = False
         if not self.session.start():
             self.app.toast(f"nightrider failed: {self.session.error}")
@@ -414,7 +426,9 @@ class NightriderScreen(Screen):
         c.draw.rounded_rectangle(panel, radius=5, fill=theme.PANEL,
                                  outline=theme.LINE_SOFT)
         c.text((x0 + 8, top + 61), "LIVE FEED", 7, theme.TEXT_FAINT, bold=True)
-        feed_label = "Wi-Fi + BLE"
+        wifi_mode = str(stats.get("wifi_mode") or "managed")
+        feed_label = ("MON · Wi-Fi + BLE" if wifi_mode == "monitor"
+                      else "SCAN · Wi-Fi + BLE")
         feed_colour = theme.TEXT_FAINT
         if (session is not None and not session.gps.fresh()
                 and source != "phone"):
@@ -494,9 +508,10 @@ class NightriderScreen(Screen):
             c.text((x0, y), "stopping radios…", 7, theme.AMBER)
         elif session is not None:
             file_name = stats.get("file") or "-"
-            c.text((x0, y), c.fit(f"rows {stats.get('rows', 0)} · {file_name}",
-                                  x1 - x0 - 70, 7), 7, theme.TEXT_FAINT,
-                   mono=True)
+            mode = "mon" if stats.get("wifi_mode") == "monitor" else "scan"
+            c.text((x0, y), c.fit(
+                f"rows {stats.get('rows', 0)} · {mode} · {file_name}",
+                x1 - x0 - 70, 7), 7, theme.TEXT_FAINT, mono=True)
         else:
             c.text((x0, y), "s start · q phone QR · w web dashboard", 7,
                    theme.TEXT_FAINT)

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.65.2 — 2026-12-15
+
+### Monitor-mode wardrive engine
+
+- Nightrider now tries passive monitor capture first when a monitor-capable
+  USB Wi-Fi adapter is available. It reuses the Recon Radiotap parser and
+  channel hopper for beacons, probe responses, hidden SSIDs, association/data
+  frames, clients and probe requests while hopping 2.4/5 GHz.
+- Managed `iw scan` is the automatic fallback when no monitor adapter is
+  attached or the radio is busy. `Monitor-mode wardrive` is a Settings toggle.
+- The Nightrider screen shows `MON` / `SCAN` in the live-feed header and the
+  mode on the status line; session summary JSON/text includes Wi-Fi mode,
+  client count and probe count.
+- Added tests for monitor preference, managed fallback and monitor-only
+  failure.
+
 ## 0.65.1 — 2026-12-15
 
 ### Stop gpsd socket activation from stealing the USB receiver

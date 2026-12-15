@@ -45,6 +45,9 @@ class SettingsScreen(ListScreen):
             MenuItem("Wardrive start on fix",
                      _onoff(getattr(s, "wardrive_wait_fix", True)),
                      status="available", icon="wifi"),
+            MenuItem("Monitor-mode wardrive",
+                     _onoff(getattr(s, "wardrive_monitor", True)),
+                     status="available", icon="wifi"),
             MenuItem("Accent colour", accent_detail, status="available", icon="settings"),
             MenuItem("Clock in status bar", _onoff(s.show_clock), status="available", icon="clock"),
             MenuItem("Reduced motion", _onoff(s.reduced_motion), status="available", icon="settings"),
@@ -113,6 +116,10 @@ class SettingsScreen(ListScreen):
             s.wardrive_wait_fix = not getattr(s, "wardrive_wait_fix", True)
             self._apply()
             self.app.toast("Wait for GPS fix " + _onoff(s.wardrive_wait_fix))
+        elif item.label == "Monitor-mode wardrive":
+            s.wardrive_monitor = not getattr(s, "wardrive_monitor", True)
+            self._apply()
+            self.app.toast("Monitor wardrive " + _onoff(s.wardrive_monitor))
         elif item.label == "Accent colour":
             if s.theme != "cinder-default":
                 self.app.toast("this theme controls its own accent")

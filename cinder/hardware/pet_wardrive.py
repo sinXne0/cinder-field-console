@@ -140,7 +140,10 @@ class PetWardrive:
             message = "phone GPS"
         session = nightrider.NightriderSession(
             self.paths, gps_source=source,
-            wait_for_fix=getattr(self.settings, "wardrive_wait_fix", True))
+            wait_for_fix=getattr(self.settings, "wardrive_wait_fix", True),
+            wifi_mode=("auto" if getattr(self.settings,
+                                         "wardrive_monitor", True)
+                       else "managed"))
         if not session.start():
             error = session.error or "the wardrive engine did not start"
             return False, f"wardrive failed: {error}"

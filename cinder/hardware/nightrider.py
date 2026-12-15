@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import bluetooth, radio, wardrive, wifi
+from . import bluetooth, radio, recon, wardrive, wifi
 
 APP_RELEASE = "CINDER Nightrider"
 #: Only tag observations the radios actually saw near the current fix.
@@ -109,6 +109,150 @@ class WifiSource:
         except Exception as exc:  # pragma: no cover - adapter-specific
             self.error = str(exc)
             return []
+
+
+class MonitorWifiSource:
+    """Passive 802.11 monitor capture with channel hopping for wardriving.
+
+    Reuses the Recon frame parser/table so hidden SSIDs, association frames,
+    clients and probe requests are captured as well as beacons.  Only APs with
+    a beacon/probe response (or a decloaked SSID) are returned as rows.
+    """
+
+    def __init__(self, iface: str, created_from: str = "",
+                 bands: set[str] | None = None, dwell: float = 0.25):
+        self.scanner = recon.ReconScanner(
+            iface, created_from=created_from,
+            bands=bands or {"2.4", "5"}, dwell=dwell)
+        self.iface = iface
+        self.error = ""
+        self.count = 0
+        self.mode = "monitor"
+        self._last_stats: dict = {}
+
+    def start(self) -> None:
+        self.scanner.start()
+
+    def stop(self) -> None:
+        try:
+            self.scanner.stop()
+        except Exception:
+            pass
+
+    @property
+    def running(self) -> bool:
+        return self.scanner.running
+
+    def snapshot(self) -> list:
+        try:
+            snap = self.scanner.snapshot()
+        except Exception as exc:
+            self.error = str(exc)[:160]
+            return []
+        errors = snap.get("errors") or []
+        self.error = str(errors[-1])[:160] if errors else ""
+        rows = [ap for ap in snap.get("aps", [])
+                if getattr(ap, "beacons", 0) or getattr(ap, "ssid", "")]
+        self.count = len(rows)
+        self._last_stats = {
+            "mode": "monitor",
+            "clients": len(snap.get("clients", [])),
+            "probes": len(snap.get("ssids", [])),
+            "pps": int(snap.get("pps") or 0),
+            "packets": int(snap.get("packets") or 0),
+        }
+        return rows
+
+    def stats(self) -> dict:
+        return dict(self._last_stats or {"mode": "monitor"})
+
+
+class WardriveWifiSource:
+    """Try passive monitor capture, then fall back to managed iw scanning."""
+
+    def __init__(self, managed_iface: str | None = None,
+                 mode: str = "auto", bands: set[str] | None = None):
+        self.managed_iface = managed_iface
+        self.mode_setting = mode if mode in ("auto", "managed", "monitor") else "auto"
+        self.bands = bands or {"2.4", "5"}
+        self.managed: WifiSource | None = None
+        self.monitor: MonitorWifiSource | None = None
+        self.active_mode = "managed"
+        self.error = ""
+        self.fallback_reason = ""
+
+    @property
+    def iface(self) -> str:
+        if self.monitor is not None:
+            return self.monitor.iface
+        if self.managed is not None:
+            return self.managed.iface
+        if self.managed_iface:
+            return self.managed_iface
+        try:
+            return preferred_wifi_iface()
+        except Exception:
+            return ""
+
+    @property
+    def mode(self) -> str:
+        return self.active_mode
+
+    @property
+    def running(self) -> bool:
+        if self.monitor is not None and self.monitor.running:
+            return True
+        return bool(self.managed is not None and self.managed.running)
+
+    def start(self) -> None:
+        if self.mode_setting in ("auto", "monitor"):
+            try:
+                mon, created, err = recon.ensure_monitor()
+                if mon:
+                    source = MonitorWifiSource(
+                        mon, created_from=created, bands=self.bands)
+                    source.start()
+                    self.monitor = source
+                    self.active_mode = "monitor"
+                    self.error = ""
+                    return
+                self.fallback_reason = err or "no monitor adapter"
+            except Exception as exc:
+                self.fallback_reason = str(exc)[:160]
+            if self.mode_setting == "monitor":
+                raise RuntimeError(self.fallback_reason or
+                                   "monitor mode unavailable")
+        self.managed = WifiSource(self.managed_iface)
+        self.managed.start()
+        self.active_mode = "managed"
+        self.error = self.managed.error
+
+    def stop(self) -> None:
+        if self.monitor is not None:
+            self.monitor.stop()
+            self.monitor = None
+        if self.managed is not None:
+            self.managed.stop()
+            self.managed = None
+
+    def snapshot(self) -> list:
+        if self.monitor is not None:
+            rows = self.monitor.snapshot()
+            self.error = self.monitor.error
+            return rows
+        if self.managed is not None:
+            rows = self.managed.snapshot()
+            self.error = self.managed.error
+            return rows
+        return []
+
+    def stats(self) -> dict:
+        if self.monitor is not None:
+            stats = self.monitor.stats()
+            stats["fallback"] = self.fallback_reason
+            return stats
+        return {"mode": "managed", "clients": 0, "probes": 0,
+                "pps": 0, "packets": 0, "fallback": self.fallback_reason}
 
 
 class BleSource:
@@ -456,6 +600,9 @@ def summarize_file(path: Path | None, duration: float = 0.0,
         "wifi": int(stats.get("wifi") or 0),
         "ble": int(stats.get("ble") or 0),
         "open": int(stats.get("open") or 0),
+        "wifi_mode": str(stats.get("wifi_mode") or ""),
+        "clients": int(stats.get("clients") or 0),
+        "probes": int(stats.get("probes") or 0),
     }
     if path is None or not path.is_file():
         return summary
@@ -532,6 +679,13 @@ def summary_lines(summary: dict, queued: bool = False) -> list[str]:
         f"file       {summary.get('file') or '(none)'}",
         f"duration   {ago(float(summary.get('duration_seconds') or 0))} s",
         f"source     {summary.get('source', '?')}",
+    ]
+    if summary.get("wifi_mode"):
+        lines.append(f"wifi mode  {summary['wifi_mode']}")
+    if summary.get("clients") or summary.get("probes"):
+        lines.append(f"clients    {summary.get('clients', 0)} · "
+                     f"probes {summary.get('probes', 0)}")
+    lines += [
         "",
         f"rows       {summary.get('rows', 0)}",
         f"wifi rows  {summary.get('wifi_rows', 0)}",
@@ -554,11 +708,12 @@ class NightriderSession:
     """Owns Wi-Fi, BLE, GPS and the phone-facing web UI for one drive."""
 
     def __init__(self, paths, wifi_iface: str | None = None,
-                 gps_source: str = "auto", wait_for_fix: bool = False):
+                 gps_source: str = "auto", wait_for_fix: bool = False,
+                 wifi_mode: str = "auto"):
         self.paths = paths
         self.wait_for_fix = bool(wait_for_fix)
         self.gps = wardrive.GpsReader(max_age=30.0, source=gps_source)
-        self.wifi = WifiSource(wifi_iface)
+        self.wifi = WardriveWifiSource(wifi_iface, mode=wifi_mode)
         self.ble = BleSource()
         self.recorder = NightriderRecorder(paths, self.wifi, self.ble, self.gps)
         self.web: wardrive.WardriveWeb | None = None
@@ -605,7 +760,11 @@ class NightriderSession:
             "elapsed": round(time.monotonic() - self.started_at, 1)
             if self.started_at else 0.0,
             "iface": self.wifi.iface,
+            "wifi_mode": self.wifi.mode,
+            "wifi_fallback": getattr(self.wifi, "fallback_reason", ""),
             "wifi_error": self.wifi.error,
+            "clients": int(self.wifi.stats().get("clients", 0)),
+            "probes": int(self.wifi.stats().get("probes", 0)),
             "ble_error": self.ble.error,
             "web": web,
             "gps_source": self.gps.source,

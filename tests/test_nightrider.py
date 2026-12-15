@@ -386,7 +386,8 @@ def test_nightrider_start_starts_gpsd_for_dongle(tmp_path, monkeypatch):
     calls = []
 
     class FakeSession:
-        def __init__(self, paths, gps_source="auto", wait_for_fix=False):
+        def __init__(self, paths, gps_source="auto", wait_for_fix=False,
+                     wifi_mode="auto"):
             self.gps_source = gps_source
             self.running = True
             self.error = ""

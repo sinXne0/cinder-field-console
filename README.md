@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.65.1+ over the air) · SHA-256
+> (updates to 0.65.2+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -132,6 +132,9 @@ updates run while Cinder is idle.
   Nightrider, Recon, Pwnagotchi, upload queue and battery/temperature/disk in
   one live screen. **Adapters** lists Wi-Fi, Bluetooth and USB serial receivers
   with prepare-monitor and restore-managed actions.
+- **Monitor-mode wardrive** can use a spare USB adapter for passive
+  hidden/client/probe capture, with automatic managed-scan fallback. Toggle in
+  Settings → Monitor-mode wardrive.
 - **GPS diagnostics** shows receiver model/baud, fix state, satellite and
   constellation counts, antenna mode, search timer, position and an NMEA view.
   gpsd auto-starts when USB/cap GPS appears, USB receivers prefer stable
@@ -390,7 +393,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.65.1+ over the air) |
+| Cinder | 0.42.3 (updates to 0.65.2+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -459,7 +462,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.65.1 or newer).
+   **System → Updates** to apply the latest OTA (0.65.2 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -681,6 +684,11 @@ stops Pwnagotchi and bettercap and restores the adapter. Captures go to
 source and GPLv3 license live under `vendor/pwnagotchi-src/`.
 
 **Recon → WiGLE wardrive** records AP observations as WiGLE CSV v1.6 with GPS.
+With a monitor-capable USB Wi-Fi adapter, Nightrider passively captures
+beacons, hidden SSIDs, association/data frames, clients and probe requests
+while hopping 2.4/5 GHz channels; without one it falls back to the managed
+`iw scan` engine. The live screen shows `MON` or `SCAN` and the stop summary
+records the mode, clients and probes.
 GPS comes from gpsd (Cap LoRa-1262 on `/dev/serial0`, or a USB GPS dongle on
 `/dev/ttyUSB*`/`/dev/ttyACM*`) or from a phone browser that posts geolocation
 to CINDER's local HTTPS wardrive page. The Glytch/Pager Quectel LC86 USB mod is

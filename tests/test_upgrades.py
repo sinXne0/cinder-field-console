@@ -135,3 +135,93 @@ def test_new_screens_construct_and_draw(tmp_path, monkeypatch):
             app.pop()
     finally:
         app.shutdown()
+
+
+class _FakeMonitor:
+    def __init__(self, iface, created_from="", bands=None, dwell=0.25):
+        self.iface = iface
+        self.created_from = created_from
+        self.started = False
+        self.stopped = False
+        self.error = ""
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    @property
+    def running(self):
+        return self.started and not self.stopped
+
+    def snapshot(self):
+        return []
+
+    def stats(self):
+        return {"mode": "monitor", "clients": 3, "probes": 2, "pps": 5}
+
+
+class _FakeManaged:
+    def __init__(self, iface=None, **kwargs):
+        self.iface = iface or "wlan0"
+        self.started = False
+        self.stopped = False
+        self.error = ""
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    @property
+    def running(self):
+        return self.started and not self.stopped
+
+    def snapshot(self):
+        return []
+
+
+def test_wardrive_wifi_prefers_monitor_then_falls_back(monkeypatch):
+    created = []
+
+    def fake_monitor(iface, created_from="", bands=None, dwell=0.25):
+        source = _FakeMonitor(iface, created_from, bands, dwell)
+        created.append(source)
+        return source
+
+    monkeypatch.setattr(nightrider, "MonitorWifiSource", fake_monitor)
+    monkeypatch.setattr(nightrider, "WifiSource", _FakeManaged)
+    monkeypatch.setattr(nightrider.recon, "ensure_monitor",
+                        lambda: ("wlan0mon", "wlan0", ""))
+    source = nightrider.WardriveWifiSource("wlan0", mode="auto")
+    source.start()
+    assert source.mode == "monitor"
+    assert source.iface == "wlan0mon"
+    assert created[0].started
+    assert source.stats()["clients"] == 3
+    source.stop()
+    assert created[0].stopped
+
+    monkeypatch.setattr(nightrider.recon, "ensure_monitor",
+                        lambda: ("", "", "no monitor adapter"))
+    fallback = nightrider.WardriveWifiSource("wlan0", mode="auto")
+    fallback.start()
+    assert fallback.mode == "managed"
+    assert fallback.iface == "wlan0"
+    assert "no monitor" in fallback.fallback_reason
+    fallback.stop()
+
+
+def test_wardrive_wifi_monitor_only_rejects_fallback(monkeypatch):
+    monkeypatch.setattr(nightrider, "WifiSource", _FakeManaged)
+    monkeypatch.setattr(nightrider.recon, "ensure_monitor",
+                        lambda: ("", "", "no monitor adapter"))
+    source = nightrider.WardriveWifiSource("wlan0", mode="monitor")
+    try:
+        source.start()
+    except RuntimeError as exc:
+        assert "no monitor" in str(exc)
+    else:
+        raise AssertionError("monitor-only source should not fall back")

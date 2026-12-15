@@ -105,6 +105,8 @@ class Settings:
     wardrive_auto_gpsd: bool = True
     # Do not create the CSV until there is a fresh GPS fix.
     wardrive_wait_fix: bool = True
+    # Prefer passive monitor-mode capture when a monitor adapter is present.
+    wardrive_monitor: bool = True
     webui_autostart: bool = False
     webui_port: int = 8081
     # Open access is the default: no login is needed for the web UI or Store.

@@ -165,7 +165,8 @@ class MissionControlScreen(Screen):
                 nr = f"WAITING FOR GPS FIX · {stats.get('wifi', 0)} AP"
                 nr_colour = theme.AMBER
             else:
-                nr = f"LIVE {stats.get('rows', 0)} rows · {file_name}"
+                mode = "mon" if stats.get("wifi_mode") == "monitor" else "scan"
+                nr = f"LIVE {stats.get('rows', 0)} rows · {mode} · {file_name}"
                 nr_colour = theme.ACID
         else:
             nr = "idle"
