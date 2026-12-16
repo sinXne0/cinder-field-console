@@ -83,6 +83,9 @@ class LanOpsScreen(ListScreen):
                      enabled=link and tools["tcpdump"],
                      reason=reason or ("" if tools["tcpdump"] else "tcpdump missing"),
                      icon="ir", data={"active": True}),
+            MenuItem("NetPoison", "IPv6 RA · DHCPv6 · WPAD · SMB relay",
+                     status="available", icon="shield",
+                     data={"netpoison": True}),
             MenuItem("Loot", "LAN output + captures",
                      status="available", icon="logs", data={"loot": True}),
             MenuItem("Safety notes", "scope + confirmation", status="available",
@@ -100,6 +103,10 @@ class LanOpsScreen(ListScreen):
             return
         if data.get("loot"):
             self.app.push(LootScreen(self.app))
+            return
+        if data.get("netpoison"):
+            from .netpoison import NetPoisonScreen
+            self.app.push(NetPoisonScreen(self.app))
             return
         if data.get("safety"):
             self.app.push(TextScreen(self.app, "LAN Ops safety", SAFETY,

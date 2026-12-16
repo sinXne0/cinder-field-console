@@ -199,7 +199,7 @@ Environment for the recorded host run:
 
 | Item | Value |
 |---|---|
-| Date | 2026-12-06 |
+| Date | 2026-12-16 |
 | Host | x86_64 Linux workstation |
 | Python | 3.13.5 |
 | pytest | 9.2.0 |
@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | not installed on the host; the image provides it |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **407 passed, 0 failed**.
+Result: **767 passed, 0 failed**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 407 tests cover
+### What the 767 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -228,6 +228,8 @@ Static check:
 | `tests/test_aprs.py` | 6 | AX.25 address/frame round trip, APRS position encode/decode, extension bits, invalid callsigns |
 | `tests/test_lora.py` | 9 | 868-923 MHz region fit, settings mode 0600 round trip, callsign/SSID, session text/APRS/TX counters, decode, screens, SX1262 read framing and frequency/bandwidth codes |
 | `tests/test_ir.py` | 8 | Samsung/LG known NEC codes, Sony/JVC/RC5 framing, irdb brand database, direct raw send, unknown remote handling, universal-remote screens |
+| `tests/test_waveform.py` | 6 | OOK PWM analysis and repeat detection, fixed-code sweep variants, IR `mode2` parsing/replay storage, waveform/compare/picker/sweep screen rendering, IR capture list and Sub-GHz/IR screen integration |
+| `tests/test_netpoison.py` | 8 | EUI-64 link-local derivation, DHCPv6/WPAD config plans, PAC body, NTLMv1/v2 parsing/export and hashcat files, relay host parsing/argv/launch, chain status, NetPoison home/relay screens and missing-link gating |
 | `tests/test_tracker.py` | 4 | btmon advertisement parsing, Find My/Tile/SmartTag classification, sighting history/following, tracker screens |
 | `tests/test_rfsurvey.py` | 4 | sample sources, GPS heatmap, CSV/GeoJSON export, channel counts, survey screens |
 | `tests/test_attacklab.py` | 5 | channel mapping, tool gates, invalid-target rejection, live-Recon target merge, attack screens and Wi-Fi-module routing |

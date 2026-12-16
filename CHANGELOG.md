@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.66.0 — 2026-12-16
+
+### RF waveform bench and Cinder NetPoison
+
+- **RF Waveform Bench** — Sub-GHz capture detail now opens an on-device
+  waveform viewer (`w`) with edge/frame statistics, protocol/code decode,
+  zoom, timing jitter and repeat profile controls. Captures can be compared
+  side-by-side (`c`) and a captured fixed-code PWM family can be rebuilt into
+  a sweep list for confirmed transmits.
+- **IR waveform captures** — `Infrared -> Raw capture + waveform` records
+  passive `mode2` timings to loot, lists saved captures, opens the shared
+  waveform viewer, compares captures and replays with the selected jitter and
+  repeats. Raw captures can be deleted individually.
+- **Cinder NetPoison** — new Network card and LAN Ops handoff for authorized
+  wired lab testing: rogue IPv6 router advertisements (`scapy`), DHCPv6 DNS
+  (`dnsmasq`, temporary `::1/64` cleanup), WPAD/DNS-rebinding lab with PAC
+  server, NTLMv1/v2 hash extraction to hashcat `5500`/`5600` files, and an SMB
+  relay chain screen with relay-candidate discovery, Responder poison,
+  hash export, SOCKS/direct mode and `impacket-ntlmrelayx` launch. Every active
+  sender requires scope and explicit confirmation; output stays under
+  `/var/lib/cinder/loot/netpoison`.
+- Added `tests/test_waveform.py` and `tests/test_netpoison.py`; full suite is
+  767 passed with `ruff check --select F,E9 cinder tests tools` clean.
+
 ## 0.65.2 — 2026-12-15
 
 ### Monitor-mode wardrive engine

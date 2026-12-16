@@ -53,6 +53,7 @@ MODULES = [
     # Network
     ("net", "Network", "net", "tools", "network"),
     ("lanops", "LAN Ops", "net", "ethernet", "network"),
+    ("netpoison", "NetPoison", "shield", "IPv6 RA + relay", "network"),
     ("mitm", "MITM", "shield", "ARP poison", "network"),
     ("plug", "Plug", "usb", "USB implant", "network"),
     ("strike", "Strike", "shield", "web workflow", "network"),
@@ -570,6 +571,9 @@ class HomeScreen(Screen):
         if key == "lanops":
             from ..hardware import lanops
             return lanops.short_status()
+        if key == "netpoison":
+            from ..hardware import netpoison
+            return netpoison.short_status()
         if key == "mitm":
             from ..hardware import mitm
             return mitm.short_status()
@@ -730,6 +734,9 @@ def _make_screen(app, key: str):
     if key == "lanops":
         from .lanops import LanOpsScreen
         return LanOpsScreen(app)
+    if key == "netpoison":
+        from .netpoison import NetPoisonScreen
+        return NetPoisonScreen(app)
     if key == "mitm":
         from .mitm import MitmScreen
         return MitmScreen(app)

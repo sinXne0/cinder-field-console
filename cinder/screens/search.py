@@ -60,6 +60,15 @@ class SearchScreen(ListScreen):
         add("Adapters", "Wi-Fi, Bluetooth and USB serial receivers",
             "wifi", "adapter monitor restore bluetooth usb serial",
             self._push_adapters, "Action")
+        add("NetPoison", "IPv6 RA, DHCPv6 DNS, WPAD lab and SMB relay",
+            "shield", "netpoison ipv6 ra dhcpv6 wpad dns rebind ntlm relay smb",
+            lambda: self._open_module("netpoison"), "Action")
+        add("RF waveform bench", "Sub-GHz capture waveform, compare and sweep",
+            "wifi", "waveform rf subghz ook pulse replay compare sweep jitter",
+            self._push_subghz_captures, "Action")
+        add("IR waveform bench", "Raw IR capture, waveform and replay",
+            "ir", "waveform ir infrared lirc mode2 pulse replay compare",
+            self._push_ir_captures, "Action")
         add("Upload queue", "failed uploads waiting to retry",
             "wifi", "upload queue retry offline wigle wdgwars",
             self._push_queue, "Action")
@@ -176,6 +185,14 @@ class SearchScreen(ListScreen):
     def _push_queue(self) -> None:
         from .upload_queue import UploadQueueScreen
         self.app.push(UploadQueueScreen(self.app))
+
+    def _push_subghz_captures(self) -> None:
+        from .subghz import SubGhzCapturesScreen
+        self.app.push(SubGhzCapturesScreen(self.app))
+
+    def _push_ir_captures(self) -> None:
+        from .ir import IRCapturesScreen
+        self.app.push(IRCapturesScreen(self.app))
 
     def _push_health(self) -> None:
         from .health import HealthScreen

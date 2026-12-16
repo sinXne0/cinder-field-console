@@ -17,6 +17,7 @@ import json
 import os
 import re
 import struct
+import time
 from pathlib import Path
 
 from .capability import run, tool
@@ -748,6 +749,154 @@ def send(remote_name: str, key: str, job=None) -> int:
         return remote_send(remote_name, key, job)
     return stream_command(job, ["irsend", "SEND_ONCE", remote_name, key],
                           timeout=6)
+
+
+# ---------------------------------------------------------------------------
+# raw waveform capture / replay
+
+
+def captures_dir(paths) -> Path:
+    root = Path(paths.data) / "loot" / "ir" / "captures"
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return root
+
+
+def parse_mode2(text: str) -> list[tuple[int, float]]:
+    durations: list[tuple[int, float]] = []
+    for line in str(text or "").splitlines():
+        parts = line.strip().split()
+        if len(parts) < 2 or parts[0] not in ("pulse", "space"):
+            continue
+        try:
+            value = float(parts[1])
+        except ValueError:
+            continue
+        if value <= 0:
+            continue
+        level = 1 if parts[0] == "pulse" else 0
+        if durations and durations[-1][0] == level:
+            durations[-1] = (level, durations[-1][1] + value)
+        else:
+            durations.append((level, value))
+    return durations
+
+
+def raw_for_send(durations) -> list[int]:
+    events: list[tuple[int, float]] = []
+    for level, duration in durations or []:
+        level = 1 if int(level) else 0
+        value = float(duration)
+        if value <= 0:
+            continue
+        if events and events[-1][0] == level:
+            events[-1] = (level, events[-1][1] + value)
+        else:
+            events.append((level, value))
+    while events and events[0][0] == 0:
+        events.pop(0)
+    while events and events[-1][0] == 0:
+        events.pop()
+    return [max(1, int(round(value))) for _level, value in events]
+
+
+def save_capture(paths, durations, carrier: int = 38000,
+                 label: str = "", source: str = "lirc") -> Path:
+    durations = [(int(level), float(duration)) for level, duration in durations
+                 if float(duration) > 0]
+    if not durations:
+        raise ValueError("no IR timings captured")
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime())
+    target = captures_dir(paths) / f"ir-{stamp}.json"
+    counter = 2
+    while target.exists():
+        target = captures_dir(paths) / f"ir-{stamp}-{counter}.json"
+        counter += 1
+    payload = {
+        "name": label or target.stem,
+        "label": label,
+        "source": source,
+        "carrier": int(carrier),
+        "created": time.time(),
+        "durations_us": [[level, round(duration, 2)]
+                         for level, duration in durations],
+    }
+    target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return target
+
+
+def load_capture(path) -> dict:
+    path = Path(path)
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    durations = [(int(row[0]), float(row[1]))
+                 for row in raw.get("durations_us", [])
+                 if isinstance(row, (list, tuple)) and len(row) == 2]
+    return {
+        "path": path,
+        "name": str(raw.get("name") or path.stem),
+        "label": str(raw.get("label") or ""),
+        "source": str(raw.get("source") or "lirc"),
+        "carrier": int(raw.get("carrier") or 38000),
+        "created": float(raw.get("created") or 0.0),
+        "durations_us": durations,
+    }
+
+
+def list_captures(paths) -> list[dict]:
+    rows = []
+    try:
+        files = sorted(captures_dir(paths).glob("ir-*.json"),
+                       key=lambda p: p.stat().st_mtime, reverse=True)
+    except OSError:
+        return []
+    for path in files:
+        try:
+            rows.append(load_capture(path))
+        except (OSError, ValueError, TypeError):
+            continue
+    return rows
+
+
+def delete_capture(path) -> bool:
+    try:
+        Path(path).unlink()
+        return True
+    except OSError:
+        return False
+
+
+def capture_raw(paths, seconds: int = 6, carrier: int = 38000,
+                label: str = "", job=None) -> tuple[bool, str, Path | None]:
+    ok, why = can_receive()
+    if not ok:
+        return False, why, None
+    dev = receivers()[0]
+    seconds = max(1, min(30, int(seconds)))
+    argv = ["timeout", str(seconds), "mode2", "-H", "default", "-d", dev]
+    if job:
+        job.log("$ " + " ".join(argv))
+    rc, out, err = run(argv, timeout=seconds + 4)
+    durations = parse_mode2(out)
+    if not durations:
+        detail = (err or out or "no IR pulses captured").strip()
+        return False, detail[:120], None
+    try:
+        path = save_capture(paths, durations, carrier=carrier, label=label)
+    except (OSError, ValueError) as exc:
+        return False, str(exc), None
+    return True, f"captured {len(durations)} edges", path
+
+
+def send_capture(capture: dict, durations=None, carrier: int | None = None,
+                 job=None) -> int:
+    timings = durations if durations is not None else capture.get("durations_us")
+    raw = raw_for_send(timings)
+    if not raw:
+        raise ValueError("no sendable IR timings")
+    carrier = int(carrier or capture.get("carrier") or 38000)
+    if job:
+        job.log(f"$ ir raw {len(raw)} edges @ {carrier} Hz")
+    send_raw(raw, carrier)
+    return len(raw)
 
 
 def lines() -> list[str]:

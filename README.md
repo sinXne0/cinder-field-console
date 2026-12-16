@@ -9,7 +9,7 @@ any earlier firmware
 > with Cinder as the system shell is available at
 > **[darkseclabs.com/cinder-os](https://darkseclabs.com/cinder-os/)**.
 > 5.52 GiB compressed (18.8 GiB raw) · 32 GB+ microSD · Cinder 0.42.3
-> (updates to 0.65.2+ over the air) · SHA-256
+> (updates to 0.66.0+ over the air) · SHA-256
 > `38917a5154914db8786a6d67e2ced49bf151cfc221300f84219ae65fe696c55c`.
 > See [Install the Cinder OS image](#install-the-cinder-os-image) for the full
 > flash and first-boot steps.
@@ -95,6 +95,17 @@ updates run while Cinder is idle.
   active actions stay on the wired interface, require scope confirmation, and
   write to `/var/lib/cinder/loot/lanops`. Passwords are redacted from saved
   LAN output.
+- **Cinder NetPoison** (Network) extends the wired LAN lab with rogue IPv6
+  router advertisements, DHCPv6 DNS, a WPAD/DNS-rebinding PAC lab, NTLMv1/v2
+  hash export for hashcat `5500`/`5600`, and an SMB relay chain screen linking
+  candidate discovery, Responder capture, hash export and
+  `impacket-ntlmrelayx` (SOCKS or direct mode). Active senders require scope
+  and confirmation; output is kept under `/var/lib/cinder/loot/netpoison`.
+- **RF Waveform Bench** — Sub-GHz captures and raw IR `mode2` recordings open
+  a waveform viewer with protocol/code analysis, frame/repeat counts, zoom,
+  timing-jitter and repeat resend profiles. Captures can be compared
+  side-by-side, and a captured fixed-code PWM family can be swept with
+  per-variant confirmed sends.
 - **MITM Console** for authorized LAN testing: pick a managed interface, target
   and gateway, poison both directions with `arpspoof`, watch the packet summary
   live on screen with `t`, optionally capture the forwarded traffic to a pcap,
@@ -393,7 +404,7 @@ A complete, bootable **Cinder OS 0.1.0** image is available:
 | | |
 |---|---|
 | Base | Kali GNU/Linux 2026.3 + CardputerZero |
-| Cinder | 0.42.3 (updates to 0.65.2+ over the air) |
+| Cinder | 0.42.3 (updates to 0.66.0+ over the air) |
 | Raw image | 18.8 GiB |
 | Compressed | 5.52 GiB (`.img.zst`) |
 | Card | 32 GB+ microSD |
@@ -462,7 +473,7 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 4. Cinder starts directly on tty1 as the system shell. The Kali kernel and
    CardputerZero drivers remain underneath.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
-   **System → Updates** to apply the latest OTA (0.65.2 or newer).
+   **System → Updates** to apply the latest OTA (0.66.0 or newer).
 
 If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
 access point with password **`cinder-setup`** and open
@@ -784,12 +795,57 @@ The Wi-Fi Attack Lab lives in the Wi-Fi module.
 database of 58 brands (NEC/NECx, Sony SIRC, RC5 and JVC). It writes raw pulse
 trains to `/dev/lirc0` and sets the carrier and duty cycle directly, so lircd
 and a remote database are not required. `Infrared → Receive raw` still uses
-passive `mode2` on `/dev/lirc1`. A specific television was not available for an
+passive `mode2` on `/dev/lirc1`. **Infrared → Raw capture + waveform** saves
+passive `mode2` recordings under `loot/ir/captures`, lists them, opens the
+shared waveform bench, compares timings, replays with jitter/repeats and
+deletes old captures. A specific television was not available for an
 end-to-end key test; the emitter and receiver loopback were exercised.
+
+## RF and IR waveform bench
+
+Open a Sub-GHz capture (`w` from its detail screen) or an IR capture to view
+a pulse-train waveform and its edge count, duration, mark/space statistics,
+duty cycle, sync gap, detected protocol/code, frame count and repeat count.
+`z` cycles zoom views (whole trace, first frame, repeated frames), `j` cycles
+timing jitter (0/5/10/20%) and `r` cycles repeats (1/2/3/5) for replay.
+`t` sends the resulting profile after confirmation. `c` compares the current
+waveform with another saved capture. From a Sub-GHz PWM capture, `b` builds a
+fixed-code sweep list starting at the captured code; each variant is sent
+only after its own confirmation. The shared backend lives in
+`cinder/hardware/waveform.py`; IR timing storage and replay are in
+`cinder/hardware/ir.py`.
 
 The remote database contains/accesses irdb by Simon Peter and contributors,
 used under permission. For licensing details and for information on how to
 contribute to the database, see <https://github.com/probonopd/irdb>.
+
+## NetPoison
+
+**Network → NetPoison** is a wired-LAN lab console for authorized IPv6 and
+SMB relay testing. Status shows the Ethernet interface, IPv4/CIDR and which
+tools (`scapy`, `dnsmasq`, `responder`, `nxc`, `impacket-ntlmrelayx` and
+hashcat) are present. The screen exposes:
+
+- **Rogue IPv6 RA** — sends periodic router advertisements with prefix
+  `fd00:c1::/64`, M/O flags, RDNSS and source link-layer option via `scapy`
+  over the selected Ethernet interface.
+- **DHCPv6 DNS** — runs `dnsmasq` with an IPv6 range `::100-::1ff`, DNS set to
+  the server address, RA enabled, temporary `::1/64` address cleanup and log
+  output under `loot/netpoison`.
+- **WPAD / DNS rebinding lab** — answers `wpad` and the chosen test domain
+  with the selected IPv4 address at local TTL 1 while serving a
+  `wpad.dat`/`proxy.pac` on port 80 from `loot/netpoison`.
+- **Responder poison** — LLMNR/NBT-NS/mDNS poisoning to capture NTLMv2 hashes.
+- **Export NTLM hashes** — scans local loot for NTLMv1/v2 hashes, deduplicates
+  them and writes hashcat `-m 5600` (NTLMv2) and `-m 5500` (NTLMv1) files.
+- **SMB relay chain** — combines candidate discovery (`nxc --gen-relay-list`),
+  Responder capture, hash export and `impacket-ntlmrelayx` with an overview,
+  target list, SOCKS/direct mode toggle and confirmed relay launch.
+
+Every active action stays on the wired interface, requires scope and explicit
+confirmation, and writes configs/logs/targets under
+`/var/lib/cinder/loot/netpoison`. Use only on networks you own or have written
+authorization to test.
 
 ## ZeroDesk
 
@@ -926,6 +982,9 @@ with duplicate detection; export replayable captures as Flipper RAW `.sub`.
 Upload Flipper `.sub`, HackRF `.raw`/`.iq` or a `.zip` from the web UI, or import
 a folder already on the device; duplicates are skipped. The analyzer labels
 EV1527/Princeton, CAME/Nice, Linear and Chamberlain PWM.
+The capture detail screen opens the **waveform bench** with `w`, compares
+timings with `c`, and rebuilds a fixed-code PWM sweep from the captured code.
+Replay supports timing jitter and repeat profiles, each send confirmed.
 It is fixed-code only: no jamming, noise generation or rolling-code attacks,
 and no bundled signal library. Power the device off before swapping the cap
 with the LoRa module. See [docs/subghz.md](docs/subghz.md).

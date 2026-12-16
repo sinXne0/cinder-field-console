@@ -36,11 +36,15 @@ class IRScreen(ListScreen):
         db = ir.load_database()
         brands = db["brands"]
         imports = ir.user_brands()
+        captures = len(ir.list_captures(self.app.paths))
         items = [
             MenuItem("Universal remote", f"{len(brands)} brands",
                      status="available" if send_ok else "unavailable",
                      enabled=send_ok, reason=send_why, icon="ir",
                      meta={"active": True}),
+            MenuItem("Raw capture + waveform",
+                     f"{captures} saved · record mode2",
+                     status="available", icon="ir"),
             MenuItem("Import .ir library",
                      f"merge a .ir file · {len(imports)} imported",
                      status="available", icon="code"),
@@ -66,6 +70,8 @@ class IRScreen(ListScreen):
     def on_activate(self, item: MenuItem) -> None:
         if item.label == "Universal remote":
             self.app.push(IRBrandScreen(self.app))
+        elif item.label == "Raw capture + waveform":
+            self.app.push(IRCapturesScreen(self.app))
         elif item.label == "Import .ir library":
             self.app.prompt("Import IR library", ".ir file path", "",
                             self._import, max_len=200)
@@ -100,6 +106,103 @@ class IRScreen(ListScreen):
         code = ir.receive(8, job)
         job.progress(1.0, "done")
         return code
+
+
+class IRCapturesScreen(ListScreen):
+    title = "IR waveforms"
+    breadcrumb = "Infrared / Waveforms"
+    subtitle = "Raw mode2 captures; waveform, replay jitter and compare."
+    empty_text = "No IR captures yet."
+    key_hints = (("enter", "Open"), ("c", "Capture"), ("d", "Delete"),
+                 ("esc", "Back"))
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        items = [MenuItem("Capture now", "record mode2 for 6 seconds",
+                          status="available", icon="ir", data={"capture": True})]
+        for row in ir.list_captures(self.app.paths):
+            duration = sum(d for _l, d in row["durations_us"]) / 1000.0
+            items.append(MenuItem(
+                row["name"], f"{len(row['durations_us'])} edges · "
+                f"{duration:.1f}ms · {row['carrier']} Hz",
+                status="available", icon="ir", data=row))
+        self.set_items(items, keep=False)
+
+    def on_key(self, event) -> bool:
+        if event.key == "c":
+            self._capture()
+            return True
+        if event.key == "d":
+            item = self.menu.selected
+            if item is not None and isinstance(item.data, dict) and item.data.get("path"):
+                row = item.data
+                self.app.confirm("Delete IR capture", f"Delete {row['name']}?",
+                                 "Delete", lambda: self._delete(row), danger=True)
+            return True
+        return super().on_key(event)
+
+    def on_activate(self, item: MenuItem) -> None:
+        data = item.data
+        if isinstance(data, dict) and data.get("capture"):
+            self._capture()
+            return
+        if isinstance(data, dict) and data.get("durations_us"):
+            self._open(data)
+
+    def _capture(self) -> None:
+        def work(job):
+            ok, message, _path = ir.capture_raw(
+                self.app.paths, seconds=6, label="IR capture", job=job)
+            job.log(("+ " if ok else "!") + message)
+            if not ok:
+                raise RuntimeError(message)
+            return True
+
+        def done(_result):
+            self.app.toast("IR captured")
+            self.refresh()
+
+        self.start("IR capture", work, on_done=done, timeout=14)
+
+    def _delete(self, row: dict) -> None:
+        ir.delete_capture(row.get("path"))
+        self.app.toast("IR capture deleted")
+        self.refresh()
+
+    def _open(self, capture: dict) -> None:
+        from .waveform import WaveformComparePickerScreen, WaveformCompareScreen, WaveformScreen
+
+        def send_profile(profile, job):
+            ir.send_capture(capture, profile, carrier=capture.get("carrier"),
+                            job=job)
+
+        def compare():
+            entries = []
+            for other in ir.list_captures(self.app.paths):
+                if other.get("path") == capture.get("path"):
+                    continue
+                entries.append((other["name"], other["durations_us"]))
+            if not entries:
+                self.app.toast("no other IR captures")
+                return
+
+            def picked(data):
+                label, durations = data
+                self.app.push(WaveformCompareScreen(
+                    self.app, capture["name"], capture["durations_us"],
+                    label, durations))
+
+            self.app.push(WaveformComparePickerScreen(
+                self.app, entries, picked, title="Compare IR with",
+                breadcrumb="Infrared / Compare"))
+
+        self.app.push(WaveformScreen(
+            self.app, capture["durations_us"],
+            title=capture["name"], breadcrumb="Infrared / Waveform",
+            carrier=capture.get("carrier", 38000),
+            send_callback=send_profile, compare_callback=compare))
 
 
 class IRExportScreen(ListScreen):

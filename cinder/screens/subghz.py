@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import json
 from .. import theme
@@ -784,11 +785,18 @@ class SubGhzCaptureScreen(Screen):
         self.session = getattr(app, "subghz", None)
 
     def hints(self):
-        return [("t", "Replay"), ("e", "Export"), ("d", "Delete"), ("esc", "Back")]
+        return [("w", "Waveform"), ("t", "Replay"), ("c", "Compare"),
+                ("esc", "Back")]
 
     def on_key(self, event) -> bool:
         if event.key == "esc":
             self.app.back()
+            return True
+        if event.key == "w":
+            self._waveform()
+            return True
+        if event.key == "c":
+            self._compare()
             return True
         if event.key == "t":
             self._confirm_replay()
@@ -815,6 +823,56 @@ class SubGhzCaptureScreen(Screen):
         self.app.require_active(
             "", f"Replay {bits}OOK capture at {capture.freq_mhz:g} MHz",
             self._replay, confirm_label="Replay")
+
+    def _waveform(self) -> None:
+        from .waveform import WaveformScreen, WaveformSweepScreen
+
+        capture = self.capture
+
+        def send_profile(profile, job):
+            session = getattr(self.app, "subghz", None)
+            if session is None:
+                raise RuntimeError("open Sub-GHz first")
+            session.replay(dataclasses.replace(capture, durations_us=profile))
+
+        def compare():
+            self._compare()
+
+        def sweep():
+            self.app.push(WaveformSweepScreen(self.app, capture))
+
+        self.app.push(WaveformScreen(
+            self.app, capture.durations_us,
+            title=capture.label or "Sub-GHz capture",
+            breadcrumb="Field / Sub-GHz / Waveform",
+            capture=capture, send_callback=send_profile,
+            compare_callback=compare, sweep_callback=sweep))
+
+    def _compare(self) -> None:
+        from .waveform import WaveformComparePickerScreen, WaveformCompareScreen
+        store = subghz.CaptureStore(self.app.paths)
+        entries = []
+        for _ref, other in store.entries():
+            if other.fingerprint == self.capture.fingerprint:
+                continue
+            entries.append((other.label or other.protocol or "capture",
+                            other.durations_us))
+            if len(entries) >= 30:
+                break
+        if not entries:
+            self.app.toast("no other captures to compare")
+            return
+        current_label = self.capture.label or "current"
+        current_durations = list(self.capture.durations_us)
+
+        def picked(data):
+            label, durations = data
+            self.app.push(WaveformCompareScreen(
+                self.app, current_label, current_durations, label, durations))
+
+        self.app.push(WaveformComparePickerScreen(
+            self.app, entries, picked, title="Compare current with",
+            breadcrumb="Field / Sub-GHz / Compare"))
 
     def _export(self) -> None:
         try:
