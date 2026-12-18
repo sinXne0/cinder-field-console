@@ -1065,6 +1065,18 @@ class WardriveRecorder:
 # WiGLE upload
 
 
+def is_duplicate_response(message) -> bool:
+    """True when a service reports the exact same CSV was already accepted."""
+    text = str(message or "").lower()
+    return "already uploaded" in text or "same byte-for-byte" in text
+
+
+def upload_succeeded(message) -> bool:
+    """True when every service line in an upload_both summary says OK."""
+    lines = [line for line in str(message or "").splitlines() if line.strip()]
+    return bool(lines) and all(": FAIL" not in line for line in lines)
+
+
 def has_observations(path: Path) -> bool:
     """True when a WiGLE CSV contains at least one data row."""
     try:
@@ -1110,7 +1122,10 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
         return False, text or "invalid WiGLE response"
     if data.get("success"):
         return True, str(data.get("message") or "upload accepted")
-    return False, str(data.get("message") or data)
+    message = str(data.get("message") or data)
+    if is_duplicate_response(message):
+        return True, "already uploaded (duplicate skipped)"
+    return False, message
 
 
 def _wifi_only_csv(path: Path) -> tuple[Path | None, bool]:
@@ -1188,7 +1203,10 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
             return False, text or "invalid WDGWars response"
         if data.get("ok") is True:
             return True, str(data.get("message") or "upload accepted")
-        return False, str(data.get("message") or data.get("error") or data)
+        message = str(data.get("message") or data.get("error") or data)
+        if is_duplicate_response(message):
+            return True, "already uploaded (duplicate skipped)"
+        return False, message
     finally:
         if temporary:
             wifi_csv.unlink(missing_ok=True)

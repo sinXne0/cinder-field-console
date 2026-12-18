@@ -20,16 +20,17 @@ class WifiScreen(ListScreen):
 
     def _build(self) -> None:
         cap = self.app.caps["wifi"]
-        cached = 0
-        try:
-            cached = len(wifi.cached_networks())
-        except Exception:
-            cached = 0
         portal_status, portal_detail = evilportal.readiness(sim=self.app.radio_sim)
         portal_summary = "captive portal + creds"
         if portal_status == "degraded":
             portal_summary = portal_detail
         link = wifi.current_connection() if not self.app.radio_sim else ""
+        saved_count = 0
+        if not self.app.radio_sim:
+            try:
+                saved_count = len(wifi.saved_networks())
+            except Exception:
+                saved_count = 0
         if link:
             self.subtitle = f"Connected to {link}. Live scan, payloads, SCALPEL and Wi-Fi Ops."
         else:
@@ -39,7 +40,10 @@ class WifiScreen(ListScreen):
                      status="available", icon="wifi"),
             MenuItem("Live scan", "scan until you stop", status="available", icon="wifi",
                      meta={"active": True}),
-            MenuItem("Saved networks", f"{cached} seen", status="available", icon="logs"),
+            MenuItem("Saved networks",
+                     f"{saved_count} saved · reconnect" if saved_count
+                     else "none saved yet",
+                     status="available", icon="logs"),
             MenuItem("Cached scan list", "text view", status="available", icon="logs"),
             MenuItem("Quick rescan", "one-shot", status="available", icon="ir",
                      meta={"active": True}),
@@ -77,7 +81,7 @@ class WifiScreen(ListScreen):
             self.app.require_active("", "Start a live Wi-Fi scan (transmits probe requests "
                                     "until you stop it).", self._continuous)
         elif item.label == "Saved networks":
-            self.app.push(NetworkListScreen(self.app))
+            self.app.push(KnownNetworksScreen(self.app))
         elif item.label == "Cached scan list":
             run_output(self.app, "Cached scan", lambda job: self._text_job(job, self._cached_text()),
                        "Wi-Fi")
@@ -191,19 +195,42 @@ class WifiConnectScreen(ListScreen):
         self.refresh()
 
     def refresh(self) -> None:
-        link = "" if self.app.radio_sim else wifi.current_connection()
-        self.subtitle = (f"Connected to {link}." if link else
-                         "Pick a network or enter an SSID. Saved by NetworkManager.")
-        rows = wifi.sim_networks() if self.app.radio_sim else wifi.cached_networks()
+        sim = self.app.radio_sim
+        link = "" if sim else wifi.current_connection()
+        saved = [] if sim else wifi.saved_networks()
+        rows = wifi.sim_networks() if sim else wifi.cached_networks()
+        if link:
+            self.subtitle = f"Connected to {link}."
+        elif saved:
+            self.subtitle = "Pick a saved network to reconnect, or scan for a new one."
+        else:
+            self.subtitle = "Pick a network or enter an SSID. Saved by NetworkManager."
         items = [
             MenuItem("Scan for networks", "active probe, refreshes this list",
-                     status="unavailable" if self.app.radio_sim else "available",
-                     enabled=not self.app.radio_sim, reason="virtual device",
+                     status="unavailable" if sim else "available",
+                     enabled=not sim, reason="virtual device",
                      icon="ir", meta={"active": True}, data={"scan": True}),
             MenuItem("Enter network name", "hidden SSID or not in the list",
                      status="available", icon="code", data={"manual": True}),
         ]
+        visible: dict[str, wifi.WifiNetwork] = {}
+        for row in rows:
+            name = row.ssid.strip()
+            if name and name not in visible:
+                visible[name] = row
         seen: set[str] = set()
+        for net in saved:
+            name = net.ssid.strip()
+            if not name or name in seen:
+                continue
+            seen.add(name)
+            row = visible.get(name)
+            detail = net.detail
+            if row is not None and not net.active:
+                detail += f" · {row.signal}% ch{row.channel}"
+            items.append(MenuItem(
+                name, detail, status="connected" if net.active else "available",
+                icon="wifi", data={"kind": "saved", "net": net}))
         for row in rows:
             name = row.ssid.strip()
             if not name or name in seen:
@@ -214,7 +241,7 @@ class WifiConnectScreen(ListScreen):
             items.append(MenuItem(name, detail,
                                   status="connected" if row.in_use == "*" else "available",
                                   icon="wifi", data=row))
-        if self.app.radio_sim:
+        if sim:
             self.subtitle = "Virtual device: network changes are disabled."
         self.set_items(items, keep=True)
 
@@ -229,7 +256,15 @@ class WifiConnectScreen(ListScreen):
             self.app.prompt("Connect to Wi-Fi", "Network name (SSID)", "",
                             self._manual_ssid, max_len=32)
             return
+        if isinstance(data, dict) and data.get("kind") == "saved":
+            self._start_saved(data.get("net"))
+            return
         if data is None:
+            return
+        ssid = str(getattr(data, "ssid", "") or "").strip()
+        saved = None if self.app.radio_sim else wifi.find_saved(ssid)
+        if saved is not None:
+            self._start_saved(saved)
             return
         self._start_join(data.ssid, _open_network(data.security))
 
@@ -253,9 +288,31 @@ class WifiConnectScreen(ListScreen):
         if not ssid:
             self.app.toast("SSID cannot be empty")
             return
+        if not self.app.radio_sim:
+            saved = wifi.find_saved(ssid)
+            if saved is not None:
+                self._start_saved(saved)
+                return
         self.app.prompt("Connect to Wi-Fi", "Password (blank if open)", "",
                         lambda password: self._join(ssid, password),
                         secret=True, max_len=63)
+
+    def _start_saved(self, net) -> None:
+        if net is None:
+            return
+        if self.app.radio_sim:
+            self.app.toast("virtual device: network changes disabled")
+            return
+        if bool(getattr(net, "active", False)):
+            self.app.toast(f"already connected to {net.ssid}")
+            return
+        def work(job):
+            ok, message = wifi.connect_saved(net.uuid or net.name)
+            job.log(("+ " if ok else "!") + message)
+            job.progress(1.0, "done")
+            return ok, message
+
+        self.start(f"Wi-Fi {net.ssid}", work, on_done=self._joined, timeout=75)
 
     def _start_join(self, ssid: str, open_network: bool) -> None:
         name = str(ssid or "").strip()
@@ -298,6 +355,62 @@ class WifiConnectScreen(ListScreen):
 
     def hints(self):
         return [("up/down", "Move"), ("enter", "Connect"), ("r", "Refresh"),
+                ("esc", "Back")]
+
+
+class KnownNetworksScreen(ListScreen):
+    """Previously used Wi-Fi networks; reconnect with saved credentials."""
+
+    title = "Saved Wi-Fi networks"
+    breadcrumb = "Wi-Fi / Saved"
+    empty_text = "No saved Wi-Fi networks. Connect once and Cinder remembers it."
+
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        if self.app.radio_sim:
+            rows = wifi.sim_networks()
+            self.set_items([
+                MenuItem(row.ssid, f"SIM saved · {row.detail}",
+                         status="available", icon="wifi", data=row)
+                for row in rows
+            ], keep=True)
+            return
+        items = []
+        for net in wifi.saved_networks():
+            items.append(MenuItem(
+                net.ssid, net.detail,
+                status="connected" if net.active else "available",
+                icon="wifi", data=net))
+        self.set_items(items, keep=True)
+
+    def on_activate(self, item: MenuItem) -> None:
+        net = item.data
+        if net is None:
+            return
+        if self.app.radio_sim:
+            self.app.toast("virtual device: network changes disabled")
+            return
+        if bool(getattr(net, "active", False)):
+            self.app.toast(f"already connected to {net.ssid}")
+            return
+        def work(job):
+            ok, message = wifi.connect_saved(net.uuid or net.name)
+            job.log(("+ " if ok else "!") + message)
+            job.progress(1.0, "done")
+            return ok, message
+
+        def done(result):
+            ok, message = result if isinstance(result, tuple) else (bool(result), "")
+            self.app.toast(message[:64] if message else ("connected" if ok else "failed"))
+            self.refresh()
+            self.app.invalidate()
+
+        self.start(f"Reconnect {net.ssid}", work, on_done=done, timeout=75)
+
+    def hints(self):
+        return [("up/down", "Move"), ("enter", "Reconnect"), ("r", "Refresh"),
                 ("esc", "Back")]
 
 

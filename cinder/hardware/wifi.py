@@ -343,6 +343,164 @@ def _clear_setup_ap() -> None:
     run(["nmcli", "connection", "delete", "Cinder-Setup"], timeout=20)
 
 
+@dataclass
+class SavedNetwork:
+    """One NetworkManager Wi-Fi connection profile."""
+    name: str
+    ssid: str
+    uuid: str = ""
+    device: str = ""
+    autoconnect: bool = True
+    active: bool = False
+
+    @property
+    def detail(self) -> str:
+        if self.active:
+            return f"connected · {self.device or 'wifi'}"
+        if self.autoconnect:
+            return "saved · connects automatically"
+        return "saved · manual connect"
+
+
+def _all_saved_networks() -> list[SavedNetwork]:
+    if tool("nmcli") is None:
+        return []
+    rc, out, _err = run(
+        ["nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show"],
+        timeout=6)
+    if rc != 0:
+        return []
+    rows: list[SavedNetwork] = []
+    for line in out.splitlines():
+        parts = _nmcli_split(line)
+        if len(parts) < 4:
+            continue
+        name, uuid, kind, device = parts[0], parts[1], parts[2], parts[3]
+        if kind not in ("802-11-wireless", "wifi"):
+            continue
+        if not name or name == "Cinder-Setup":
+            continue
+        device = device.strip()
+        if device in ("", "--"):
+            device = ""
+        rc_ssid, ssid_out, _ = run(
+            ["nmcli", "-g", "802-11-wireless.ssid", "connection", "show", name],
+            timeout=4)
+        ssid = (ssid_out or "").strip().splitlines()
+        ssid = ssid[0].strip() if ssid else ""
+        if not ssid:
+            ssid = name
+        rc_auto, auto_out, _ = run(
+            ["nmcli", "-g", "connection.autoconnect", "connection", "show", name],
+            timeout=4)
+        auto = ((auto_out or "").strip().lower() not in ("no", "false")
+                if rc_auto == 0 else True)
+        rows.append(SavedNetwork(
+            name=name, ssid=ssid, uuid=uuid, device=device,
+            autoconnect=auto, active=bool(device)))
+    return rows
+
+
+def _saved_rank(net: SavedNetwork, iface: str | None = None) -> tuple:
+    compatible = 0 if (not net.device or not iface
+                       or net.device == iface) else 1
+    return (not net.active, compatible, not net.autoconnect, net.name.lower())
+
+
+def saved_networks(iface: str | None = None) -> list[SavedNetwork]:
+    """Known Wi-Fi profiles from NetworkManager, one per SSID, best first."""
+    target = iface or managed_iface()
+    best: dict[str, SavedNetwork] = {}
+    for net in _all_saved_networks():
+        key = net.ssid or net.name
+        current = best.get(key)
+        if current is None or _saved_rank(net, target) < _saved_rank(current, target):
+            best[key] = net
+    return sorted(best.values(), key=lambda net: _saved_rank(net, target))
+
+
+def find_saved(query: str, iface: str | None = None) -> SavedNetwork | None:
+    """Find a saved profile by SSID, connection name or UUID."""
+    needle = str(query or "").strip().casefold()
+    if not needle:
+        return None
+    target = iface or managed_iface()
+    matches = []
+    for net in _all_saved_networks():
+        if needle in (net.name.casefold(), net.ssid.casefold(),
+                      net.uuid.casefold()):
+            matches.append(net)
+    if not matches:
+        return None
+    return min(matches, key=lambda net: _saved_rank(net, target))
+
+
+def _activate_saved(net: SavedNetwork, iface: str | None = None) -> tuple[bool, str]:
+    if tool("nmcli") is None:
+        return False, "nmcli is not installed"
+    device = iface or managed_iface()
+    if not device:
+        return False, "no NetworkManager-managed Wi-Fi interface"
+    # A profile tied to an old/missing interface (for example wlan1 from a
+    # removed USB adapter) should not block the internal radio.
+    if net.device and net.device != device and net.uuid:
+        run(["nmcli", "connection", "modify", "uuid", net.uuid,
+             "connection.interface-name", ""], timeout=10)
+    ref = (["uuid", net.uuid] if net.uuid else ["id", net.name])
+    argv = ["nmcli", "connection", "up", *ref]
+    rc, out, err = run(argv, timeout=60)
+    if rc != 0:
+        detail = (err or out).strip().splitlines()
+        return False, (detail[-1] if detail else f"nmcli exited {rc}")[:160]
+    if net.uuid and not net.autoconnect:
+        run(["nmcli", "connection", "modify", "uuid", net.uuid,
+             "connection.autoconnect", "yes"], timeout=10)
+    return True, f"connected to {net.ssid}"
+
+
+def connect_saved(query: str, iface: str | None = None) -> tuple[bool, str]:
+    """Reconnect a NetworkManager-saved Wi-Fi profile without asking for a password."""
+    if tool("nmcli") is None:
+        return False, "nmcli is not installed"
+    net = find_saved(query, iface)
+    if net is None:
+        return False, "no saved Wi-Fi network matches that name"
+    if current_connection() == net.ssid:
+        return True, f"already connected to {net.ssid}"
+    _clear_setup_ap()
+    return _activate_saved(net, iface)
+
+
+def try_reconnect_saved(iface: str | None = None,
+                        active_scan: bool = False) -> tuple[bool, str]:
+    """Reconnect to a previously used network when it is visible again."""
+    current = current_connection()
+    if current:
+        return True, f"connected to {current}"
+    if tool("nmcli") is None:
+        return False, "nmcli is not installed"
+    device = iface or managed_iface()
+    if not device:
+        return False, "no NetworkManager-managed Wi-Fi interface"
+    rc, radio, _err = run(["nmcli", "radio", "wifi"], timeout=3)
+    if rc == 0 and "disabled" in (radio or "").lower():
+        return False, "Wi-Fi radio is disabled"
+    saved = [net for net in saved_networks(device)
+             if net.ssid and net.autoconnect]
+    if not saved:
+        return False, "no saved Wi-Fi networks"
+    visible = {net.ssid for net in cached_networks(device) if net.ssid}
+    if active_scan and not any(net.ssid in visible for net in saved):
+        visible = {net.ssid for net in scan_networks(device) if net.ssid}
+    for net in saved:
+        if net.ssid not in visible:
+            continue
+        ok, message = _activate_saved(net, device)
+        if ok:
+            return True, message
+    return False, "no saved Wi-Fi network in range"
+
+
 def connect_network(ssid: str, password: str = "",
                     iface: str | None = None) -> tuple[bool, str]:
     """Join a Wi-Fi network with NetworkManager.
@@ -367,6 +525,10 @@ def connect_network(ssid: str, password: str = "",
         argv += ["password", str(password)]
     rc, out, err = run(argv, timeout=60)
     if rc == 0:
+        saved = find_saved(name, device)
+        if saved is not None and saved.uuid and not saved.autoconnect:
+            run(["nmcli", "connection", "modify", "uuid", saved.uuid,
+                 "connection.autoconnect", "yes"], timeout=10)
         return True, f"connected to {name}"
     detail = (err or out).strip().splitlines()
     return False, (detail[-1] if detail else f"nmcli exited {rc}")[:160]

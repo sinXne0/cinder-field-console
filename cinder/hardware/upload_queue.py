@@ -93,6 +93,24 @@ def online(timeout: float = 2.0) -> bool:
     return False
 
 
+def record_upload(paths, target, ok: bool, message: str) -> bool:
+    """Update the retry queue after a manual upload; return True if queued."""
+    name = str(getattr(target, "name", "") or "")
+    if not name:
+        return False
+    if ok and wardrive.upload_succeeded(message):
+        remove(paths, name)
+        return False
+    try:
+        has_obs = wardrive.has_observations(target)
+    except OSError:
+        has_obs = False
+    if has_obs:
+        enqueue(paths, name)
+        return True
+    return False
+
+
 def process_item(paths, item: dict, job=None,
                  force: bool = True) -> tuple[str, bool, str]:
     if not force:
@@ -109,12 +127,16 @@ def process_item(paths, item: dict, job=None,
     all_ok = True
     if not item.get("wigle_ok"):
         ok, message = wardrive.upload(paths, target, job)
+        if not ok and wardrive.is_duplicate_response(message):
+            ok, message = True, "already uploaded (duplicate skipped)"
         item["wigle_ok"] = bool(ok)
         item["wigle_msg"] = str(message)[:180]
         if not ok:
             all_ok = False
     if not item.get("wdg_ok"):
         ok, message = wardrive.upload_wdgwars(paths, target, job)
+        if not ok and wardrive.is_duplicate_response(message):
+            ok, message = True, "already uploaded (duplicate skipped)"
         if not ok and "needs a CSV with Wi-Fi rows" in str(message):
             item["wdg_ok"] = True
             item["wdg_skip"] = True

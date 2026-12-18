@@ -400,3 +400,51 @@ def test_upload_uses_connect_timeout(tmp_path, monkeypatch):
     for argv in calls:
         assert "--connect-timeout" in argv
         assert argv[argv.index("--connect-timeout") + 1] == "10"
+
+
+def test_upload_queue_duplicate_response_clears_item(tmp_path, monkeypatch):
+    from cinder.hardware import upload_queue
+
+    paths = SimpleNamespace(data=tmp_path)
+    root = wardrive.wardrive_dir(paths)
+    root.mkdir(parents=True)
+    target = root / "wardrive-20261218-120000.csv"
+    target.write_text(
+        "WigleWifi-1.6,appRelease=CINDER\n" + wardrive.CSV_HEADER + "\n"
+        "aa:bb:cc:dd:ee:ff,Test,[ESS],2026-12-18 12:00:00,6,2437,-40,"
+        "1.0,2.0,3.0,5.0,,,WIFI\n", encoding="utf-8")
+    upload_queue.enqueue(paths, target.name)
+    monkeypatch.setattr(
+        wardrive, "upload",
+        lambda paths, csv_path, job=None: (
+            False, "This file was already uploaded on 2026-12-18."))
+    monkeypatch.setattr(
+        wardrive, "upload_wdgwars",
+        lambda paths, csv_path, job=None: (
+            False, "This file was already uploaded. Same byte-for-byte content."))
+    item = upload_queue.load(paths)[0]
+    state, ok, message = upload_queue.process_item(paths, item)
+    assert state == "done" and ok is True
+    assert "WiGLE OK" in message and "WDGWars OK" in message
+
+
+def test_upload_queue_record_upload_removes_only_full_success(tmp_path):
+    from cinder.hardware import upload_queue
+
+    paths = SimpleNamespace(data=tmp_path)
+    root = wardrive.wardrive_dir(paths)
+    root.mkdir(parents=True)
+    target = root / "wardrive-20261218-120000.csv"
+    target.write_text(
+        "WigleWifi-1.6,appRelease=CINDER\n" + wardrive.CSV_HEADER + "\n"
+        "aa:bb:cc:dd:ee:ff,Test,[ESS],2026-12-18 12:00:00,6,2437,-40,"
+        "1.0,2.0,3.0,5.0,,,WIFI\n", encoding="utf-8")
+    upload_queue.enqueue(paths, target.name)
+    assert upload_queue.record_upload(
+        paths, target, True,
+        "WiGLE: OK — accepted\nWDGWars: FAIL — offline") is True
+    assert upload_queue.pending_count(paths) == 1
+    assert upload_queue.record_upload(
+        paths, target, True,
+        "WiGLE: OK — accepted\nWDGWars: OK — accepted") is False
+    assert upload_queue.pending_count(paths) == 0

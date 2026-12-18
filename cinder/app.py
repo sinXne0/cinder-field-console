@@ -137,6 +137,8 @@ class App:
         self._gps_thread: threading.Thread | None = None
         self._upload_stop = threading.Event()
         self._upload_thread: threading.Thread | None = None
+        self._wifi_stop = threading.Event()
+        self._wifi_thread: threading.Thread | None = None
         self.theme = None
         self.webui = None
         self._probe_capabilities()
@@ -999,6 +1001,11 @@ class App:
             self._upload_stop.clear()
             self._upload_thread = upload_queue.start_worker(
                 self.paths, self.log, self._upload_stop)[1]
+            self._wifi_stop.clear()
+            self._wifi_thread = threading.Thread(
+                target=self._wifi_autoconnect_loop, name="cinder-wifi-autoconnect",
+                daemon=True)
+            self._wifi_thread.start()
 
     def _gps_hotplug_once(self, last_devices: tuple[str, ...] | None
                           ) -> tuple[str, ...] | None:
@@ -1045,10 +1052,37 @@ class App:
             if self._gps_stop.wait(2.0):
                 break
 
+    def _wifi_radio_busy(self) -> bool:
+        for attr in ("nightrider_session", "wardrive_session"):
+            session = getattr(self, attr, None)
+            if session is not None and getattr(session, "running", False):
+                return True
+        scanner = getattr(self, "recon_scanner", None)
+        return bool(scanner is not None and getattr(scanner, "running", False))
+
+    def _wifi_autoconnect_loop(self) -> None:
+        """Reconnect to previously used networks when they are visible again."""
+        from .hardware import wifi
+        if self._wifi_stop.wait(12.0):
+            return
+        while not self._wifi_stop.is_set():
+            try:
+                if (getattr(self, "suspended_app", None) is None
+                        and not wifi.current_connection()
+                        and not self._wifi_radio_busy()):
+                    ok, message = wifi.try_reconnect_saved(active_scan=True)
+                    if ok:
+                        self.log.event("wifi", "reconnected", detail=message)
+            except Exception:
+                pass
+            if self._wifi_stop.wait(30.0):
+                break
+
     def stop_poller(self) -> None:
         self._poll_stop.set()
         self._gps_stop.set()
         self._upload_stop.set()
+        self._wifi_stop.set()
         thread, self._poller = self._poller, None
         if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=1.0)
@@ -1056,6 +1090,9 @@ class App:
         if gps_thread is not None and gps_thread is not threading.current_thread():
             gps_thread.join(timeout=1.0)
         self._upload_thread = None
+        wifi_thread, self._wifi_thread = self._wifi_thread, None
+        if wifi_thread is not None and wifi_thread is not threading.current_thread():
+            wifi_thread.join(timeout=1.0)
 
     def _poll_fb_owner(self) -> None:
         """Check for a foreign fullscreen app and publish the result."""

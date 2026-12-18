@@ -199,8 +199,7 @@ class WardriveScreen(ListScreen):
                     f"WDGWars {'key set' if keys['wdgwars'] else 'key missing'}")
             job.log("+ connecting to WiGLE / WDGWars...")
             ok, message = wardrive.upload_both(self.app.paths, target, job)
-            if not ok and wardrive.has_observations(target):
-                upload_queue.enqueue(self.app.paths, target.name)
+            if upload_queue.record_upload(self.app.paths, target, ok, message):
                 message += "\nQueued for retry when online."
                 job.log("! queued for retry when online")
             self.app.log.event(

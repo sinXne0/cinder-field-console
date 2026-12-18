@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.67.3 — 2026-12-18
+
+### Saved Wi-Fi auto-reconnect and upload queue cleanup
+
+- **Previously used Wi-Fi networks are now listed and reconnect without a
+  password prompt.** The Wi-Fi screen's Saved networks entry opens the
+  NetworkManager profiles, and Connect to Wi-Fi shows saved networks first.
+  Selecting one runs `nmcli connection up` with its saved credentials; entering
+  a saved SSID manually does the same. New connections are marked
+  `autoconnect=yes`.
+- **Background auto-reconnect.** When no Wi-Fi link is up, Cinder checks for a
+  visible saved NetworkManager profile and reconnects automatically (paused
+  while Nightrider/Wardrive or Recon are actively using the radio). Profiles
+  left bound to a removed interface such as `wlan1` are unbound for the
+  internal radio instead of blocking the connection.
+- **Upload queue duplicate cleanup.** WDGWars "already uploaded ... same
+  byte-for-byte content" replies are treated as success instead of endless
+  retries. Fully successful uploads are removed from the queue; partial
+  uploads keep only the unfinished service for retry. The previously stuck
+  queue entries clear on the next retry pass.
+- Added tests for saved-profile parsing, saved reconnect, background
+  reconnection and upload-queue duplicate/partial cleanup.
+
 ## 0.67.2 — 2026-12-18
 
 ### Fixed wardrive upload feedback and preflight

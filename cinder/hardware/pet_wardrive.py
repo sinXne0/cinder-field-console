@@ -172,8 +172,7 @@ class PetWardrive:
             if target.name == active:
                 return False, "stop wardriving before uploading the active CSV"
         ok, message = wardrive.upload_both(self.paths, target, job)
-        if not ok and wardrive.has_observations(target):
-            upload_queue.enqueue(self.paths, target.name)
+        if upload_queue.record_upload(self.paths, target, ok, message):
             message += "\nQueued for retry when online."
         if self.app is not None and getattr(self.app, "log", None) is not None:
             self.app.log.event(

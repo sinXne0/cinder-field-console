@@ -1301,8 +1301,7 @@ class VirtualWebUI:
                 ok, message = wardrive.upload_both(self.paths, target)
             except Exception as exc:  # a broken network must not kill the UI
                 ok, message = False, str(exc)
-            if not ok and target is not None and wardrive.has_observations(target):
-                upload_queue.enqueue(self.paths, target.name)
+            if upload_queue.record_upload(self.paths, target, ok, message):
                 message = str(message) + "\nQueued for retry when online."
             with self._nr_lock:
                 self._nr_upload = {"running": False, "ok": bool(ok),
