@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.67.4 — 2026-12-18
+
+### Per-device saved Wi-Fi networks
+
+- Saved Wi-Fi profiles are read only from each device's own NetworkManager
+  configuration; no SSIDs or credentials are bundled or shipped to other
+  users. Replaced example/test network names with generic placeholders in the
+  repository docs and fixtures.
+
 ## 0.67.3 — 2026-12-18
 
 ### Saved Wi-Fi auto-reconnect and upload queue cleanup

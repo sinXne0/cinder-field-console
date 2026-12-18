@@ -25,10 +25,10 @@ def _isolate_live_cache(monkeypatch):
     yield
     wifi.set_cache_dir(None)
 
-SAMPLE = """BSS 98:03:8e:cf:99:75(on wlan0)
+SAMPLE = """BSS 02:11:22:33:44:55(on wlan0)
 	freq: 2437.0
 	signal: -56.00 dBm
-	SSID: WentzATTNetwork
+	SSID: ExampleNet
 	DS Parameter set: channel 6
 	capability: ESS Privacy (0x0411)
 	RSN:\t * Version: 1
@@ -42,7 +42,7 @@ SAMPLE = """BSS 98:03:8e:cf:99:75(on wlan0)
 		 * primary channel: 6
 		 * secondary channel offset: above
 		 * STA channel width: 40 MHz
-BSS 6c:4b:b4:fb:cf:34(on wlan0) -- associated
+BSS 02:11:22:33:44:56(on wlan0) -- associated
 	freq: 2437.0
 	signal: -49.00 dBm
 	SSID:
@@ -80,8 +80,8 @@ def test_parse_iw_scan_extracts_fields():
     entries = parse_iw_scan(SAMPLE)
     assert len(entries) == 3
     by_bssid = {e.bssid: e for e in entries}
-    first = by_bssid["98:03:8e:cf:99:75"]
-    assert first.ssid == "WentzATTNetwork"
+    first = by_bssid["02:11:22:33:44:55"]
+    assert first.ssid == "ExampleNet"
     assert first.dbm == -56
     assert first.channel == "6"
     assert first.freq == "2437"
@@ -89,7 +89,7 @@ def test_parse_iw_scan_extracts_fields():
     assert first.clients == 3
     assert first.utilization == 42
     assert first.width_mhz == 40
-    hidden = by_bssid["6c:4b:b4:fb:cf:34"]
+    hidden = by_bssid["02:11:22:33:44:56"]
     assert hidden.ssid == ""
     assert hidden.security == "WPA2/3"
     assert hidden.clients == 1
@@ -100,19 +100,19 @@ def test_parse_iw_scan_extracts_fields():
 
 def test_vendor_lookup_matches_oui_format():
     # The host may not ship the IEEE OUI file; the lookup must never raise.
-    assert vendor_for("98:03:8e:cf:99:75") in ("", "TP-Link Systems Inc.")
+    assert vendor_for("02:11:22:33:44:55") in ("", "TP-Link Systems Inc.")
 
 
 def test_cached_networks_unescapes_nmcli_colons(monkeypatch):
     from cinder.hardware import wifi
 
-    sample = ("*:Cafe\\:Guest:6c\\:4b\\:b4\\:fb\\:cf\\:34:80:11:WPA2\n"
+    sample = ("*:Cafe\\:Guest:02\\:11\\:22\\:33\\:44\\:56:80:11:WPA2\n"
               " :plain:BSSID\\:HERE:70:6:WPA3\n")
     monkeypatch.setattr(wifi, "tool", lambda name: "/usr/bin/nmcli")
     monkeypatch.setattr(wifi, "run", lambda argv, timeout=8: (0, sample, ""))
     rows = wifi.cached_networks()
     assert rows[0].ssid == "Cafe:Guest"
-    assert rows[0].bssid == "6c:4b:b4:fb:cf:34"
+    assert rows[0].bssid == "02:11:22:33:44:56"
     assert rows[1].ssid == "plain"
     assert rows[1].bssid == "BSSID:HERE"
 
@@ -122,7 +122,7 @@ def test_cached_networks_merges_recent_live_snapshot(tmp_path, monkeypatch):
 
     from cinder.hardware import wifi
 
-    sample = ("*:Cafe\\:Guest:6c\\:4b\\:b4\\:fb\\:cf\\:34:60:11:WPA2\n"
+    sample = ("*:Cafe\\:Guest:02\\:11\\:22\\:33\\:44\\:56:60:11:WPA2\n"
               " :plain:BSSID\\:HERE:70:6:WPA3\n")
     monkeypatch.setattr(wifi, "tool", lambda name: "/usr/bin/nmcli")
     monkeypatch.setattr(wifi, "run", lambda argv, timeout=8: (0, sample, ""))
@@ -131,7 +131,7 @@ def test_cached_networks_merges_recent_live_snapshot(tmp_path, monkeypatch):
         "updated": time.time(),
         "iface": "wlan0",
         "networks": [
-            {"ssid": "Cafe:Guest", "bssid": "6c:4b:b4:fb:cf:34", "signal": 88,
+            {"ssid": "Cafe:Guest", "bssid": "02:11:22:33:44:56", "signal": 88,
              "channel": "11", "security": "WPA2"},
             {"ssid": "LiveOnly", "bssid": "02:aa:bb:cc:dd:ee", "signal": 44,
              "channel": "1", "security": "WPA3"},
@@ -142,8 +142,8 @@ def test_cached_networks_merges_recent_live_snapshot(tmp_path, monkeypatch):
     by_bssid = {row.bssid: row for row in rows}
     # De-duplicated by BSSID and the stronger live signal wins.
     assert len(rows) == 3
-    assert by_bssid["6c:4b:b4:fb:cf:34"].signal == 88
-    assert by_bssid["6c:4b:b4:fb:cf:34"].in_use == "*"
+    assert by_bssid["02:11:22:33:44:56"].signal == 88
+    assert by_bssid["02:11:22:33:44:56"].in_use == "*"
     assert by_bssid["02:aa:bb:cc:dd:ee"].ssid == "LiveOnly"
 
 

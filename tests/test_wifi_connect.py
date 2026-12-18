@@ -148,14 +148,15 @@ def test_saved_networks_lists_known_profiles(monkeypatch):
     def fake_run(argv, timeout=0):
         if argv[:4] == ["nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE"]:
             return 0, (
-                "WentzATTNetwork:u1:802-11-wireless:wlan0\n"
-                "Sin:u2:802-11-wireless:\n"
-                "Sin 1:u3:802-11-wireless:\n"
+                "HomeWiFi:u1:802-11-wireless:wlan0\n"
+                "CafeWiFi:u2:802-11-wireless:\n"
+                "CafeWiFi 1:u3:802-11-wireless:\n"
                 "lo:u4:loopback:lo\n"), ""
         if argv[:4] == ["nmcli", "-g", "802-11-wireless.ssid", "connection"]:
             name = argv[-1]
-            return 0, {"WentzATTNetwork": "WentzATTNetwork",
-                       "Sin": "Sin", "Sin 1": "Sin"}.get(name, name) + "\n", ""
+            return 0, {"HomeWiFi": "HomeWiFi",
+                       "CafeWiFi": "CafeWiFi",
+                       "CafeWiFi 1": "CafeWiFi"}.get(name, name) + "\n", ""
         if argv[:4] == ["nmcli", "-g", "connection.autoconnect", "connection"]:
             return 0, "yes\n", ""
         return 1, "", ""
@@ -164,14 +165,14 @@ def test_saved_networks_lists_known_profiles(monkeypatch):
     monkeypatch.setattr(wifi, "managed_iface", lambda: "wlan0")
     monkeypatch.setattr(wifi, "run", fake_run)
     rows = wifi.saved_networks()
-    assert [row.ssid for row in rows] == ["WentzATTNetwork", "Sin"]
+    assert [row.ssid for row in rows] == ["HomeWiFi", "CafeWiFi"]
     assert rows[0].active is True and rows[0].autoconnect is True
     assert rows[1].active is False
 
 
 def test_connect_saved_reuses_saved_profile(monkeypatch):
     calls = []
-    net = wifi.SavedNetwork("WentzATTNetwork", "WentzATTNetwork", "uuid-1",
+    net = wifi.SavedNetwork("HomeWiFi", "HomeWiFi", "uuid-1",
                             "", True, False)
 
     def fake_run(argv, timeout=0):
@@ -183,17 +184,17 @@ def test_connect_saved_reuses_saved_profile(monkeypatch):
     monkeypatch.setattr(wifi, "current_connection", lambda: "")
     monkeypatch.setattr(wifi, "_clear_setup_ap", lambda: None)
     monkeypatch.setattr(wifi, "run", fake_run)
-    ok, message = wifi.connect_saved("WentzATTNetwork", iface="wlan0")
-    assert ok and "WentzATTNetwork" in message
+    ok, message = wifi.connect_saved("HomeWiFi", iface="wlan0")
+    assert ok and "HomeWiFi" in message
     assert calls[0] == [
         "nmcli", "connection", "up", "uuid", "uuid-1",
     ]
 
 
 def test_try_reconnect_saved_connects_visible_known_network(monkeypatch):
-    net = wifi.SavedNetwork("WentzATTNetwork", "WentzATTNetwork", "uuid-1",
+    net = wifi.SavedNetwork("HomeWiFi", "HomeWiFi", "uuid-1",
                             "", True, False)
-    visible = [wifi.WifiNetwork("WentzATTNetwork", "aa:bb", 70, "7", "WPA2")]
+    visible = [wifi.WifiNetwork("HomeWiFi", "aa:bb", 70, "7", "WPA2")]
     calls = []
 
     def fake_run(argv, timeout=0):
@@ -211,5 +212,5 @@ def test_try_reconnect_saved_connects_visible_known_network(monkeypatch):
                         lambda iface=None: visible)
     monkeypatch.setattr(wifi, "run", fake_run)
     ok, message = wifi.try_reconnect_saved()
-    assert ok and "WentzATTNetwork" in message
+    assert ok and "HomeWiFi" in message
     assert ["nmcli", "connection", "up", "uuid", "uuid-1"] in calls

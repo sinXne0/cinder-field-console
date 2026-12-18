@@ -23,7 +23,7 @@ explicit.
 | Target Python | 3.14.7 |
 | Display | `panel-mipi-dbid`, `/dev/fb0` (alias `/dev/fb_lcd`), 320×170, 16 bpp, stride 640 |
 | Keyboard | `tca8418c`, `/dev/input/event3` |
-| Network | `wlan0` on `WentzATTNetwork`, SSH on port 22 |
+| Network | `wlan0` connected to a local Wi-Fi network, SSH on port 22 |
 
 ### 1.1 Cold boot
 
@@ -113,7 +113,7 @@ Alt + Z/X/C/F -> cursor movement in text fields
 
 | Subsystem | Observed on the device | Result |
 |---|---|---|
-| Wi-Fi | `wlan1` internal connected to `WentzATTNetwork`; `wlan0` is the USB Realtek 8812AU/8821AU adapter | working; monitor mode on `wlan0` |
+| Wi-Fi | `wlan1` internal connected to a local Wi-Fi network; `wlan0` is the USB Realtek 8812AU/8821AU adapter | working; monitor mode on `wlan0` |
 | Bluetooth | `hci0` up and running, `F0:40:AF:90:8B:6F`, not blocked; `btmgmt find` returned 8–17 BLE/BR-EDR devices per scan with RSSI and cleaned up to `Discovering: no` | active recon working; no pairing or writes |
 | IR receive | `/dev/lirc1` is the RX node; raw `mode2 -H default -d /dev/lirc1` captured 746 pulse/space lines from a remote | working |
 | IR send | `/dev/lirc0` is the GPIO transmitter; raw pulse mode, carrier and 50% duty cycle set directly | working; NEC, Sony, RC5 and JVC frames accepted |
@@ -172,18 +172,18 @@ does not prove an active payload against real network equipment.
 
 ### 1.6 Continuous Wi-Fi scan
 
-The 0.3.0 continuous scanner was exercised on the device (its own network)
+The 0.3.0 continuous scanner was exercised on the device (a local test network)
 from a shell, using the same `parse_iw_scan` and `WifiScanner` code the UI
 runs:
 
 ```text
 ifaces: ['wlan0']
 scan rc: 0 bytes: 13113
-   78%  -43dBm ch6 WPA2    5c HUMAX Co.              WentzATT_Guest
-   75%  -45dBm ch6 WPA2    9c HUMAX Co.              WentzATTNetwork
-   48%  -61dBm ch6 WPA2    3c TP-Link Systems Inc.   WentzATTNetwork
-   33%  -70dBm ch6 WPA2    2c TP-Link Systems Inc.   WentzATTNetwork_EXT
-   28%  -73dBm ch6 WPA2    0c ?                      VTECH_5764_0873
+   78%  -43dBm ch6 WPA2    5c HUMAX Co.              ExampleNet_Guest
+   75%  -45dBm ch6 WPA2    9c HUMAX Co.              ExampleNet
+   48%  -61dBm ch6 WPA2    3c TP-Link Systems Inc.   ExampleNet
+   33%  -70dBm ch6 WPA2    2c TP-Link Systems Inc.   ExampleNet_EXT
+   28%  -73dBm ch6 WPA2    0c ?                      NeighborAP
 scanner cycles: 1 total_seen: 5 nets: 5
 ```
 
