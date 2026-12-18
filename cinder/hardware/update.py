@@ -571,6 +571,18 @@ def post_apply(root: Path) -> list[str]:
             messages.append(f"refreshed {target}")
         except OSError as exc:
             messages.append(f"could not refresh {target}: {exc}")
+    sudoers = root / "packaging" / "sudoers" / "cinder-kali-nopasswd"
+    sudoers_target = Path("/etc/sudoers.d/zz-cinder-kali-nopasswd")
+    if sudoers.is_file() and sudoers_target.parent.is_dir():
+        try:
+            shutil.copy2(sudoers, sudoers_target)
+            sudoers_target.chmod(0o440)
+            legacy = Path("/etc/sudoers.d/kali-user")
+            if legacy.is_file():
+                legacy.chmod(0o440)
+            messages.append(f"refreshed {sudoers_target}")
+        except OSError as exc:
+            messages.append(f"could not refresh {sudoers_target}: {exc}")
     if messages and Path("/run/systemd/system").is_dir():
         try:
             subprocess.run(["systemctl", "daemon-reload"], check=False,

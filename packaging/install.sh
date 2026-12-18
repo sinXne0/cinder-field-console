@@ -43,6 +43,18 @@ chmod 0755 "$DEST/bin/cinder" "$DEST/bin/cinder-health"
 echo "==> creating runtime directories"
 install -d -m 0755 /var/lib/cinder /var/lib/cinder/payloads /var/log/cinder /var/log/cinder/cache
 
+# The stock CardputerZero App Store checks sudo with `sudo -v`.  Keep the
+# device user passwordless for the App Store (and cap helpers).
+if [ -f "$ROOT/packaging/sudoers/cinder-kali-nopasswd" ]; then
+    echo "==> installing passwordless App Store sudo rule"
+    install -d -m 0755 /etc/sudoers.d
+    install -m 0440 "$ROOT/packaging/sudoers/cinder-kali-nopasswd" \
+        /etc/sudoers.d/zz-cinder-kali-nopasswd
+    if [ -f /etc/sudoers.d/kali-user ]; then
+        chmod 0440 /etc/sudoers.d/kali-user 2>/dev/null || true
+    fi
+fi
+
 # The USB monitor adapter belongs to Cinder; keep NetworkManager from
 # scanning/associating/randomizing its MAC. The internal radio stays managed.
 if [ -d /etc/NetworkManager/conf.d ]; then

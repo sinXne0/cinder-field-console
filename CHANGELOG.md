@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.67.0 — 2026-12-18
+
+### Cap LoRa-1262 GPS/LoRa and passwordless App Store
+
+- **Cap LoRa-1262 GNSS now powers up and starts automatically.** Cardputer
+  boots with `ext_5v_out` off, so Cinder's probe never saw the cap and gpsd
+  never received NMEA. Shared `cappower` control now enables the EXT/Grove
+  5V rails at Cinder startup and before every GPS/LoRa/CC1101 cap probe, and
+  keeps them on while gpsd is using the shared cap.
+- **GPS hotplug is immediate and wakes the receiver.** The watcher checks at
+  startup instead of waiting, configures `/dev/ttyS0` at 115200 8N1, sends
+  the CASIC wake query (`$PCAS06,0*1B`), detects the cap by I2C `0x43` or
+  live NMEA, and restarts a socket-activated gpsd without `-n` so gpsd
+  streams on the cap. The GPS screen shows `cap pwr on` and the NMEA view
+  can start gpsd itself.
+- **LoRa SX1262 probe and power.** `Sx1262.probe()` powers the cap before
+  checking the antenna switch, stale device errors are cleared before the
+  TCXO/config sequence, and stopping LoRa no longer cuts the shared rail
+  (which also powers the GNSS receiver).
+- **All CardputerZero caps.** CC1101 probing powers the shared rail before
+  checking for the LoRa cap, and the GPS, LoRa and sub-GHz screens link to
+  the stock CardputerZero cap apps (GPS, LoRa, SubG Chat, NFC) through the
+  installed APPLaunch entries. Cinder releases its gpsd/radio sessions
+  before launching a stock cap app and resumes after it exits.
+- **Passwordless App Store.** The stock App Store validates privileges with
+  `sudo -v`, which still prompted for a password for `kali` despite
+  NOPASSWD. Cinder now installs and repairs
+  `/etc/sudoers.d/zz-cinder-kali-nopasswd` (`Defaults:kali !authenticate`)
+  at startup and on install/OTA update, so installs never ask for a
+  password.
+- Added tests for shared cap power, UART wake/prepare, immediate GPS
+  hotplug, LoRa/CC1101 probe power ordering and the sudoers drop-in; full
+  suite is 778 passed, 1 skipped with `ruff check --select F,E9` clean.
+
 ## 0.66.0 — 2026-12-16
 
 ### RF waveform bench and Cinder NetPoison

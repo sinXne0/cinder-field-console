@@ -251,3 +251,126 @@ def test_gpsd_fix_waits_through_a_socket_timeout(monkeypatch):
     assert fix is not None
     assert fix.lat == 40.0
     assert fix.lon == -75.0
+
+
+def test_cap_power_enables_rails_without_disabling_them(tmp_path, monkeypatch):
+    from cinder.hardware import cappower
+
+    ext = tmp_path / "ext_5v_out"
+    grove = tmp_path / "grove_5v_out"
+    ext.write_text("0\n", encoding="ascii")
+    grove.write_text("0\n", encoding="ascii")
+    monkeypatch.setattr(cappower, "LEDS", (str(ext), str(grove)))
+    monkeypatch.setattr(cappower, "SETTLE_SECONDS", 0)
+    assert cappower.enable_cap_power() is True
+    assert ext.read_text().strip() == "1"
+    assert grove.read_text().strip() == "1"
+    assert cappower.cap_power_enabled() is True
+    status = cappower.cap_power_status()
+    assert status["available"] is True and status["on"] is True
+    ext.write_text("0\n", encoding="ascii")
+    assert cappower.enable_cap_power() is True
+    assert ext.read_text().strip() == "1"
+
+
+def test_lora_cap_power_keeps_shared_rail_on(monkeypatch):
+    from cinder.hardware import cappower, lora
+
+    monkeypatch.setattr(cappower, "enable_cap_power", lambda: True)
+    power = lora.CapPower()
+    assert power.enable() is True
+    assert power.on is True
+    power.disable()
+    assert power.on is False
+    assert not hasattr(power, "saved")
+
+
+def test_prepare_cap_gps_configures_uart_and_wakes(tmp_path, monkeypatch):
+    import os
+    import pty
+    import select
+
+    master, slave = pty.openpty()
+    try:
+        path = os.ttyname(slave)
+        ok, message = wardrive.prepare_cap_gps(path, wake=True)
+        assert ok, message
+        ready, _w, _x = select.select([master], [], [], 1.0)
+        assert master in ready
+        assert os.read(master, 64) == wardrive.CAP_GPS_WAKE
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_cap_gps_device_falls_back_when_serial0_is_absent(tmp_path, monkeypatch):
+    tty = tmp_path / "ttyS0"
+    tty.write_text("")
+    monkeypatch.setattr(
+        wardrive, "CAP_GPS_DEVICES", (str(tmp_path / "missing"), str(tty)))
+    assert wardrive.cap_gps_device() == str(tty.resolve())
+
+
+def test_cap_gps_present_powers_cap_before_antenna_probe(monkeypatch):
+    from cinder.hardware import cappower, lora
+
+    calls = []
+    monkeypatch.setattr(
+        cappower, "enable_cap_power",
+        lambda: calls.append("power") or True)
+
+    def present(self):
+        calls.append("antenna")
+        return True
+
+    monkeypatch.setattr(lora.Pi4ioAntenna, "present", present)
+    monkeypatch.setattr(wardrive, "_cap_nmea_at", 0.0)
+    monkeypatch.setattr(wardrive, "_cap_nmea_value", False)
+    assert wardrive.cap_gps_present() is True
+    assert calls == ["power", "antenna"]
+
+
+def test_cap_gps_present_accepts_live_nmea_fallback(monkeypatch):
+    from cinder.hardware import cappower, lora
+
+    monkeypatch.setattr(cappower, "enable_cap_power", lambda: True)
+    monkeypatch.setattr(lora.Pi4ioAntenna, "present", lambda self: False)
+    monkeypatch.setattr(wardrive, "gpsd_running", lambda: False)
+    monkeypatch.setattr(wardrive, "serial_nmea_seen", lambda timeout=0.45: True)
+    monkeypatch.setattr(wardrive, "_cap_nmea_at", 0.0)
+    monkeypatch.setattr(wardrive, "_cap_nmea_value", False)
+    assert wardrive.cap_gps_present() is True
+
+
+def test_gps_hotplug_starts_without_initial_delay(tmp_path, monkeypatch):
+    from cinder.app import App
+
+    calls = []
+    monkeypatch.setattr(wardrive, "serial_gps_devices", lambda: [])
+    monkeypatch.setattr(wardrive, "cap_gps_present", lambda: True)
+    monkeypatch.setattr(wardrive, "gpsd_running", lambda: False)
+    monkeypatch.setattr(
+        wardrive, "ensure_gpsd",
+        lambda restart=False, source="auto": (
+            calls.append((restart, source)) or (True, "started on cap")))
+
+    class StopEvent:
+        def __init__(self):
+            self.waits = []
+
+        def is_set(self):
+            return False
+
+        def wait(self, timeout):
+            self.waits.append(timeout)
+            return True
+
+    fake = SimpleNamespace(
+        settings=SimpleNamespace(gps_source="auto", wardrive_auto_gpsd=True),
+        log=SimpleNamespace(event=lambda *a, **k: None),
+        _gps_stop=StopEvent(),
+    )
+    fake._gps_hotplug_once = lambda last: App._gps_hotplug_once(fake, last)
+    App._gps_hotplug_loop(fake)
+    assert calls == [(False, "auto")]
+    assert fake._gps_stop.waits == [2.0]

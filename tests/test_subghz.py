@@ -595,3 +595,24 @@ def test_frequency_presets_include_433_92(tmp_path):
         assert session.freq_mhz == 433.92
     finally:
         app.shutdown()
+
+
+def test_probe_powers_cap_before_lora_antenna_check(tmp_path, monkeypatch):
+    from cinder.hardware import lora
+
+    calls = []
+    monkeypatch.setattr(
+        subghz.cappower, "enable_cap_power",
+        lambda: calls.append("power") or True)
+
+    def present(self):
+        calls.append("antenna")
+        return True
+
+    monkeypatch.setattr(lora.Pi4ioAntenna, "present", present)
+    session = subghz.SubGhzSession(
+        type("P", (), {"data": tmp_path})(), radio=_radio())
+    result = session.probe()
+    assert calls == ["power", "antenna"]
+    assert result["ready"] is False
+    assert "LoRa" in result["error"]

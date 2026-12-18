@@ -36,6 +36,7 @@ try:
 except ImportError:  # optional; only HackRF IQ import needs it
     np = None
 
+from . import cappower
 from .capability import run, tool
 from .lora import GpioLine
 
@@ -787,8 +788,10 @@ class SubGhzSession:
         return self._ready
 
     def probe(self) -> dict:
-        # The CC1101 and LoRa caps share one slot.  The LoRa antenna switch is
-        # visible at I2C 0x43; refuse before powering the CC1101 path.
+        # The CC1101 and LoRa caps share one slot.  Power the shared rail
+        # first so the LoRa antenna switch at I2C 0x43 is visible and we do
+        # not energize the CC1101 control lines on a LoRa cap.
+        cappower.enable_cap_power()
         try:
             from .lora import Pi4ioAntenna
             if Pi4ioAntenna().present():

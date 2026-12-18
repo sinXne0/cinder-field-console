@@ -125,5 +125,24 @@ def launch_argv(entry: AppEntry) -> list[str]:
     return [part for part in parts if not part.startswith("%")]
 
 
+def launch(app, query: str) -> bool:
+    """Launch an installed native app on the device framebuffer by name."""
+    if app.sim:
+        app.toast(f"simulator: would launch {query}")
+        return True
+    entry = find_app(query)
+    if entry is None:
+        app.toast(f"{query} app not installed")
+        return False
+    argv = launch_argv(entry)
+    if not argv:
+        app.toast("this app has no launch command")
+        return False
+    if app.launch_fullscreen(argv, entry.name, cwd=entry.path or None):
+        return True
+    app.toast("app did not start")
+    return False
+
+
 def categories() -> list[str]:
     return sorted({app.category for app in installed_apps()})

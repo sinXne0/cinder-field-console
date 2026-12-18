@@ -1,0 +1,4 @@
+# Installed by CINDER: passwordless sudo for the device user so the
+# native CardputerZero App Store never prompts for a password.
+kali ALL=(ALL:ALL) NOPASSWD: ALL
+Defaults:kali !authenticate

@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from .. import theme
-from ..hardware import store, zerodesk
+from ..hardware import appstore, store, zerodesk
 from ..ui.widgets import MenuItem
 from .base import ListScreen, TextScreen
 from .dialogs import OutputScreen
@@ -14,7 +12,7 @@ from .run import run_output
 COLS = 4
 ROWS = 2
 PAGE = COLS * ROWS
-APPSTORE = Path("/usr/share/APPLaunch/bin/M5CardputerZero-AppStore")
+APPSTORE = appstore.APPSTORE
 
 
 def launch_app_store(app) -> bool:
@@ -25,6 +23,9 @@ def launch_app_store(app) -> bool:
     if not APPSTORE.is_file():
         app.toast("CardputerZero App Store is not installed")
         return False
+    # The stock App Store checks sudo with `sudo -v`; make sure the
+    # passwordless rule is present before handing over the framebuffer.
+    appstore.ensure_passwordless_sudo()
     if app.launch_fullscreen([str(APPSTORE)], "CardputerZero Store"):
         return True
     app.toast("App Store did not start")

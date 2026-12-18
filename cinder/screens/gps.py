@@ -5,7 +5,7 @@ from __future__ import annotations
 import subprocess
 
 from .. import theme
-from ..hardware import wardrive
+from ..hardware import apps, cappower, wardrive
 from ..ui.canvas import Canvas
 from ..ui.widgets import draw_bottom_bar, draw_top_bar
 from .base import Screen, TextScreen
@@ -50,12 +50,15 @@ class GpsScreen(Screen):
             self.reader.start_diagnostics()
 
     def hints(self):
-        return [("r", "Restart"), ("g", "Source"), ("n", "NMEA"),
+        return [("r", "Restart"), ("g", "Source"), ("o", "Stock app"),
                 ("esc", "Back")]
 
     def on_key(self, event) -> bool:
         if event.key == "esc":
             self.app.back()
+            return True
+        if event.key == "o":
+            apps.launch(self.app, "GPS")
             return True
         if event.key == "r":
             source = getattr(self.app.settings, "gps_source", "auto")
@@ -146,6 +149,13 @@ class GpsScreen(Screen):
         devices = wardrive.serial_gps_details()
         identity = devices[0] if devices else {}
         device = str(diag.get("device") or identity.get("device") or "")
+        if not device and source in ("auto", "cap"):
+            # Before the diagnostics thread's first pass, show the receiver
+            # already named on gpsd's command line (e.g. /dev/ttyS0).
+            for path in wardrive.gpsd_device_paths():
+                if "ttyS" in path or "serial" in path:
+                    device = path
+                    break
         by_id = str(identity.get("by_id") or "")
         driver = str(diag.get("driver") or "")
         bps = diag.get("bps")
@@ -154,6 +164,8 @@ class GpsScreen(Screen):
         c.text((theme.WIDTH - theme.PAD, theme.CONTENT_TOP + 5),
                f"source {source}", 8, theme.TEXT_DIM, anchor="ra")
         y = theme.CONTENT_TOP + 20
+        power = cappower.cap_power_status()
+        power_on = bool(power.get("on"))
         receiver = "no USB/cap GPS detected"
         if device:
             receiver = device
@@ -163,11 +175,15 @@ class GpsScreen(Screen):
                 receiver += f" · {bps}"
             if by_id:
                 receiver += " · by-id"
+            if power_on:
+                receiver += " · cap pwr on"
             colour = theme.ACID
         elif source == "phone":
             receiver = "phone GPS only (open QR page)"
             colour = theme.TEXT_DIM
         else:
+            if power.get("available") and not power_on:
+                receiver = "cap power off · press r to restart"
             colour = theme.AMBER
         self._row(c, y, "RECEIVER", receiver, colour)
         y += 13
@@ -244,7 +260,8 @@ class GpsScreen(Screen):
 
         if device and not fresh:
             if sats == 0:
-                guide = "Outdoors, clear sky; cold start can take 15-30 min."
+                guide = ("Receiver connected; clear sky needed "
+                         "(cold fix can take 15-30 min).")
             else:
                 guide = f"{sats} satellites visible; still acquiring a fix."
             c.text((theme.PAD, y), c.fit(guide, theme.WIDTH - theme.PAD * 2, 8),
@@ -254,7 +271,7 @@ class GpsScreen(Screen):
                    8, theme.ACID)
         else:
             c.text((theme.PAD, y),
-                   "Plug the GPS into USB; press g for USB source.",
+                   "Cap GPS: press r · USB dongle: press g for source.",
                    8, theme.TEXT_FAINT)
         draw_bottom_bar(c, self, f"src {source}")
 
@@ -294,6 +311,10 @@ class GpsNmeaScreen(TextScreen):
         self.loading = True
 
         def work(job):
+            source = wardrive.GpsReader.normalize_source(
+                getattr(self.app.settings, "gps_source", "auto"))
+            if source in ("auto", "cap", "dongle") and not wardrive.gpsd_running():
+                wardrive.ensure_gpsd(restart=False, source=source)
             job.log("$ timeout 2 gpspipe -r")
             try:
                 result = subprocess.run(

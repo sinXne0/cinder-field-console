@@ -168,3 +168,41 @@ def test_sx1262_configure_sequence():
                payload[1:5] == frequency for payload in sent)
     assert radio.configured
     assert radio.profile is not None and radio.profile.code == "US"
+
+
+def test_sx1262_probe_powers_cap_before_antenna_check(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        lora.cappower, "enable_cap_power",
+        lambda: calls.append("power") or True)
+    monkeypatch.setattr(lora.cappower, "cap_power_enabled", lambda: True)
+    monkeypatch.setattr(
+        lora.cappower, "cap_power_status", lambda: {"available": True})
+    radio = lora.Sx1262()
+
+    def present(self):
+        calls.append("antenna")
+        return True
+
+    monkeypatch.setattr(radio.antenna, "present", present.__get__(radio.antenna))
+    result = radio.probe()
+    assert calls == ["power", "antenna"]
+    assert result["antenna"] is True
+    assert result["power"] is True and result["power_available"] is True
+
+
+def test_sx1262_configure_clears_device_errors_first():
+    radio = lora.Sx1262()
+    sent = []
+
+    def fake_xfer(payload):
+        sent.append(list(payload))
+        return [0] * len(payload)
+
+    radio._xfer = fake_xfer
+    radio.configure(lora.LoraSettings(region="US", callsign="N0CALL"))
+    clear = next(i for i, p in enumerate(sent) if p and p[0] == 0x07)
+    tcxo = next(i for i, p in enumerate(sent) if p and p[0] == 0x97)
+    assert clear < tcxo
+    assert any(p[0] == 0x97 and p[1:] == [0x06, 0x00, 0x02, 0x80]
+               for p in sent)

@@ -112,12 +112,24 @@ class SubGhzScreen(ListScreen):
                      status="available", icon="settings"),
             MenuItem("Probe cap", "power + read CC1101 ID",
                      status="available", icon="power"),
+            MenuItem("Official SubG Chat", "stock Cap CC1101 chat",
+                     status="available", icon="net"),
+            MenuItem("Official NFC reader", "stock Cap CC1101 NFC",
+                     status="available", icon="shield"),
             MenuItem("How it works", "OOK, replay, legal limits",
                      status="available", icon="help"),
         ]
         self.set_items(items, keep=True)
 
     def on_activate(self, item: MenuItem) -> None:
+        if item.label == "Official SubG Chat":
+            from ..hardware import apps
+            apps.launch(self.app, "SubG Chat")
+            return
+        if item.label == "Official NFC reader":
+            from ..hardware import apps
+            apps.launch(self.app, "NFC")
+            return
         if item.label == "Listen / capture":
             self.app.push(SubGhzListenScreen(self.app))
         elif item.label.startswith("Captures"):

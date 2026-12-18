@@ -203,15 +203,25 @@ def test_ensure_gpsd_routes_selected_receiver(monkeypatch):
     monkeypatch.setattr(wardrive.subprocess, "Popen", FakePopen)
     monkeypatch.setattr(wardrive.subprocess, "run", lambda *a, **k: None)
     monkeypatch.setattr(wardrive, "_gpsd_pids", lambda: [])
+    prepared = []
+    monkeypatch.setattr(
+        wardrive, "prepare_cap_gps",
+        lambda device=None, wake=True: (
+            prepared.append(device) or (True, "ready")))
 
     def run(source, expected):
         FakePopen.calls.clear()
+        prepared.clear()
         states = iter([False, True])
         monkeypatch.setattr(wardrive, "gpsd_running",
                             lambda: next(states, True))
         ok, message = wardrive.ensure_gpsd(restart=True, source=source)
         assert ok, message
         assert FakePopen.calls[0] == expected
+        if "/dev/ttyS0" in expected:
+            assert prepared == ["/dev/ttyS0"]
+        else:
+            assert prepared == []
 
     base = ["gpsd", "-n", "-F", "/run/gpsd.sock"]
     run("cap", base + ["-s", "115200", "/dev/ttyS0"])

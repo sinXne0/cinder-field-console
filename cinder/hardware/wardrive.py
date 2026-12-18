@@ -14,10 +14,12 @@ import json
 import os
 import re
 import secrets
+import select
 import socket
 import ssl
 import subprocess
 import tempfile
+import termios
 import threading
 import time
 import urllib.parse
@@ -25,6 +27,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import cappower
 from .capability import run, tool
 
 WIGLE_URL = "https://api.wigle.net/api/v2/file/upload"
@@ -39,6 +42,11 @@ GPSD_TCP = ("127.0.0.1", 2947)
 ANTENNA_LABELS = {"OPEN": "INT ANT", "OK": "EXT ANT", "SHORT": "ANT SHORT"}
 GNSS_NAMES = {0: "GPS", 1: "SBAS", 2: "GAL", 3: "BDS", 4: "IMES",
               5: "QZSS", 6: "GLO"}
+CAP_GPS_DEVICES = ("/dev/serial0", "/dev/ttyS0", "/dev/ttyAMA0")
+CAP_GPS_BAUD = 115200
+#: CASIC query that wakes the ATGM336H from hardsleep.  Sleep state persists
+#: across restarts (VBAT backed), so the stock init script sends this too.
+CAP_GPS_WAKE = b"$PCAS06,0*1B\r\n"
 
 
 def antenna_label(status: str) -> str:
@@ -498,20 +506,178 @@ def gpsd_uptime_seconds() -> int:
 
 
 def cap_gps_device() -> str:
-    path = Path("/dev/serial0")
+    for name in CAP_GPS_DEVICES:
+        path = Path(name)
+        try:
+            if path.exists():
+                return str(path.resolve())
+        except OSError:
+            continue
+    return ""
+
+
+def _raw_serial_open(device: str, baud: int = CAP_GPS_BAUD) -> int:
+    fd = os.open(device, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     try:
-        return str(path.resolve()) if path.exists() else ""
+        attrs = termios.tcgetattr(fd)
+        cflag = attrs[2]
+        cflag &= ~(termios.PARENB | termios.CSTOPB | termios.CSIZE)
+        cflag |= termios.CS8 | termios.CREAD | termios.CLOCAL
+        if hasattr(termios, "CRTSCTS"):
+            cflag &= ~termios.CRTSCTS
+        cc = list(attrs[6])
+        cc[termios.VMIN] = 0
+        cc[termios.VTIME] = 0
+        speed = getattr(termios, f"B{baud}", termios.B115200)
+        termios.tcsetattr(
+            fd, termios.TCSANOW,
+            [0, 0, cflag, 0, speed, speed, cc])
+        termios.tcflush(fd, termios.TCIOFLUSH)
+        return fd
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+
+def _write_serial(fd: int, data: bytes, timeout: float = 0.5) -> bool:
+    view = memoryview(data)
+    deadline = time.monotonic() + timeout
+    while view:
+        try:
+            written = os.write(fd, view)
+            if written <= 0:
+                return False
+            view = view[written:]
+        except BlockingIOError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            try:
+                _ready, writable, _error = select.select(
+                    [], [fd], [], remaining)
+            except (OSError, ValueError):
+                return False
+            if not writable:
+                return False
+        except OSError:
+            return False
+    return True
+
+
+def _read_nmea_sample(device: str, timeout: float = 0.45,
+                      wake: bool = True) -> bytes:
+    try:
+        fd = _raw_serial_open(device)
     except OSError:
-        return ""
+        return b""
+    try:
+        if wake:
+            _write_serial(fd, CAP_GPS_WAKE)
+        deadline = time.monotonic() + max(0.0, timeout)
+        data = bytearray()
+        while len(data) < 2048:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                ready, _writable, _error = select.select(
+                    [fd], [], [], remaining)
+            except (OSError, ValueError):
+                break
+            if not ready:
+                break
+            try:
+                chunk = os.read(fd, 512)
+            except BlockingIOError:
+                continue
+            except OSError:
+                break
+            if not chunk:
+                break
+            data.extend(chunk)
+            if b"$G" in data or b"$P" in data:
+                break
+        return bytes(data)
+    finally:
+        if wake:
+            try:
+                termios.tcflush(fd, termios.TCOFLUSH)
+            except OSError:
+                pass
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def prepare_cap_gps(device: str | None = None,
+                    wake: bool = True) -> tuple[bool, str]:
+    """Configure the cap UART for 115200 8N1 and wake the GNSS receiver."""
+    target = device or cap_gps_device()
+    if not target:
+        return False, "cap GPS UART not found"
+    try:
+        fd = _raw_serial_open(target)
+    except OSError as exc:
+        return False, f"cannot open {target}: {exc}"
+    try:
+        if wake and not _write_serial(fd, CAP_GPS_WAKE):
+            return False, f"cannot wake GPS on {target}"
+        if wake:
+            # Give the UART a moment to transmit, then drop any untransmitted
+            # tail so close() cannot block on a silent/disconnected port.
+            time.sleep(0.04)
+            try:
+                termios.tcflush(fd, termios.TCOFLUSH)
+            except OSError:
+                pass
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+    return True, f"cap GPS ready on {target}"
+
+
+_cap_nmea_lock = threading.Lock()
+_cap_nmea_at = 0.0
+_cap_nmea_value = False
+
+
+def serial_nmea_seen(device: str | None = None, timeout: float = 0.45) -> bool:
+    target = device or cap_gps_device()
+    if not target:
+        return False
+    sample = _read_nmea_sample(target, timeout=timeout, wake=True)
+    return b"$G" in sample or b"$P" in sample
 
 
 def cap_gps_present() -> bool:
-    """True when the LoRa cap (and its I2C antenna switch) is attached."""
+    """True when the Cap LoRa-1262 (or its GNSS UART) is present and powered."""
+    global _cap_nmea_at, _cap_nmea_value
+    cappower.enable_cap_power()
     try:
         from .lora import Pi4ioAntenna
-        return bool(Pi4ioAntenna().present())
+        if Pi4ioAntenna().present():
+            return True
     except Exception:
+        pass
+    # Some cap revisions/seat states can hide the I2C expander briefly; also
+    # accept live NMEA on the cap UART.  Negative probes are cached so status
+    # polling on a CC1101 cap does not open the UART every frame.
+    if gpsd_running():
         return False
+    with _cap_nmea_lock:
+        if time.monotonic() - _cap_nmea_at < 2.5:
+            return _cap_nmea_value
+    value = serial_nmea_seen(timeout=0.45)
+    with _cap_nmea_lock:
+        _cap_nmea_at = time.monotonic()
+        _cap_nmea_value = value
+    return value
 
 
 def gpsd_running() -> bool:
@@ -527,6 +693,18 @@ def gpsd_running() -> bool:
     return True
 
 
+def _gpsd_streams() -> bool:
+    """True when a running gpsd was started with ``-n`` (do not wait)."""
+    for pid in _gpsd_pids():
+        try:
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        if b"-n" in args:
+            return True
+    return False
+
+
 def gps_dongle_status() -> dict:
     return {
         "gpsd": gpsd_running(),
@@ -534,6 +712,7 @@ def gps_dongle_status() -> dict:
         "devices": serial_gps_devices(),
         "cap": cap_gps_present(),
         "cap_device": cap_gps_device(),
+        "cap_power": cappower.cap_power_status(),
     }
 
 
@@ -549,6 +728,23 @@ def gps_devices_for(source: str = "auto") -> list[str]:
     return usb or ([cap] if cap else [])
 
 
+def stop_gpsd() -> None:
+    """Stop systemd/Cinder gpsd instances and remove stale sockets."""
+    for command in (["systemctl", "stop", "gpsd.socket", "gpsd.service"],
+                    ["pkill", "-x", "gpsd"]):
+        try:
+            subprocess.run(command, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=8,
+                           check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    for path in GPSD_SOCKETS:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def ensure_gpsd(restart: bool = False, source: str = "auto") -> tuple[bool, str]:
     """Start gpsd on the receiver selected by ``source``.
 
@@ -561,35 +757,28 @@ def ensure_gpsd(restart: bool = False, source: str = "auto") -> tuple[bool, str]
     current_devices = gpsd_device_paths() if running else []
     mismatch = bool(devices and current_devices
                     and sorted(current_devices) != sorted(devices))
-    if running and not (restart and devices) and not mismatch:
+    streaming = _gpsd_streams() if running else False
+    if running and not (restart and devices) and not mismatch and streaming:
         return True, "gpsd is running"
     if running or _gpsd_pids() or devices:
         # Always stop systemd's cap-oriented socket before starting our own
         # receiver selection.  Otherwise socket activation can start gpsd on
         # /dev/ttyS0 while a USB receiver is present.
-        for command in (["systemctl", "stop", "gpsd.socket", "gpsd.service"],
-                        ["pkill", "-x", "gpsd"]):
-            try:
-                subprocess.run(command, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=8,
-                               check=False)
-            except (OSError, subprocess.SubprocessError):
-                pass
+        stop_gpsd()
         for _ in range(30):
             if not _gpsd_pids():
                 break
             time.sleep(0.1)
         if _gpsd_pids():
             return False, "gpsd is still running; stop it manually"
-        for path in GPSD_SOCKETS:
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
     if not devices:
         return False, "no USB GPS dongle or LoRa cap GPS found"
     if tool("gpsd") is None:
         return False, "gpsd is not installed (sudo apt install gpsd)"
+    if cap_device and cap_device in devices:
+        # Wake the CASIC receiver before gpsd claims the UART.  Best effort:
+        # gpsd can still autodetect if the wake ioctl is unavailable.
+        prepare_cap_gps(cap_device)
     argv = ["gpsd", "-n", "-F", str(GPSD_SOCKET)]
     if len(devices) == 1 and cap_device and devices[0] == cap_device:
         # The Cap LoRa GPS runs at 115200; USB receivers autobaud.

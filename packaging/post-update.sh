@@ -49,6 +49,17 @@ if command -v modinfo >/dev/null 2>&1 && modinfo 88XXau >/dev/null 2>&1; then
     done
 fi
 
+# The stock App Store validates sudo with `sudo -v`; keep it passwordless.
+if [ -f "$ROOT/packaging/sudoers/cinder-kali-nopasswd" ]; then
+    install -d -m 0755 /etc/sudoers.d
+    install -m 0440 "$ROOT/packaging/sudoers/cinder-kali-nopasswd" \
+        /etc/sudoers.d/zz-cinder-kali-nopasswd
+    if [ -f /etc/sudoers.d/kali-user ]; then
+        chmod 0440 /etc/sudoers.d/kali-user 2>/dev/null || true
+    fi
+    echo "    refreshed /etc/sudoers.d/zz-cinder-kali-nopasswd"
+fi
+
 # ZeroDesk's Linux Desktop window needs the real Kali XFCE Wayland session.
 # The helper is idempotent and a no-op when ZeroDesk is absent.
 if [ -x "$ROOT/packaging/kali-desktop.sh" ]; then

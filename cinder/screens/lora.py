@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..hardware import aprs, lora
+from ..hardware import apps, aprs, lora
 from ..ui.widgets import MenuItem
 from .base import ListScreen, TextScreen
 from .run import run_output
@@ -101,12 +101,17 @@ class LoraScreen(ListScreen):
                      status="available", icon="settings"),
             MenuItem("Diagnostics", "radio + settings",
                      status="available", icon="shield"),
+            MenuItem("Official LoRa app", "stock Cap LoRa-1262 chat",
+                     status="available", icon="power"),
         ]
         self.set_items(items, keep=True)
 
     def on_activate(self, item: MenuItem) -> None:
         session = _session(self.app)
         status = session.status()
+        if item.label == "Official LoRa app":
+            apps.launch(self.app, "LoRa")
+            return
         if item.label == "Start radio":
             ok, message = session.start()
             if not ok:

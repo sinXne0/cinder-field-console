@@ -978,6 +978,18 @@ class App:
             target=self._poll_system, name="cinder-sysmon", daemon=True)
         self._poller.start()
         if not self.sim:
+            from .hardware import appstore, cappower
+            try:
+                # Power the expansion cap before the first GPS/LoRa probe so a
+                # cold boot never sees an unpowered Cap LoRa-1262.
+                cappower.enable_cap_power()
+            except Exception:
+                pass
+            try:
+                # Keep the stock App Store passwordless (`sudo -v` check).
+                appstore.ensure_passwordless_sudo()
+            except Exception:
+                pass
             self._gps_stop.clear()
             self._gps_thread = threading.Thread(
                 target=self._gps_hotplug_loop, name="cinder-gps-hotplug",
@@ -988,39 +1000,50 @@ class App:
             self._upload_thread = upload_queue.start_worker(
                 self.paths, self.log, self._upload_stop)[1]
 
+    def _gps_hotplug_once(self, last_devices: tuple[str, ...] | None
+                          ) -> tuple[str, ...] | None:
+        """One GPS watchdog pass.  Returns the new device-state marker."""
+        from .hardware import wardrive
+        if not getattr(self.settings, "wardrive_auto_gpsd", True):
+            return None
+        source = getattr(self.settings, "gps_source", "auto")
+        if source not in ("auto", "dongle", "cap"):
+            return None
+        if getattr(self, "suspended_app", None) is not None:
+            # A stock cap app owns the UART/radio; resume after it exits.
+            return last_devices
+        usb = wardrive.serial_gps_devices()
+        cap = wardrive.cap_gps_present() if source in ("auto", "cap") else False
+        if source == "dongle" and not usb:
+            return ()
+        if source == "cap" and not cap:
+            return ()
+        devices = tuple(usb or (["cap"] if cap else []))
+        if not devices:
+            return ()
+        first = last_devices is None
+        changed = last_devices is not None and devices != last_devices
+        if not wardrive.gpsd_running():
+            ok, message = wardrive.ensure_gpsd(restart=False, source=source)
+            if ok:
+                self.log.event("gps", "started", detail=message)
+        elif changed or first or not wardrive._gpsd_streams():
+            ok, message = wardrive.ensure_gpsd(restart=True, source=source)
+            if ok:
+                self.log.event("gps", "reconnected", detail=message)
+        return devices
+
     def _gps_hotplug_loop(self) -> None:
         """Start/rebind gpsd when a USB or cap GPS appears."""
-        from .hardware import wardrive
         last_devices: tuple[str, ...] | None = None
-        while not self._gps_stop.wait(2.0):
+        while not self._gps_stop.is_set():
             try:
-                if not getattr(self.settings, "wardrive_auto_gpsd", True):
-                    continue
-                source = getattr(self.settings, "gps_source", "auto")
-                if source not in ("auto", "dongle", "cap"):
-                    continue
-                usb = wardrive.serial_gps_devices()
-                cap = wardrive.cap_gps_present() if source in ("auto", "cap") else False
-                devices = tuple(usb or (["cap"] if cap else []))
-                if not devices:
-                    last_devices = ()
-                    continue
-                if source == "dongle" and not usb:
-                    continue
-                if source == "cap" and not cap:
-                    continue
-                changed = last_devices is not None and devices != last_devices
-                last_devices = devices
-                if not wardrive.gpsd_running():
-                    ok, message = wardrive.ensure_gpsd(restart=False, source=source)
-                    if ok:
-                        self.log.event("gps", "started", detail=message)
-                elif changed:
-                    ok, message = wardrive.ensure_gpsd(restart=True, source=source)
-                    if ok:
-                        self.log.event("gps", "reconnected", detail=message)
+                if getattr(self, "suspended_app", None) is None:
+                    last_devices = self._gps_hotplug_once(last_devices)
             except Exception:
-                continue
+                pass
+            if self._gps_stop.wait(2.0):
+                break
 
     def stop_poller(self) -> None:
         self._poll_stop.set()
@@ -1064,6 +1087,31 @@ class App:
                 # A monitor hiccup must never take the UI down.
                 continue
 
+    def _prepare_cap_app_launch(self, argv: list[str], name: str = "") -> None:
+        """Release Cinder-owned cap hardware before a stock cap app starts."""
+        joined = " ".join(argv) + " " + (name or "")
+        try:
+            if "Cap-LoRa-1262-GPS" in joined:
+                from .hardware import wardrive
+                wardrive.stop_gpsd()
+        except Exception:
+            pass
+        if any(tag in joined for tag in (
+                "Cap-LoRa-1262", "/usr/share/Cap-LoRa-1262",
+                "Cap-CC1101")):
+            try:
+                session = getattr(self, "lora_session", None)
+                if session is not None:
+                    session.stop()
+            except Exception:
+                pass
+            try:
+                sub = getattr(self, "subghz", None)
+                if sub is not None:
+                    sub.close()
+            except Exception:
+                pass
+
     def launch_fullscreen(self, argv: list[str], name: str = "",
                           cwd: str | None = None) -> bool:
         """Stop drawing and hand the panel to a native full-screen app."""
@@ -1091,6 +1139,7 @@ class App:
         workdir = cwd if cwd and os.path.isdir(cwd) else "/home/kali"
         env["PWD"] = workdir
         log_path = self.paths.logs / "apps.log"
+        self._prepare_cap_app_launch(argv, name)
         try:
             log_path.parent.mkdir(parents=True, exist_ok=True)
             if log_path.exists() and log_path.stat().st_size > 2_000_000:

@@ -23,7 +23,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import aprs
+from . import aprs, cappower
 
 try:
     import spidev
@@ -354,48 +354,24 @@ class GpioChip:
 
 
 class CapPower:
-    LEDS = ("/sys/class/leds/ext_5v_out/brightness",
-            "/sys/class/leds/grove_5v_out/brightness")
+    """Compatibility wrapper around the shared Cap rail controller.
+
+    The Cap LoRa-1262 shares its EXT 5 V rail between the SX1262 and the
+    GNSS receiver.  Stopping LoRa must not cut power to gpsd, so ``disable``
+    only clears this instance's local flag; the rail stays on until system
+    shutdown.
+    """
+
+    LEDS = cappower.LEDS
 
     def __init__(self):
-        self.saved: dict[str, str] = {}
         self.on = False
 
-    @staticmethod
-    def _read(path: str) -> str | None:
-        try:
-            return Path(path).read_text(encoding="ascii").strip()
-        except OSError:
-            return None
-
-    @staticmethod
-    def _write(path: str, value: str) -> bool:
-        try:
-            Path(path).write_text(value, encoding="ascii")
-            return True
-        except OSError:
-            return False
-
     def enable(self) -> bool:
-        if self.on:
-            return True
-        found = False
-        for path in self.LEDS:
-            current = self._read(path)
-            if current is None:
-                continue
-            self.saved[path] = current
-            if self._write(path, "1"):
-                found = True
-        if found:
-            time.sleep(0.15)
-        self.on = found
-        return found
+        self.on = cappower.enable_cap_power()
+        return self.on
 
     def disable(self) -> None:
-        for path, value in self.saved.items():
-            self._write(path, value)
-        self.saved.clear()
         self.on = False
 
 
@@ -640,6 +616,9 @@ class Sx1262:
                     time.sleep(0.01)
             if last is not None:
                 raise LoraError(f"SX1262 did not answer: {last}")
+            # A power-on reset can leave XOSC_START_ERR latched before the
+            # TCXO command is sent; clear stale errors like RadioLib does.
+            self.clear_device_errors()
             self._write([self.CMD_SET_PACKET_TYPE, 0x01])
             self.wait_busy()
             packet_type = self.get_packet_type()
@@ -667,6 +646,8 @@ class Sx1262:
         self._standby()
         self._write([self.CMD_SET_REGULATOR_MODE, 0x01])
         self.wait_busy()
+        self.clear_device_errors()
+        # DIO3 TCXO: 3.0 V with a 10 ms timeout (matches the stock cap app).
         self._write([self.CMD_SET_DIO3_TCXO, 0x06, 0x00, 0x02, 0x80])
         self.wait_busy()
         self._write([self.CMD_CALIBRATE, 0x7F])
@@ -805,12 +786,14 @@ class Sx1262:
         self.status_text = "closed"
 
     def probe(self) -> dict:
+        cappower.enable_cap_power()
         result = {
             "spi": Path(self.spi_path).exists(),
             "gpio": Path(self.gpio_chip_path).exists(),
             "python": spidev is not None and smbus2 is not None,
             "antenna": False,
-            "power": any(Path(path).exists() for path in CapPower.LEDS),
+            "power": cappower.cap_power_enabled(),
+            "power_available": cappower.cap_power_status()["available"],
             "spi_path": self.spi_path,
         }
         try:
