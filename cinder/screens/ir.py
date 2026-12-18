@@ -97,7 +97,7 @@ class IRScreen(ListScreen):
 
     def _import(self, path: str) -> None:
         ok, message = ir.import_file(self.app.paths, path)
-        self.app.log.event("ir", "import", path=path, ok=ok, message=message)
+        self.app.log.event("ir", "import", path=path, ok=ok, detail=message)
         self.app.toast(message)
         self.refresh()
 
@@ -230,7 +230,7 @@ class IRExportScreen(ListScreen):
             return
         ok, message = ir.save_export(self.app.paths, str(item.data))
         self.app.log.event("ir", "export", remote=str(item.data), ok=ok,
-                           message=message)
+                           detail=message)
         self.app.toast(message if ok else f"Export failed: {message}")
         self.refresh()
 

@@ -336,7 +336,7 @@ class HubEntryScreen(ListScreen):
         self.app.log.event("payload", "hub-install", id=self.entry.get("id"),
                            version=self.entry.get("version"), ok=ok,
                            scopes=self.entry.get("scopes"),
-                           message=message)
+                           detail=message)
         self.app.toast(message)
         if ok:
             self._build()

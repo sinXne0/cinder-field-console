@@ -125,7 +125,7 @@ class PayloadsScreen(ListScreen):
 
     def _import(self, path: str) -> None:
         ok, message = self.store.import_path(path)
-        self.app.log.event("payload", "import", path=path, ok=ok, message=message)
+        self.app.log.event("payload", "import", path=path, ok=ok, detail=message)
         self.app.toast(message)
         self.refresh()
 
@@ -369,7 +369,7 @@ class PayloadDetailScreen(ListScreen):
 
     def _do_delete(self, p: Payload) -> None:
         ok, message = self.store.delete(p)
-        self.app.log.event("payload", "delete", id=p.id, ok=ok, message=message)
+        self.app.log.event("payload", "delete", id=p.id, ok=ok, detail=message)
         self.app.toast(message)
         if ok:
             self.app.back()

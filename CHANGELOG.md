@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.67.1 — 2026-12-18
+
+### Fixed Payload Hub install crash
+
+- Installing or updating a payload from the signed **Payload Hub** no longer
+  crashes Cinder during completion logging (`SessionLog.event() got multiple
+  values for argument 'message'`). Hub installs still use the normal one-tap
+  confirmation and require no passcode.
+- Fixed the same logging-argument collision in payload import/delete and IR
+  import/export events.
+- Added a regression test for the Hub install callback.
+
 ## 0.67.0 — 2026-12-18
 
 ### Cap LoRa-1262 GPS/LoRa and passwordless App Store

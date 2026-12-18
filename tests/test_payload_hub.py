@@ -345,3 +345,26 @@ def test_hub_scope_grant_cannot_be_widened(paths):
     assert payload.hub is True
     assert payload.scopes == ["net"]
     assert payload.managed_scopes == ["net"]
+
+
+def test_hub_install_callback_logs_without_crashing(tmp_path):
+    from cinder.app import App
+    from cinder.screens.payload_hub import HubEntryScreen
+
+    entry, _files = payload_entry()
+    app = App(sim=True, data_dir=tmp_path / "data")
+    events = []
+
+    def event(kind, message, **fields):
+        events.append((kind, message, fields))
+
+    app.log.event = event
+    try:
+        screen = HubEntryScreen(app, entry, {"_sha256": "x"})
+        screen._installed((True, "installed ok"))
+        assert events[-1][0] == "payload"
+        assert events[-1][1] == "hub-install"
+        assert events[-1][2]["detail"] == "installed ok"
+        assert events[-1][2]["ok"] is True
+    finally:
+        app.shutdown()
