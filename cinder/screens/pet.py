@@ -8,6 +8,7 @@ from ..hardware.pet_wardrive import PetWardrive
 from ..ui.canvas import Canvas
 from ..ui.widgets import MenuItem, draw_bottom_bar, draw_top_bar
 from .base import ListScreen, Screen, TextScreen
+from .run import run_job_output
 
 SPRITE_X = 1
 SPRITE_Y = 10
@@ -201,8 +202,18 @@ class PetScreen(Screen):
                                 confirm_label="Upload")
 
     def _do_upload_wardrive(self) -> None:
+        status = self.wardrive.status(max_age=0.0)
+        target_name = str(status.get("latest_name") or "wardrive CSV")
+        wigle = bool(status.get("wigle"))
+        wdg = bool(status.get("wdgwars"))
+
         def work(job):
+            job.log(f"+ upload {target_name}")
+            job.log(f"+ WiGLE {'key set' if wigle else 'key missing'} · "
+                    f"WDGWars {'key set' if wdg else 'key missing'}")
+            job.log("+ connecting to WiGLE / WDGWars...")
             ok, message = self.wardrive.upload(job)
+            job.log(("+ " if ok else "! ") + "upload finished")
             job.progress(1.0, "done")
             return ok, message
 
@@ -218,7 +229,8 @@ class PetScreen(Screen):
             self.app.toast(summary[:64])
             self.app.invalidate()
 
-        self.app.start_job("Pet wardrive upload", work, timeout=420, on_done=done)
+        run_job_output(self.app, f"Upload {target_name}", work,
+                       "Pet / Wardrive / Upload", timeout=420, on_done=done)
 
     def _cycle_gps(self) -> None:
         def work(job):

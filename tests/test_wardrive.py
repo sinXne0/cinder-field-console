@@ -374,3 +374,29 @@ def test_gps_hotplug_starts_without_initial_delay(tmp_path, monkeypatch):
     App._gps_hotplug_loop(fake)
     assert calls == [(False, "auto")]
     assert fake._gps_stop.waits == [2.0]
+
+
+def test_upload_uses_connect_timeout(tmp_path, monkeypatch):
+    paths = SimpleNamespace(data=tmp_path)
+    root = wardrive.wardrive_dir(paths)
+    root.mkdir(parents=True)
+    target = root / "wardrive-20261218-120000.csv"
+    target.write_text(
+        "WigleWifi-1.6,appRelease=CINDER\n" + wardrive.CSV_HEADER + "\n"
+        "aa:bb:cc:dd:ee:ff,Test,[ESS],2026-12-18 12:00:00,6,2437,-40,"
+        "1.0,2.0,3.0,5.0,,,WIFI\n", encoding="utf-8")
+    wardrive.save_credentials(paths, "api-name", "api-token")
+    wardrive.save_wdgwars_key(paths, "a" * 64)
+    calls = []
+
+    def fake_run(argv, timeout=8.0, input_text=None):
+        calls.append(argv)
+        return 0, '{"success": true, "ok": true, "message": "ok"}', ""
+
+    monkeypatch.setattr(wardrive, "run", fake_run)
+    monkeypatch.setattr(wardrive, "tool", lambda name: "/usr/bin/curl")
+    assert wardrive.upload(paths, target)[0] is True
+    assert wardrive.upload_wdgwars(paths, target)[0] is True
+    for argv in calls:
+        assert "--connect-timeout" in argv
+        assert argv[argv.index("--connect-timeout") + 1] == "10"

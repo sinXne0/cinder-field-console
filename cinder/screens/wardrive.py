@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from .. import theme
-from ..hardware import wardrive
+from ..hardware import upload_queue, wardrive
 from ..ui.canvas import Canvas
 from ..ui.widgets import MenuItem, draw_bottom_bar, draw_top_bar
 from .base import ListScreen, Screen, TextScreen
+from .run import run_job_output
 
 
 def _session(app):
@@ -43,7 +44,7 @@ class WardriveScreen(ListScreen):
                          status="available", icon="ir"),
                 MenuItem("WiGLE keys / upload UI", "open web UI",
                          status="available", icon="net"),
-                MenuItem("Upload latest", "api.wigle.net", status="available",
+                MenuItem("Upload latest", "WiGLE + WDGWars", status="available",
                          icon="net", meta={"active": True}),
                 MenuItem("Stop wardriving", status["file"] or "-",
                          status="available", icon="power"),
@@ -152,22 +153,76 @@ class WardriveScreen(ListScreen):
         self.app.toast("wardriving started")
         self._build()
 
-    def _upload(self) -> None:
+    def _upload_target(self):
         target = wardrive.latest_file(self.app.paths)
-        def work(job):
-            ok, message = wardrive.upload(self.app.paths, target, job)
-            self.app.log.event(
-                "wardrive", "upload",
-                file=target.name if target is not None else "",
-                ok=ok, detail=str(message)[:160])
-            job.log(("+ " if ok else "!") + message)
-            job.progress(1.0, "done")
-            return ok
+        if target is None:
+            self.app.toast("no wardrive CSV to upload")
+            return None
+        session = _session(self.app)
+        if session is not None and session.running:
+            active = str(session.status().get("file") or "")
+            if target.name == active:
+                self.app.toast("stop wardriving before uploading the active file")
+                return None
+        return target
 
-        self.start("WiGLE upload", work,
-                   on_done=lambda ok: self.app.toast(
-                       "WiGLE upload accepted" if ok else "WiGLE upload failed"),
-                   timeout=220)
+    def _upload(self) -> None:
+        target = self._upload_target()
+        if target is None:
+            return
+        keys = wardrive.upload_key_status(self.app.paths)
+        if not keys["wigle"] and not keys["wdgwars"]:
+            self.app.toast("set WiGLE + WDGWars keys in web UI")
+            return
+        body = (
+            f"Upload {target.name} to WiGLE and WDGWars using the saved API "
+            "keys. This sends your SSID/BSSID/GPS observations to the "
+            "selected services.")
+        missing = [name for name, ready in (("WiGLE", keys["wigle"]),
+                                            ("WDGWars", keys["wdgwars"]))
+                   if not ready]
+        if missing:
+            body += ("\n\n" + missing[0] + " has no key saved, so only the "
+                     "other service will receive this file.")
+        self.app.require_active("", body, lambda: self._do_upload(target),
+                                confirm_label="Upload")
+
+    def _do_upload(self, target=None) -> None:
+        target = target or self._upload_target()
+        if target is None:
+            return
+        keys = wardrive.upload_key_status(self.app.paths)
+
+        def work(job):
+            job.log(f"+ upload {target.name} ({target.stat().st_size} bytes)")
+            job.log(f"+ WiGLE {'key set' if keys['wigle'] else 'key missing'} · "
+                    f"WDGWars {'key set' if keys['wdgwars'] else 'key missing'}")
+            job.log("+ connecting to WiGLE / WDGWars...")
+            ok, message = wardrive.upload_both(self.app.paths, target, job)
+            if not ok and wardrive.has_observations(target):
+                upload_queue.enqueue(self.app.paths, target.name)
+                message += "\nQueued for retry when online."
+                job.log("! queued for retry when online")
+            self.app.log.event(
+                "wardrive", "upload", file=target.name, ok=ok,
+                detail=str(message)[:160])
+            job.log(("+ " if ok else "! ") + "upload finished")
+            job.progress(1.0, "done")
+            return ok, message
+
+        def done(job):
+            if job.error:
+                self.app.toast("upload failed: " + job.error[:40])
+                return
+            result = job.result or (False, "")
+            ok, message = result if isinstance(result, tuple) else (bool(result), "")
+            parts = [line.split(" — ", 1)[0]
+                     for line in str(message).splitlines() if line.strip()]
+            summary = " · ".join(parts) or ("upload OK" if ok else "upload failed")
+            self.app.toast(summary[:64])
+
+        run_job_output(self.app, f"Upload {target.name}", work,
+                       "Wardrive / Upload", timeout=420, on_done=done)
 
 
 class WardriveQRCodeScreen(Screen):

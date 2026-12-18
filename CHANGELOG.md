@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.67.2 — 2026-12-18
+
+### Fixed wardrive upload feedback and preflight
+
+- Nightrider, Wardrive and Pet uploads now open a live **Output** screen
+  showing the target CSV, saved key status, connection/upload progress and
+  separate WiGLE/WDGWars results instead of running silently in the background.
+- Upload actions preflight missing API keys and refuse uploading the active
+  recording file; Wi-Fi without internet now fails visibly after a short
+  connect timeout (`curl --connect-timeout 10`) instead of appearing to do
+  nothing.
+- The Wardrive screen's Upload latest action now sends to WiGLE and WDGWars
+  consistently with Nightrider/Pet.
+- Added tests for upload preflight, active-file protection, live output and
+  curl connect timeout; suite is 783 passed, 1 skipped, ruff clean.
+
 ## 0.67.1 — 2026-12-18
 
 ### Fixed Payload Hub install crash

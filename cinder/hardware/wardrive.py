@@ -1093,7 +1093,7 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
         return False, "curl is not installed"
     if job:
         job.log(f"$ upload {target.name} ({target.stat().st_size} bytes)")
-    argv = ["curl", "-sS", "--max-time", "180",
+    argv = ["curl", "-sS", "--connect-timeout", "10", "--max-time", "180",
             "-u", f"{name}:{token}",
             "-F", f"file=@{target};type=text/csv",
             "-F", "donate=" + ("on" if creds.get("donate") else "off"),
@@ -1171,7 +1171,7 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
     if job:
         job.log(f"$ upload wdgwars {wifi_csv.name} "
                 f"({wifi_csv.stat().st_size} bytes)")
-    argv = ["curl", "-sS", "--max-time", "180",
+    argv = ["curl", "-sS", "--connect-timeout", "10", "--max-time", "180",
             "-H", f"X-API-Key: {key}",
             "-F", f"file=@{wifi_csv};type=text/csv",
             WDGWARS_URL]
@@ -1192,6 +1192,19 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
     finally:
         if temporary:
             wifi_csv.unlink(missing_ok=True)
+
+
+def upload_key_status(paths) -> dict:
+    """Return which upload services have credentials saved, without exposing them."""
+    creds = load_credentials(paths)
+    name = str(creds.get("name") or "").strip()
+    token = str(creds.get("token") or "").strip()
+    key = str(load_wdgwars_key(paths) or "").strip()
+    return {
+        "wigle": bool(name and token),
+        "wdgwars": bool(key),
+        "wdgwars_valid": bool(re.fullmatch(r"[0-9a-fA-F]{64}", key)),
+    }
 
 
 def upload_both(paths, csv_path: Path | None = None,

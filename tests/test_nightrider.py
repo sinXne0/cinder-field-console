@@ -472,3 +472,92 @@ def test_nightrider_r_reconnects_selected_gps(tmp_path, monkeypatch):
         assert calls == [("dongle", True)]
     finally:
         app.shutdown()
+
+
+def _wardrive_csv(tmp_path, name="wardrive-20261218-120000.csv"):
+    root = tmp_path / "wardrive"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / name
+    path.write_text(
+        "WigleWifi-1.6,appRelease=CINDER\n"
+        + wardrive.CSV_HEADER + "\n"
+        "aa:bb:cc:dd:ee:ff,TestNet,[WPA2][ESS],2026-12-18 12:00:00,"
+        "6,2437,-40,1.0,2.0,3.0,5.0,,,WIFI\n", encoding="utf-8")
+    return path
+
+
+def test_nightrider_upload_requires_saved_keys(tmp_path):
+    from cinder.app import App
+    from cinder.screens.home import HomeScreen
+    from cinder.screens.nightrider import NightriderScreen
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        _wardrive_csv(app.paths.data)
+        app.replace_root(HomeScreen(app))
+        screen = NightriderScreen(app)
+        app.push(screen)
+        screen._upload()
+        assert "keys" in app.toast_text.lower()
+        assert app.screen is screen
+    finally:
+        app.shutdown()
+
+
+def test_nightrider_upload_refuses_active_recording(tmp_path):
+    from cinder.app import App
+    from cinder.screens.home import HomeScreen
+    from cinder.screens.nightrider import NightriderScreen
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        path = _wardrive_csv(app.paths.data)
+        app.nightrider_session = SimpleNamespace(
+            running=True, status=lambda: {"file": path.name})
+        app.replace_root(HomeScreen(app))
+        screen = NightriderScreen(app)
+        app.push(screen)
+        screen._upload()
+        assert "stop nightrider" in app.toast_text.lower()
+        assert app.screen is screen
+    finally:
+        app.shutdown()
+
+
+def test_nightrider_upload_shows_live_output_and_result(tmp_path, monkeypatch):
+    from cinder.app import App
+    from cinder.screens.dialogs import OutputScreen
+    from cinder.screens.home import HomeScreen
+    from cinder.screens.nightrider import NightriderScreen
+
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        path = _wardrive_csv(app.paths.data)
+        monkeypatch.setattr(
+            wardrive, "upload_key_status",
+            lambda paths: {"wigle": True, "wdgwars": True,
+                           "wdgwars_valid": True})
+
+        def fake_upload_both(paths, target, job=None):
+            if job is not None:
+                job.log("fake upload running")
+            return True, "WiGLE: OK — accepted\nWDGWars: FAIL — offline"
+
+        monkeypatch.setattr(wardrive, "upload_both", fake_upload_both)
+        app.replace_root(HomeScreen(app))
+        screen = NightriderScreen(app)
+        app.push(screen)
+        screen._do_upload(path)
+        out = app.screen
+        assert isinstance(out, OutputScreen)
+        deadline = time.monotonic() + 3
+        while out.job is not None and not out.job.done \
+                and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert out.job is not None and out.job.done
+        out.on_tick(time.monotonic())
+        assert any("fake upload running" in line for line in out.lines)
+        assert any("upload finished" in line for line in out.lines)
+        assert "WiGLE" in app.toast_text
+    finally:
+        app.shutdown()
