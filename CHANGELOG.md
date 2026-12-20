@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.68.0 — 2026-12-20
+
+### ONSLAUGHT login-storm cockpit (Network)
+
+- **New Network → Onslaught module**: a scope-checked HTTP form login-storm
+  tool for authorized testing. It discovers an HTML login form (including
+  hidden/CSRF fields and submit buttons), tests usernames and passwords one
+  request at a time with a 0.25 s delay, and stops on HTTP 429 or three
+  unreachable attempts. Works over managed Wi-Fi or Ethernet with no USB
+  monitor adapter.
+- **Detection**: without configuration ONSLAUGHT sends one bogus baseline
+  login and flags a changed path or sufficiently different response body. An
+  optional success keyword overrides auto-detection. A small built-in
+  username/password list works out of the box; custom plain-text or `.gz`
+  wordlists are streamed from `wordlists/`, `/usr/share/wordlists/` or an
+  absolute path and capped at 20,000 unique entries.
+- **Animated vault-breach dashboard**: rotating lock dial with progress arc
+  and scanner sweep, digital-rain candidate stream with colour-split
+  credentials, live attack-pulse waveform, attempt/rate/HTTP/stage telemetry
+  and pulsing status frames. A breach flips the cockpit acid green with an
+  `ACCESS GRANTED` plate and `VAULT OPEN` lock. Fits 320×170.
+- **Safety and storage**: every launch passes Cinder's scope check and one
+  explicit **Breach** confirmation. Successful credentials stay on-device in
+  `loot/onslaught/breach-*.json` (directory 0700, file 0600); the activity feed
+  and session log record the target, username and attempt count without the
+  password. Config persists at `cache/onslaught.json` (0600).
+- **Controls**: `x` start/stop, `t` target, `u` usernames, `p` wordlist,
+  `k` success marker, `?` help, `Esc` back/abort. Leaving the screen, panic
+  stop or shutdown aborts a running storm.
+- Added 22 tests with a local mock login server covering form parsing and
+  discovery, auto-detect and keyword breaches, 0600 loot, exhaustion, HTTP 429
+  abort, unreachable targets, stop/cancel, config and wordlist handling,
+  activity summaries, screen states/animation, scope blocking, confirm flow
+  and panic stop.
+
 ## 0.67.4 — 2026-12-18
 
 ### Per-device saved Wi-Fi networks

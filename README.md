@@ -116,6 +116,16 @@ updates run while Cinder is idle.
   interface and gateway prefilled. Restores IPv4 forwarding when the session
   stops. Scope and a single confirm click gate the start. See
   [docs/mitm.md](docs/mitm.md).
+- **ONSLAUGHT** (Network) is a scoped HTTP login-storm cockpit for authorized
+  login testing. It discovers an HTML login form (hidden fields/CSRF and
+  submit buttons included), tests built-in or local wordlist candidates one
+  request at a time, and animates the run with a rotating vault dial,
+  digital-rain candidate stream and attack-pulse waveform. Auto-detection uses
+  a baseline failed login; an optional success keyword overrides it. Stops on
+  HTTP 429 or three unreachable tries. Scope + one **Breach** confirm click
+  gate every launch; a successful credential is saved locally under
+  `loot/onslaught` with mode 0600. Works over the internal Wi-Fi with no
+  monitor adapter. See [docs/onslaught.md](docs/onslaught.md).
 - **Store** module: launches the original CardputerZero AppStore natively on
   the device framebuffer, the same app the stock firmware opens. Store tools
   (QR sign-in, permissions, package repair, background installs and service)
@@ -180,6 +190,7 @@ updates run while Cinder is idle.
 | ![Wi-Fi](docs/screenshots/03-wifi.png) | ![Network](docs/screenshots/05-network.png) |
 | ![Payloads](docs/screenshots/06-payloads.png) | ![Settings](docs/screenshots/13-settings.png) |
 | ![Active confirmation](docs/screenshots/17-active-confirm.png) | ![Help](docs/screenshots/14-help.png) |
+| ![ONSLAUGHT running](docs/screenshots/41-onslaught-running.png) | ![ONSLAUGHT breached](docs/screenshots/42-onslaught-breach.png) |
 
 The browser mirror and virtual keypad are shown in
 [docs/screenshots/25-virtual-web.png](docs/screenshots/25-virtual-web.png).
@@ -965,6 +976,30 @@ http://<device-ip>:8095/?token=<per-run-token>
 
 See [docs/strike.md](docs/strike.md).
 
+## ONSLAUGHT
+
+**Network → Onslaught** is a scoped HTTP login-storm cockpit for authorized
+testing. Set a login URL, usernames, optional wordlist and optional success
+keyword, then press `x`: Cinder discovers the form, checks scope, asks for one
+**Breach** confirmation and runs a rate-limited credential storm (0.25 s
+between attempts, cap 5,000). It aborts on HTTP 429 or three unreachable tries
+and keeps successful credentials on-device at
+`/var/lib/cinder/loot/onslaught/` (directory 0700, file 0600).
+
+The dashboard animates the storm on the 320×170 panel: a rotating vault lock
+with a progress arc and scanner sweep, a digital-rain candidate stream that
+splits username and password colours, and an attack-pulse waveform with
+attempt/rate/HTTP/stage telemetry. A breach turns the cockpit acid green with
+an `ACCESS GRANTED` plate and `VAULT OPEN` lock.
+
+Controls: `x` start/stop, `t` target, `u` usernames, `p` password list,
+`k` success keyword, `?` help, `Esc` back/abort. See
+[docs/onslaught.md](docs/onslaught.md).
+
+| Running | Breached |
+|---|---|
+| ![ONSLAUGHT running](docs/screenshots/41-onslaught-running.png) | ![ONSLAUGHT breached](docs/screenshots/42-onslaught-breach.png) |
+
 ## People Radar (retired)
 
 People Radar is retired from the Field deck and replaced by **Wi-Fi Radar**.
@@ -1037,6 +1072,13 @@ confirmation, restores IPv4 forwarding on stop or panic, and writes only under
 `/var/lib/cinder/loot/mitm`. Optional harvest, hits triage, capture intel and
 DNS spoof run inside the same session and the same confirmation; the DNS answer
 is scope-checked separately and capture intel only reads a local pcap.
+
+**ONSLAUGHT** sends repeated login attempts to a scope-checked target. It
+requires an explicit confirm click before the first request, stops on HTTP 429
+or three unreachable tries, and saves credentials only under
+`/var/lib/cinder/loot/onslaught` with mode 0600. It is intended only for
+systems you own or have written permission to test; wrong guesses can lock
+accounts.
 
 **Evil Portal** intentionally captures submitted form fields. It requires a
 separate confirm click, writes loot only under

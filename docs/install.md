@@ -20,6 +20,9 @@ Requirements:
   `/var/lib/cinder/wordlists`
 - optional for the MITM Console: `dsniff` (provides `arpspoof`) and `tcpdump`
   for capture
+- optional for ONSLAUGHT: local wordlists under `/var/lib/cinder/wordlists` or
+  `/usr/share/wordlists` (plain text or `.gz`); the built-in candidate list
+  needs no extra file
 - a monitor-capable USB Wi-Fi adapter is optional for Recon (the internal chip
   provides AP-only managed scans) and required for full client/probe capture
   and the Wi-Fi Attack Lab

@@ -184,6 +184,67 @@ def main(argv: list[str] | None = None) -> int:
         app.settings.theme = "cinder-default"
         app.reload_theme()
 
+        # ONSLAUGHT: animated login-storm cockpit (running + breached).
+        from cinder.screens.onslaught import OnslaughtScreen
+
+        class _OnslaughtPreview:
+            def __init__(self, snapshot):
+                self._snapshot = snapshot
+                self.running = bool(snapshot.get("running"))
+
+            def snapshot(self):
+                return dict(self._snapshot)
+
+            def stop(self):
+                self.running = False
+
+        def _onslaught_snapshot(**overrides):
+            snapshot = {
+                "state": "running", "running": True, "stage": "storming",
+                "error": "", "target": "http://10.20.30.14/login",
+                "target_host": "10.20.30.14",
+                "username_field": ["admin", "root", "user"],
+                "password_label": "built-in (70)", "success_keyword": "",
+                "form": "http://10.20.30.14/login", "attempts": 128,
+                "total": 350, "progress": 128 / 350, "rate": 3.4,
+                "elapsed": 37.6, "pages": 130, "current_user": "admin",
+                "current_pass": "Pr0tect!99", "last_user": "root",
+                "last_pass": "toor", "found": False, "found_user": "",
+                "found_pass": "", "status_code": 200, "response_size": 1820,
+                "last_note": "HTTP 200 · 1820B", "result_path": "",
+                "recent_times": [], "logs": ["+ baseline HTTP 200 · 1820B"],
+            }
+            snapshot.update(overrides)
+            return snapshot
+
+        app.replace_root(HomeScreen(app))
+        onslaught_screen = OnslaughtScreen(app)
+        app.push(onslaught_screen)
+        clock = 50.0
+        onslaught_screen.session = _OnslaughtPreview(_onslaught_snapshot())
+        app.onslaught_session = onslaught_screen.session
+        for _ in range(34):
+            onslaught_screen.on_tick(clock)
+            clock += 0.12
+        render("41-onslaught-running")
+        onslaught_screen.session = _OnslaughtPreview(_onslaught_snapshot(
+            state="breached", stage="breached", running=False, found=True,
+            found_user="admin", found_pass="Pr0tect!99", attempts=184,
+            progress=1.0, rate=3.1,
+            result_path="/var/lib/cinder/loot/onslaught/"
+                        "breach-20261220-124501.json",
+            status_code=200, response_size=3480,
+            last_note="HTTP 200 · 3480B", last_user="admin",
+            last_pass="Pr0tect!99"))
+        app.onslaught_session = onslaught_screen.session
+        for _ in range(24):
+            onslaught_screen.on_tick(clock)
+            clock += 0.12
+        render("42-onslaught-breach")
+        onslaught_screen.session = None
+        app.onslaught_session = None
+        app.pop()
+
         app.shutdown()
 
     for path in written:

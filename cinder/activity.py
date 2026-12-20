@@ -35,6 +35,7 @@ TITLES = {
     "plug": "Plug",
     "subghz": "Sub-GHz",
     "strike": "Strike",
+    "onslaught": "Onslaught",
     "peopleradar": "People Radar",
     "radio": "Radio",
     "system": "System",
@@ -47,7 +48,7 @@ TITLES = {
 # Messages that are worth surfacing.  Filter/refresh noise stays in the log.
 NOTIFY_MESSAGES = {
     "upload", "uploaded", "started", "reconnected", "stopped", "start",
-    "stop", "finish",
+    "stop", "finish", "breach",
     "exit", "apply", "rollback", "check", "clean", "cleaned", "prune",
     "pruned", "purge", "purged", "error", "fail", "failed", "start_failed",
     "launch_failed", "capture", "handshake", "import", "export", "delete",
@@ -209,6 +210,12 @@ class ActivityFeed:
 
 
 def _severity(kind: str, message: str, fields: dict) -> str:
+    if kind == "onslaught":
+        if message == "breach":
+            return "success"
+        if message == "finish":
+            state = str(fields.get("state") or "")
+            return {"breached": "success", "failed": "error"}.get(state, "info")
     if fields.get("ok") is False:
         return "error"
     lower = f"{message} {fields.get('error', '')} {fields.get('detail', '')}".lower()
@@ -243,6 +250,19 @@ def summarize(kind: str, message: str, fields: dict) -> tuple[str, str, str, str
                  "check": "checked"}.get(message, message)
         detail = " ".join(part for part in (version, state) if part)
         title = "Update"
+    elif kind == "onslaught":
+        target = str(fields.get("target") or "target")
+        tries = int(fields.get("attempts") or 0)
+        if message == "breach":
+            title = "Onslaught breach"
+            detail = f"{target} · {fields.get('username') or '?'} · {tries} tries"
+        elif message == "start":
+            detail = f"{target} · {tries} tries"
+        elif message == "finish":
+            state = str(fields.get("state") or "stopped")
+            detail = f"{target} · {state} · {tries} tries"
+        else:
+            detail = target
     elif kind == "storage":
         detail = str(fields.get("detail") or message)
         title = "Storage"
@@ -254,7 +274,8 @@ def summarize(kind: str, message: str, fields: dict) -> tuple[str, str, str, str
             fields.get("detail") or fields.get("error") or fields.get("file")
             or fields.get("target") or message.replace("_", " ")
         )
-    if fields.get("ok") is not None and kind not in ("wardrive", "nightrider"):
+    if fields.get("ok") is not None and kind not in (
+            "wardrive", "nightrider", "onslaught"):
         detail = (detail + (" · OK" if fields.get("ok") else " · FAILED")).strip(" ·")
     if len(detail) > 220:
         detail = detail[:217] + "..."

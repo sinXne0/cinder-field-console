@@ -123,6 +123,7 @@ class App:
         self.wardrive_session = None
         self.nightrider_session = None
         self.lora_session = None
+        self.onslaught_session = None
         self.tracker_monitor = None
         self.rfsurvey_session = None
         self.jobs: list = []
@@ -707,8 +708,8 @@ class App:
                 except Exception:
                     pass
         for attr in ("wardrive_session", "nightrider_session", "lora_session",
-                     "tracker_monitor", "rfsurvey_session", "spectrum_session",
-                     "pwnagotchi"):
+                     "onslaught_session", "tracker_monitor", "rfsurvey_session",
+                     "spectrum_session", "pwnagotchi"):
             obj = getattr(self, attr, None)
             if obj is not None:
                 try:
@@ -724,6 +725,7 @@ class App:
         self.wardrive_session = None
         self.nightrider_session = None
         self.lora_session = None
+        self.onslaught_session = None
         self.tracker_monitor = None
         self.rfsurvey_session = None
         self.spectrum_session = None
@@ -1289,7 +1291,8 @@ class App:
                 pass
             self.rfsurvey_session = None
         for attr in ("spectrum_session", "people_radar", "wifi_finder",
-                     "subghz", "nightrider_session", "pwnagotchi"):
+                     "subghz", "nightrider_session", "pwnagotchi",
+                     "onslaught_session"):
             obj = getattr(self, attr, None)
             if obj is None:
                 continue

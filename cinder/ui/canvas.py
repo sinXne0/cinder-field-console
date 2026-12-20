@@ -170,6 +170,14 @@ class Canvas:
         elif name == "help":
             d.ellipse((x + 1, y + 1, x + size - 1, y + size - 1), outline=colour)
             d.text((cx, cy - 1), "?", font=self.fonts.get(9, True), fill=colour, anchor="mm")
+        elif name == "skull":
+            d.ellipse((x + 1, y, x + size - 1, cy + 3), outline=colour)
+            d.rectangle((cx - 3, cy + 2, cx + 3, y + size - 2), outline=colour)
+            d.rectangle((cx - 4, cy - 1, cx - 2, cy + 1), fill=colour)
+            d.rectangle((cx + 2, cy - 1, cx + 4, cy + 1), fill=colour)
+            d.line((cx, cy + 2, cx, cy + 4), fill=colour)
+            d.line((cx - 1, y + size - 4, cx - 1, y + size - 2), fill=colour)
+            d.line((cx + 1, y + size - 4, cx + 1, y + size - 2), fill=colour)
         elif name == "shield":
             d.polygon([(cx, y + 1), (x + size - 2, y + 4), (cx, y + size - 1), (x + 2, y + 4)],
                       outline=colour)

@@ -199,15 +199,15 @@ Environment for the recorded host run:
 
 | Item | Value |
 |---|---|
-| Date | 2026-12-16 |
+| Date | 2026-12-20 |
 | Host | x86_64 Linux workstation |
-| Python | 3.13.5 |
+| Python | 3.14.8 |
 | pytest | 9.2.0 |
 | Pillow | 13.0.0 |
-| NumPy | not installed on the host; the image provides it |
+| NumPy | 2.5.5 |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **767 passed, 0 failed**.
+Result: **811 passed, 1 skipped**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 767 tests cover
+### What the 812 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -249,6 +249,7 @@ Static check:
 | `tests/test_privacy.py` | 18 | IP/MAC/SSID masking, domain and labelled-host masking, filename exclusions, hostname toggle, operator-entered SSIDs, settings toggles, web-UI auto-blur and the visible PRIVACY ON indicator |
 | `tests/test_setup_wizard.py` | 8 | PBKDF2 compatibility with the web UI, atomic settings writes, SSH-key and timezone validation, update comparison, privacy defaults and the rendered setup page |
 | `tests/test_lab_mode.py` | 1 | The virtual-device lab guard blocks actions that would transmit or change host hardware |
+| `tests/test_onslaught.py` | 22 | Local mock login server: HTML form/hidden/CSRF/submit parsing and path discovery, baseline auto-detect and keyword breaches, 0600 loot under `loot/onslaught`, wordlist exhaustion, HTTP 429 abort, unreachable target, cancel/stop, config and streamed `.txt`/`.gz` wordlists, activity summaries, every vault/candidate/pulse screen state, scope blocking, confirm flow and panic stop |
 | `tests/test_lanops.py` | 9 | Ethernet status/IP/gateway parsing, wired command lines for arp-scan/nmap/SMB/Responder/tcpdump, NetExec credential/exec/upload commands, password redaction, LAN loot directory creation, the **Poison a host** handoff to a prefilled MITM console, and the packet-capture size cap |
 | `tests/test_mitm.py` | 29 | Both-direction `arpspoof` argv, tcpdump capture and live-traffic argv/filter parsing, IPv4 neighbor filtering/order, interface eligibility, start/stop with forwarding restore, live-feed reading/log/clear, cleartext harvest argv and target-filtered URL parsing, DNS hosts/wildcard expansion, DNS spoof argv and scoped-answer rejection, selective traffic-filter restart, identical/off-subnet/unresolved endpoint rejection, crash-recovery state, MITM home card, handoff prefill, harvest-hits screen/list/export, the capture-intel pcap picker, and the capture size guard |
 | `tests/test_jobs.py` | 4 | Streaming output, silent-command timeout, pre-start cancel, and the output-file size cap watchdog |
@@ -304,7 +305,7 @@ on the device, at 3× scale (960×510):
 /tmp/cinder-venv/bin/python tools/render_screens.py
 ```
 
-The output is 24 device PNGs in `docs/screenshots/`. The virtual web UI
+The output is 26 device PNGs in `docs/screenshots/`. The virtual web UI
 screenshot `25-virtual-web.png` is captured separately from a headless browser
 rather than by `render_screens.py`.
 
@@ -334,6 +335,8 @@ rather than by `render_screens.py`.
 | `22-themes.png` | Theme picker in Settings |
 | `23-recon-managed.png` | Recon AP scan on the built-in Wi-Fi chip |
 | `24-wifi-ops.png` | Wi-Fi Ops hub |
+| `41-onslaught-running.png` | ONSLAUGHT login storm in progress |
+| `42-onslaught-breach.png` | ONSLAUGHT breach vault open |
 
 Screenshots are rendered from simulator fixtures. They show layout; the
 physical dashboard was confirmed separately.

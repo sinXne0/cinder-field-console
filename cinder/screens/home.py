@@ -57,6 +57,7 @@ MODULES = [
     ("mitm", "MITM", "shield", "ARP poison", "network"),
     ("plug", "Plug", "usb", "USB implant", "network"),
     ("strike", "Strike", "shield", "web workflow", "network"),
+    ("onslaught", "Onslaught", "skull", "login storm", "network"),
     ("zerodesk", "ZeroDesk", "code", "browser", "network"),
     ("apps", "Apps", "code", "installed", "network"),
     ("store", "Store", "net", "install", "network"),
@@ -585,6 +586,15 @@ class HomeScreen(Screen):
             if session is not None and session.running:
                 return session.phase.lower()
             return "workflow"
+        if key == "onslaught":
+            session = getattr(self.app, "onslaught_session", None)
+            if session is not None:
+                snap = session.snapshot()
+                if snap.get("running"):
+                    return f"{snap['attempts']}/{snap['total']}"
+                if snap.get("found"):
+                    return "breached"
+            return "login storm"
         if key == "bluekey":
             from ..hardware import bluekey
             return bluekey.short_status()
@@ -746,6 +756,9 @@ def _make_screen(app, key: str):
     if key == "strike":
         from .strike import StrikeScreen
         return StrikeScreen(app)
+    if key == "onslaught":
+        from .onslaught import OnslaughtScreen
+        return OnslaughtScreen(app)
     if key == "terminal":
         from .terminal import TerminalScreen
         return TerminalScreen(app)
