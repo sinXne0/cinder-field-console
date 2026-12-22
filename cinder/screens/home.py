@@ -48,6 +48,7 @@ MODULES = [
     ("rfops", "RF Ops", "net", "2 field tools", "field"),
     ("wififinder", "Wi-Fi Radar", "wifi", "signal + clicks", "field"),
     ("subghz", "Sub-GHz", "wifi", "CC1101 OOK", "field"),
+    ("nfc", "NFC Ghost", "nfc", "read · clone · emulate", "field"),
     ("spectrum", "Wi-Fi Spectrum", "wifi", "live waterfall", "field"),
     ("planes", "Planes", "net", "aircraft", "field"),
     # Network
@@ -58,6 +59,7 @@ MODULES = [
     ("plug", "Plug", "usb", "USB implant", "network"),
     ("strike", "Strike", "shield", "web workflow", "network"),
     ("onslaught", "Onslaught", "skull", "login storm", "network"),
+    ("aftermath", "Aftermath", "web", "auth web map", "network"),
     ("zerodesk", "ZeroDesk", "code", "browser", "network"),
     ("apps", "Apps", "code", "installed", "network"),
     ("store", "Store", "net", "install", "network"),
@@ -561,6 +563,19 @@ class HomeScreen(Screen):
         if key == "subghz":
             from ..hardware import subghz
             return subghz.short_status()
+        if key == "nfc":
+            session = getattr(self.app, "nfc_session", None)
+            if session is not None:
+                snap = session.snapshot()
+                if snap.get("running"):
+                    return str(snap.get("mode") or "active")
+                if snap.get("state") == "failed":
+                    error = str(snap.get("error") or "")
+                    if "ST25R3916" in error or "spi" in error.lower():
+                        return "cap needed"
+            if getattr(self.app, "nfc_card", None):
+                return "card ready"
+            return "card cloner"
         if key == "rfops":
             tracker = getattr(self.app, "tracker_monitor", None)
             survey = getattr(self.app, "rfsurvey_session", None)
@@ -595,6 +610,16 @@ class HomeScreen(Screen):
                 if snap.get("found"):
                     return "breached"
             return "login storm"
+        if key == "aftermath":
+            session = getattr(self.app, "aftermath_session", None)
+            if session is not None:
+                snap = session.snapshot()
+                if snap.get("running"):
+                    return f"{snap.get('pages', 0)} pages"
+                if snap.get("state") == "done":
+                    risky = int(snap.get("risky") or 0)
+                    return f"{risky} risky" if risky else "mapped"
+            return "auth web map"
         if key == "bluekey":
             from ..hardware import bluekey
             return bluekey.short_status()
@@ -717,6 +742,9 @@ def _make_screen(app, key: str):
     if key == "spectrum":
         from .spectrum import SpectrumScreen
         return SpectrumScreen(app)
+    if key == "nfc":
+        from .nfc import NfcGhostScreen
+        return NfcGhostScreen(app)
     if key == "zerodesk":
         from .zerodesk import ZeroDeskScreen
         return ZeroDeskScreen(app)
@@ -759,6 +787,9 @@ def _make_screen(app, key: str):
     if key == "onslaught":
         from .onslaught import OnslaughtScreen
         return OnslaughtScreen(app)
+    if key == "aftermath":
+        from .aftermath import AftermathScreen
+        return AftermathScreen(app)
     if key == "terminal":
         from .terminal import TerminalScreen
         return TerminalScreen(app)

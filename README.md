@@ -126,6 +126,23 @@ updates run while Cinder is idle.
   gate every launch; a successful credential is saved locally under
   `loot/onslaught` with mode 0600. Works over the internal Wi-Fi with no
   monitor adapter. See [docs/onslaught.md](docs/onslaught.md).
+- **AFTERMATH** (Network) is the authenticated follow-up to ONSLAUGHT. Press
+  `a` on a breach result (or load the latest breach) and it logs in once, then
+  crawls the same-origin authenticated area with read-only GET requests. Forms
+  are recorded but never submitted; logout links, assets and external hosts
+  are skipped. A live node map, page stream and risk ledger surface admin,
+  config, upload and password forms, and the sitemap is saved locally under
+  `loot/aftermath` with mode 0600. Scope + one **Map** confirmation gate the
+  start. See [docs/aftermath.md](docs/aftermath.md).
+- **NFC GHOST** (Field) drives the ST25R3916 NFC front-end on the Cap CC1101:
+  read NFC-A UID/ATQA/SAK, dump Type 2 (NTAG/Ultralight) memory, decode NDEF
+  Text/URI/MIME/WiFi records, save local profiles, clone Type 2 user memory or
+  write custom NDEF payloads to another tag, and emulate a saved Type 2 card
+  as a passive NFC-A listener. The card cockpit shows a chip/contactless card
+  with field rings, tag dossier and scrolling hex memory. Every RF/write
+  action asks for confirmation; profiles stay in `loot/nfc` (0600). MIFARE
+  Classic dumps remain available through the stock RFID app shortcut (`o`).
+  See [docs/nfc.md](docs/nfc.md).
 - **Store** module: launches the original CardputerZero AppStore natively on
   the device framebuffer, the same app the stock firmware opens. Store tools
   (QR sign-in, permissions, package repair, background installs and service)
@@ -191,6 +208,8 @@ updates run while Cinder is idle.
 | ![Payloads](docs/screenshots/06-payloads.png) | ![Settings](docs/screenshots/13-settings.png) |
 | ![Active confirmation](docs/screenshots/17-active-confirm.png) | ![Help](docs/screenshots/14-help.png) |
 | ![ONSLAUGHT running](docs/screenshots/41-onslaught-running.png) | ![ONSLAUGHT breached](docs/screenshots/42-onslaught-breach.png) |
+| ![AFTERMATH running](docs/screenshots/43-aftermath-running.png) | ![AFTERMATH pivot ready](docs/screenshots/44-aftermath-pivot.png) |
+| ![NFC Ghost card](docs/screenshots/45-nfc-ghost-card.png) | ![NFC Ghost emulating](docs/screenshots/47-nfc-ghost-emulating.png) |
 
 The browser mirror and virtual keypad are shown in
 [docs/screenshots/25-virtual-web.png](docs/screenshots/25-virtual-web.png).
@@ -1000,6 +1019,57 @@ Controls: `x` start/stop, `t` target, `u` usernames, `p` password list,
 |---|---|
 | ![ONSLAUGHT running](docs/screenshots/41-onslaught-running.png) | ![ONSLAUGHT breached](docs/screenshots/42-onslaught-breach.png) |
 
+## AFTERMATH
+
+**Network → Aftermath** carries an ONSLAUGHT breach into the authenticated
+side of the target. From a breach result press `a` — or load the latest breach
+with `l` — then confirm **Map**. AFTERMATH logs in once through the discovered
+form, keeps the session cookie in memory, and follows same-origin links with
+read-only GET requests (default cap 80 pages, depth 4, 0.12 s delay). Forms
+are listed with their action/method/field names and password/file/risk flags
+but never submitted; logout links, static assets and external hosts are
+skipped. It stops on HTTP 429 or three unreachable pages.
+
+The cool-toned cockpit shows a live web map (root target at the centre,
+discovered pages on rings, risky nodes pulsing amber/red, unreachable nodes
+red), a page stream with the current path/title/flags, and a surface/risk
+ledger with pages, forms, risky counts and `PIVOT READY` when risks are found.
+The sitemap is stored at `/var/lib/cinder/loot/aftermath/` (dir 0700, file
+0600); the password is never saved there or logged.
+
+Controls: `x` map/stop, `t` target, `u` username, `p` password (memory only),
+`l` latest breach, `m` page cap, `?` help, `Esc` back/abort. See
+[docs/aftermath.md](docs/aftermath.md).
+
+| Running | Pivot ready |
+|---|---|
+| ![AFTERMATH running](docs/screenshots/43-aftermath-running.png) | ![AFTERMATH pivot ready](docs/screenshots/44-aftermath-pivot.png) |
+
+## NFC Ghost
+
+**Field → NFC Ghost** is a native ST25R3916 cockpit for the Cap CC1101 NFC
+front-end. It reads NFC-A UID/ATQA/SAK, dumps Type 2 (NTAG / MIFARE Ultralight)
+memory page by page and decodes NDEF Text, URI, MIME and WiFi WSC records.
+Profiles are saved locally with mode 0600, a saved Type 2 card's user memory
+can be cloned onto another tag or a custom URL/Text NDEF written to it, and the
+saved profile can be emulated as a passive NFC-A listener that answers
+READ/FAST_READ/GET_VERSION to a phone or reader.
+
+The magenta heist-themed screen shows a gold-chip contactless card with
+animated field rings/sweep/progress arc, a tag dossier with big UID and record
+summary, and a scrolling hex memory X-ray with pages/records/mode/progress
+telemetry. Scan, clone, write and emulate each require a confirmation click;
+clone/write verify the first written block. NFC-A only; MIFARE Classic sector
+dumps stay in the stock RFID app via `o`.
+
+Controls: `x` scan/stop, `s` save profile, `c` clone, `t` NDEF payload,
+`e` emulate, `l` next saved profile, `o` stock RFID app, `?` help,
+`Esc` back/abort. See [docs/nfc.md](docs/nfc.md).
+
+| Card dossier | Emulating |
+|---|---|
+| ![NFC Ghost card](docs/screenshots/45-nfc-ghost-card.png) | ![NFC Ghost emulating](docs/screenshots/47-nfc-ghost-emulating.png) |
+
 ## People Radar (retired)
 
 People Radar is retired from the Field deck and replaced by **Wi-Fi Radar**.
@@ -1080,6 +1150,18 @@ or three unreachable tries, and saves credentials only under
 systems you own or have written permission to test; wrong guesses can lock
 accounts.
 
+**AFTERMATH** logs in once with an operator-supplied or ONSLAUGHT-found
+credential, is scope-checked and confirm-gated, and performs only read-only
+same-origin GET requests. It records form metadata but never submits forms and
+skips logout links, assets and external hosts. Only use it on systems you own
+or have written permission to test.
+
+**NFC Ghost** energizes the Cap CC1101 NFC field and can overwrite Type 2 tag
+user memory when cloning or writing NDEF. Scan, clone, write and emulate each
+require an explicit confirmation click; profiles stay locally under
+`/var/lib/cinder/loot/nfc` (dir 0700, file 0600). Only read, clone, write or
+emulate cards you own or are authorized to test.
+
 **Evil Portal** intentionally captures submitted form fields. It requires a
 separate confirm click, writes loot only under
 `/var/lib/cinder/loot`, gates the remote admin pages behind a random per-run
@@ -1105,6 +1187,9 @@ Cinder is built on a lot of other people's work. Thank you to:
   database. <https://github.com/probonopd/irdb>.
 - **Bruce firmware** — the optional AGPL-3.0 captive-portal templates in
   `assets/portals/bruce/`. <https://github.com/pr3y/Bruce>.
+- **M5Stack / CardputerZero Community** — the MIT-licensed M5Unit-NFC and
+  Cap-CC1101-NFC ST25R3916 reference code behind the NFC Ghost register and
+  Type 2 NDEF flow. See [docs/nfc.md](docs/nfc.md).
 - The DejaVu font authors, KTOX / KTOx_Pi by wickednull, and the other
   upstream projects named in the docs.
 

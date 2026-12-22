@@ -60,6 +60,11 @@ def _fit_words(paths) -> list[str]:
         "string such as 'Welcome' or",
         "'Dashboard'.",
         "",
+        "## Aftermath",
+        "After a breach, press A to open",
+        "AFTERMATH and map the logged-in",
+        "web surface for that credential.",
+        "",
         "## Limits",
         "One request at a time with a delay",
         "between attempts. The storm aborts",
@@ -126,6 +131,10 @@ class OnslaughtScreen(Screen):
 
     # -- input -----------------------------------------------------------
     def hints(self):
+        status = self._status()
+        if status.get("found") and not status.get("running"):
+            return [("a", "Aftermath"), ("x", "Replay"), ("t", "Target"),
+                    ("esc", "Back")]
         return [("x", "Breach"), ("t", "Target"), ("p", "Wordlist"),
                 ("esc", "Back")]
 
@@ -174,6 +183,19 @@ class OnslaughtScreen(Screen):
             self.app.push(TextScreen(self.app, "Onslaught help",
                                      _fit_words(self.app.paths),
                                      "Onslaught / Help"))
+            return True
+        if key == "a":
+            status = self._status()
+            if running or not status.get("found"):
+                self.app.toast("breach a target first")
+                return True
+            from .aftermath import AftermathScreen
+            target = str(status.get("target") or
+                         self.config.get("target") or "")
+            username = str(status.get("found_user") or "")
+            password = str(status.get("found_pass") or "")
+            self.app.push(AftermathScreen(
+                self.app, target=target, username=username, password=password))
             return True
         return False
 

@@ -199,7 +199,7 @@ Environment for the recorded host run:
 
 | Item | Value |
 |---|---|
-| Date | 2026-12-20 |
+| Date | 2026-12-22 |
 | Host | x86_64 Linux workstation |
 | Python | 3.14.8 |
 | pytest | 9.2.0 |
@@ -207,7 +207,7 @@ Environment for the recorded host run:
 | NumPy | 2.5.5 |
 | Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
 
-Result: **811 passed, 1 skipped**.
+Result: **844 passed, 1 skipped**.
 
 Static check:
 
@@ -216,7 +216,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 812 tests cover
+### What the 845 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -250,6 +250,8 @@ Static check:
 | `tests/test_setup_wizard.py` | 8 | PBKDF2 compatibility with the web UI, atomic settings writes, SSH-key and timezone validation, update comparison, privacy defaults and the rendered setup page |
 | `tests/test_lab_mode.py` | 1 | The virtual-device lab guard blocks actions that would transmit or change host hardware |
 | `tests/test_onslaught.py` | 22 | Local mock login server: HTML form/hidden/CSRF/submit parsing and path discovery, baseline auto-detect and keyword breaches, 0600 loot under `loot/onslaught`, wordlist exhaustion, HTTP 429 abort, unreachable target, cancel/stop, config and streamed `.txt`/`.gz` wordlists, activity summaries, every vault/candidate/pulse screen state, scope blocking, confirm flow and panic stop |
+| `tests/test_aftermath.py` | 14 | Local authenticated mock web app: login failure detection, same-origin BFS, form metadata without submitting, skipping logout/assets/external/off-host redirects, 404 nodes, risk hints, page cap, 429 abort, unreachable target, cancel + partial sitemap, 0600 sitemap with no password, activity summaries, every web-map/stream/risk screen state, ONSLAUGHT breach handoff, scope blocking and panic stop |
+| `tests/test_nfc.py` | 17 | NDEF URI/Text/MIME/WiFi WSC encode/parse, Type 2 TLV/memory parsing, 4-byte and 7-byte NFC-A emulation responder, profile storage 0600, overlay helper, fake ST25R3916 backend scan/clone/NDEF-write/emulate sessions, capacity/type/timeout failures, activity summaries, every NFC Ghost screen state, confirmations, profile save/load and panic stop |
 | `tests/test_lanops.py` | 9 | Ethernet status/IP/gateway parsing, wired command lines for arp-scan/nmap/SMB/Responder/tcpdump, NetExec credential/exec/upload commands, password redaction, LAN loot directory creation, the **Poison a host** handoff to a prefilled MITM console, and the packet-capture size cap |
 | `tests/test_mitm.py` | 29 | Both-direction `arpspoof` argv, tcpdump capture and live-traffic argv/filter parsing, IPv4 neighbor filtering/order, interface eligibility, start/stop with forwarding restore, live-feed reading/log/clear, cleartext harvest argv and target-filtered URL parsing, DNS hosts/wildcard expansion, DNS spoof argv and scoped-answer rejection, selective traffic-filter restart, identical/off-subnet/unresolved endpoint rejection, crash-recovery state, MITM home card, handoff prefill, harvest-hits screen/list/export, the capture-intel pcap picker, and the capture size guard |
 | `tests/test_jobs.py` | 4 | Streaming output, silent-command timeout, pre-start cancel, and the output-file size cap watchdog |
@@ -305,7 +307,7 @@ on the device, at 3× scale (960×510):
 /tmp/cinder-venv/bin/python tools/render_screens.py
 ```
 
-The output is 26 device PNGs in `docs/screenshots/`. The virtual web UI
+The output is 31 device PNGs in `docs/screenshots/`. The virtual web UI
 screenshot `25-virtual-web.png` is captured separately from a headless browser
 rather than by `render_screens.py`.
 
@@ -337,6 +339,11 @@ rather than by `render_screens.py`.
 | `24-wifi-ops.png` | Wi-Fi Ops hub |
 | `41-onslaught-running.png` | ONSLAUGHT login storm in progress |
 | `42-onslaught-breach.png` | ONSLAUGHT breach vault open |
+| `43-aftermath-running.png` | AFTERMATH authenticated surface map running |
+| `44-aftermath-pivot.png` | AFTERMATH pivot-ready web map |
+| `45-nfc-ghost-card.png` | NFC Ghost tag dossier with saved card |
+| `46-nfc-ghost-cloning.png` | NFC Ghost cloning pages to a target tag |
+| `47-nfc-ghost-emulating.png` | NFC Ghost emulating a Type 2 card |
 
 Screenshots are rendered from simulator fixtures. They show layout; the
 physical dashboard was confirmed separately.
@@ -404,6 +411,8 @@ updated card; see section 1.
 | SCALPEL capture | UNVERIFIED | The internal radio has no monitor mode; command construction and gating are host-tested, but no monitor-capable adapter was attached |
 | Recon managed fallback | READY | Internal `iw scan`/NetworkManager fallback and managed interface pick are host-tested, including ingest and snapshots; the on-device managed Recon screen was not observed in this pass |
 | Wi-Fi Ops radio paths | READY | PineAP config/filters/NAT commands, cracking/WPS parsers, dashboard HTTP and screen construction are host-tested; live PineAP/EAP/cracking/Kismet runs were not exercised in this pass |
+| NFC Ghost live card path | UNVERIFIED | NDEF/Type 2 parsing, emulation responses, sessions and screens are host-tested with a fake ST25R3916 backend; the runtime SPI overlay loader and missing-cap fault path were exercised on the device, but a live ST25R3916 read/clone/write/emulate run awaits a seated Cap CC1101 (the test unit had the LoRa cap attached) |
+| AFTERMATH web crawl | READY | Host-tested against a local authenticated mock web app; no live third-party site was crawled in this pass |
 | Boot into Wi-Fi (cold boot) | UNVERIFIED | The setting is tested in the simulator; not yet observed across a reboot |
 | Active network probes | UNVERIFIED | Ping/TCP/HTTP/traceroute were not sent during the hardware run |
 | Bluetooth active recon | VERIFIED | `btmgmt find` returned BLE/BR-EDR addresses, type, RSSI and flags across repeated scans; discovery was stopped cleanly; no pairing was performed |

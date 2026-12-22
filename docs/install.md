@@ -23,6 +23,9 @@ Requirements:
 - optional for ONSLAUGHT: local wordlists under `/var/lib/cinder/wordlists` or
   `/usr/share/wordlists` (plain text or `.gz`); the built-in candidate list
   needs no extra file
+- optional for NFC Ghost: `python3-spidev` and the Cap CC1101 accessory
+  (ST25R3916 NFC front-end); seat the cap with the device powered off. The
+  runtime SPI overlay is loaded automatically when `/dev/spidev0.2` is absent
 - a monitor-capable USB Wi-Fi adapter is optional for Recon (the internal chip
   provides AP-only managed scans) and required for full client/probe capture
   and the Wi-Fi Attack Lab

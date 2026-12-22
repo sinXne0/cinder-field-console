@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.69.0 — 2026-12-22
+
+### AFTERMATH authenticated surface map (Network)
+
+- Added **Network → Aftermath** as the follow-up to ONSLAUGHT: press `a` on a
+  breach result, or `l` to load the newest ONSLAUGHT breach, to prefill the
+  target, username and password. AFTERMATH logs in once through the discovered
+  HTML form and crawls the same-origin authenticated area with read-only GET
+  requests.
+- Records each page's path, title, HTTP status, size, forms (action, method,
+  field names, password/file/risk flags) and risk hints. Forms are never
+  submitted; logout links, static assets, external hosts and off-host
+  redirects are skipped. Default cap 80 pages (hard 200), depth 4, 0.12 s
+  delay, up to 120 links per page; aborts on HTTP 429 or three consecutive
+  unreachable pages.
+- New cool-toned **web map** cockpit: root target at the centre, discovered
+  pages on rings, pulsing risky nodes, scan beam and discovery rings; page
+  stream with HTTP chip; surface risk ledger with pages/forms/risky counts and
+  `PIVOT READY`. Saves `loot/aftermath/sitemap-*.json` (directory 0700, file
+  0600); the password is never written to the sitemap or logs.
+- Scope check plus one explicit **Map** confirmation; stop, abort, panic stop
+  and shutdown cancel the crawl worker. Controls: `x` map/stop, `t` target,
+  `u` username, `p` password (memory only), `l` latest breach, `m` page cap,
+  `?` help, `Esc` back/abort. Activity summary and 14 tests with a local mock
+  web app.
+
+### NFC GHOST card reader, cloner and emulator (Field)
+
+- Added **Field → NFC Ghost** driving the ST25R3916 NFC front-end on Cap
+  CC1101 through `/dev/spidev0.2` (SPI mode 1, 5 MHz, runtime BSP overlay
+  `spi0-spidev2-gpio22-overlay`, GPIO26 POWER_EN + EXT 5 V).
+- Scan reads NFC-A UID/ATQA/SAK and dumps Type 2 (NTAG/Ultralight) memory page
+  by page; decodes NDEF Text, URI, MIME, WiFi WSC SSID/key and raw records.
+  Non-Type-2 cards show identity only; `o` opens the stock RFID app for
+  MIFARE Classic sector dumps.
+- Saves card profiles locally under `loot/nfc/card-*.json` (directory 0700,
+  file 0600). Clone writes Type 2 user memory pages 4+ to another
+  NDEF-formatted tag with capacity check and first-block verification (target
+  UID unchanged); `t` writes a custom URI or Text NDEF payload; `e` emulates a
+  saved Type 2 card as a passive NFC-A listener (REQA/WUPA, anticollision,
+  SELECT, READ/FAST_READ, GET_VERSION, WRITE ACK, PWD_AUTH, HLTA). `l` cycles
+  saved profiles.
+- Magenta heist-themed cockpit: gold-chip contactless card with field
+  rings/sweep/progress arc, big UID dossier with NDEF summary, scrolling hex
+  memory X-ray and pages/records/mode/progress telemetry. Scan, clone, write
+  and emulate each require confirmation; clone/write verify the first written
+  block.
+- Activity summaries and 17 tests using a fake ST25R3916 backend, plus the
+  overlay loader and missing-cap fault path verified on the device. Live card
+  read/clone/emulate awaits a seated Cap CC1101 (the test unit had the LoRa cap
+  attached).
+
 ## 0.68.0 — 2026-12-20
 
 ### ONSLAUGHT login-storm cockpit (Network)

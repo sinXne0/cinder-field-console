@@ -170,6 +170,25 @@ class Canvas:
         elif name == "help":
             d.ellipse((x + 1, y + 1, x + size - 1, y + size - 1), outline=colour)
             d.text((cx, cy - 1), "?", font=self.fonts.get(9, True), fill=colour, anchor="mm")
+        elif name == "nfc":
+            d.rounded_rectangle((x + 1, y + 2, x + size - 5, y + size - 2),
+                                radius=2, outline=colour)
+            d.line((x + 3, y + 5, x + 5, y + 5), fill=colour)
+            d.line((x + 3, y + 7, x + 4, y + 7), fill=colour)
+            d.arc((x + size - 8, cy - 5, x + size - 2, cy + 5), 300, 60,
+                  fill=colour)
+            d.arc((x + size - 6, cy - 3, x + size, cy + 3), 300, 60,
+                  fill=colour)
+        elif name == "web":
+            cx, cy = x + r, y + r
+            satellites = ((cx - r + 2, cy - r + 2),
+                          (cx + r - 2, cy - r + 2),
+                          (cx, cy + r - 2))
+            for px, py in satellites:
+                d.line((cx, cy, px, py), fill=colour)
+            d.ellipse((cx - 2, cy - 2, cx + 2, cy + 2), fill=colour)
+            for px, py in satellites:
+                d.ellipse((px - 1, py - 1, px + 1, py + 1), fill=colour)
         elif name == "skull":
             d.ellipse((x + 1, y, x + size - 1, cy + 3), outline=colour)
             d.rectangle((cx - 3, cy + 2, cx + 3, y + size - 2), outline=colour)

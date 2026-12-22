@@ -36,6 +36,8 @@ TITLES = {
     "subghz": "Sub-GHz",
     "strike": "Strike",
     "onslaught": "Onslaught",
+    "aftermath": "Aftermath",
+    "nfc": "NFC Ghost",
     "peopleradar": "People Radar",
     "radio": "Radio",
     "system": "System",
@@ -48,7 +50,8 @@ TITLES = {
 # Messages that are worth surfacing.  Filter/refresh noise stays in the log.
 NOTIFY_MESSAGES = {
     "upload", "uploaded", "started", "reconnected", "stopped", "start",
-    "stop", "finish", "breach",
+    "stop", "finish", "breach", "scanned", "cloned", "written", "emulating",
+    "profile_saved",
     "exit", "apply", "rollback", "check", "clean", "cleaned", "prune",
     "pruned", "purge", "purged", "error", "fail", "failed", "start_failed",
     "launch_failed", "capture", "handshake", "import", "export", "delete",
@@ -216,6 +219,15 @@ def _severity(kind: str, message: str, fields: dict) -> str:
         if message == "finish":
             state = str(fields.get("state") or "")
             return {"breached": "success", "failed": "error"}.get(state, "info")
+    if kind == "aftermath" and message == "finish":
+        state = str(fields.get("state") or "")
+        return {"done": "success", "failed": "error"}.get(state, "info")
+    if kind == "nfc":
+        if fields.get("ok") is False:
+            return "error"
+        if message in ("cloned", "written", "profile_saved"):
+            return "success"
+        return "info"
     if fields.get("ok") is False:
         return "error"
     lower = f"{message} {fields.get('error', '')} {fields.get('detail', '')}".lower()
@@ -263,6 +275,45 @@ def summarize(kind: str, message: str, fields: dict) -> tuple[str, str, str, str
             detail = f"{target} · {state} · {tries} tries"
         else:
             detail = target
+    elif kind == "aftermath":
+        target = str(fields.get("target") or "target")
+        if message == "start":
+            detail = f"{target} · as {fields.get('username') or '?'}"
+        elif message == "finish":
+            state = str(fields.get("state") or "stopped")
+            if state == "failed":
+                detail = (f"{target} · failed · "
+                          f"{fields.get('error') or 'error'}")
+            else:
+                detail = (f"{target} · {int(fields.get('pages') or 0)} pages"
+                          f" · {int(fields.get('risky') or 0)} risky")
+        else:
+            detail = target
+    elif kind == "nfc":
+        uid = str(fields.get("uid") or "card")
+        ok = fields.get("ok") is not False
+        if message == "profile_saved":
+            title = "NFC profile"
+            detail = str(fields.get("file") or "saved card")
+        elif message == "scanned":
+            title = "NFC scan"
+            detail = (f"{uid} · {fields.get('card_type') or 'NFC-A'}" if ok
+                      else str(fields.get("error") or "no card found"))
+        elif message == "cloned":
+            title = "NFC clone"
+            detail = (f"{uid} · {int(fields.get('pages') or 0)} pages" if ok
+                      else str(fields.get("error") or "clone failed"))
+        elif message == "written":
+            title = "NFC NDEF write"
+            detail = (f"{uid} · {fields.get('label') or 'NDEF'} · "
+                      f"{int(fields.get('pages') or 0)} pages" if ok
+                      else str(fields.get("error") or "write failed"))
+        elif message == "emulating":
+            title = "NFC emulation"
+            detail = (f"{uid} · passive Type 2" if ok
+                      else str(fields.get("error") or "emulation failed"))
+        else:
+            detail = uid
     elif kind == "storage":
         detail = str(fields.get("detail") or message)
         title = "Storage"
@@ -275,7 +326,7 @@ def summarize(kind: str, message: str, fields: dict) -> tuple[str, str, str, str
             or fields.get("target") or message.replace("_", " ")
         )
     if fields.get("ok") is not None and kind not in (
-            "wardrive", "nightrider", "onslaught"):
+            "wardrive", "nightrider", "onslaught", "aftermath", "nfc"):
         detail = (detail + (" · OK" if fields.get("ok") else " · FAILED")).strip(" ·")
     if len(detail) > 220:
         detail = detail[:217] + "..."

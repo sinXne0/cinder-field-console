@@ -245,6 +245,184 @@ def main(argv: list[str] | None = None) -> int:
         app.onslaught_session = None
         app.pop()
 
+        # AFTERMATH: authenticated surface map (running + pivot ready).
+        from cinder.screens.aftermath import AftermathScreen
+
+        class _AftermathPreview:
+            def __init__(self, snapshot):
+                self._snapshot = snapshot
+                self.running = bool(snapshot.get("running"))
+
+            def snapshot(self):
+                return dict(self._snapshot)
+
+            def stop(self):
+                self.running = False
+
+        def _aftermath_snapshot(**overrides):
+            nodes = [
+                {"path": "/dashboard", "depth": 0, "parent": -1,
+                 "status": 200, "risky": False, "flags": [], "forms": []},
+                {"path": "/profile", "depth": 1, "parent": 0, "status": 200,
+                 "risky": False, "flags": [], "forms": []},
+                {"path": "/admin/users", "depth": 1, "parent": 0,
+                 "status": 200, "risky": True, "flags": ["admin area"],
+                 "forms": []},
+                {"path": "/admin/settings", "depth": 1, "parent": 0,
+                 "status": 200, "risky": True, "flags": ["admin area"],
+                 "forms": []},
+                {"path": "/reports", "depth": 1, "parent": 0, "status": 200,
+                 "risky": False, "flags": [], "forms": []},
+                {"path": "/admin/logs", "depth": 1, "parent": 0,
+                 "status": 200, "risky": True, "flags": ["admin area"],
+                 "forms": []},
+                {"path": "/messages", "depth": 2, "parent": 1, "status": 200,
+                 "risky": False, "flags": [], "forms": []},
+                {"path": "/reports/export", "depth": 2, "parent": 4,
+                 "status": 200, "risky": True, "flags": ["data export"],
+                 "forms": []},
+                {"path": "/settings", "depth": 2, "parent": 3, "status": 200,
+                 "risky": False, "flags": [], "forms": []},
+                {"path": "/help", "depth": 2, "parent": 1, "status": 200,
+                 "risky": False, "flags": [], "forms": []},
+                {"path": "/api/status", "depth": 2, "parent": 3,
+                 "status": 200, "risky": True, "flags": ["api endpoint"],
+                 "forms": []},
+                {"path": "/reports/old", "depth": 2, "parent": 4,
+                 "status": 404, "risky": False, "flags": [], "forms": []},
+            ]
+            snapshot = {
+                "state": "running", "running": True, "stage": "mapping",
+                "error": "", "target": "http://10.20.30.14/",
+                "target_host": "10.20.30.14", "username": "admin",
+                "start_url": "http://10.20.30.14/dashboard",
+                "max_pages": 80, "pages": 12, "forms": 5, "risky": 4,
+                "links": 27, "queue": 8,
+                "current_url": "http://10.20.30.14/admin/users",
+                "current_path": "/admin/users", "current_title": "User Management",
+                "current_status": 200, "current_size": 1820,
+                "current_flags": ["admin area", "password form",
+                                  "form POST /admin/users/delete"],
+                "progress": 12 / 80, "rate": 2.4, "elapsed": 5.0,
+                "result_path": "", "recent_times": [],
+                "logs": ["+ 200 /admin/users !"], "nodes": nodes,
+            }
+            snapshot.update(overrides)
+            return snapshot
+
+        app.replace_root(HomeScreen(app))
+        aftermath_screen = AftermathScreen(app)
+        app.push(aftermath_screen)
+        aftermath_screen.config.update({
+            "target": "http://10.20.30.14/", "username": "admin",
+            "max_pages": 80})
+        aftermath_screen._password = "Pr0tect!99"
+        clock = 70.0
+        aftermath_screen.session = _AftermathPreview(_aftermath_snapshot())
+        app.aftermath_session = aftermath_screen.session
+        for _ in range(34):
+            aftermath_screen.on_tick(clock)
+            clock += 0.12
+        render("43-aftermath-running")
+        aftermath_screen.session = _AftermathPreview(_aftermath_snapshot(
+            state="done", stage="done", running=False, pages=26, forms=9,
+            risky=5, progress=1.0, rate=3.1,
+            current_path="/admin/users", current_title="User Management",
+            result_path="/var/lib/cinder/loot/aftermath/"
+                        "sitemap-20261222-140200.json"))
+        app.aftermath_session = aftermath_screen.session
+        for _ in range(24):
+            aftermath_screen.on_tick(clock)
+            clock += 0.12
+        render("44-aftermath-pivot")
+        aftermath_screen.session = None
+        app.aftermath_session = None
+        app.pop()
+
+        # NFC GHOST: card dossier, cloning and Type 2 emulation.
+        from cinder.hardware import nfc as nfc_hw
+        from cinder.screens.nfc import NfcGhostScreen
+
+        class _NfcPreview:
+            def __init__(self, snapshot):
+                self._snapshot = snapshot
+                self.running = bool(snapshot.get("running"))
+                self.card = snapshot.get("card")
+                self.mode = snapshot.get("mode", "")
+
+            def snapshot(self):
+                return dict(self._snapshot)
+
+            def stop(self):
+                self.running = False
+
+        uid = bytes([0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66])
+        block0 = bytes([
+            uid[0], uid[1], uid[2], uid[0] ^ uid[1] ^ uid[2],
+            uid[3], uid[4], uid[5], uid[6], 0, 0, 0, 0,
+            0xE1, 0x10, 0x12, 0x00])
+        ndef = nfc_hw.encode_ndef_uri("https://ghost.test/flag")
+        user_memory = nfc_hw.build_type2_tlv(ndef).ljust(144, b"\x00")
+        memory = block0 + user_memory
+        parsed = nfc_hw.parse_type2_memory(memory, capacity=144)
+        nfc_card = {
+            "schema": 1, "kind": "type2", "type2": True,
+            "uid": nfc_hw._hex_uid(uid), "uid_bytes": list(uid),
+            "atqa": "4400", "sak": 0, "type": "NTAG213 (Type 2)",
+            "formatted": True, "capacity": 144,
+            "pages": len(memory) // 4, "memory": memory.hex(),
+            "ndef": parsed["ndef"].hex(), "records": parsed["records"],
+            "summary": "", "error": "",
+        }
+        nfc_card["summary"] = nfc_hw.card_summary(nfc_card)
+
+        def _nfc_snapshot(**overrides):
+            snapshot = nfc_hw.idle_status()
+            snapshot.update({
+                "state": "running", "running": True, "mode": "scan",
+                "stage": "scanning", "message": "", "error": "",
+                "card": nfc_card, "progress": 0.0, "pages_written": 0,
+                "pages_total": 0,
+                "stats": {"frames": 0, "reads": 0, "writes": 0,
+                          "selects": 0},
+                "logs": [],
+            })
+            snapshot.update(overrides)
+            return snapshot
+
+        app.replace_root(HomeScreen(app))
+        nfc_screen = NfcGhostScreen(app)
+        app.push(nfc_screen)
+        nfc_screen.card = dict(nfc_card)
+        nfc_screen.source = "saved"
+        app.nfc_card = nfc_card
+        clock = 90.0
+        for _ in range(14):
+            nfc_screen.on_tick(clock)
+            clock += 0.12
+        render("45-nfc-ghost-card")
+        nfc_screen.session = _NfcPreview(_nfc_snapshot(
+            mode="clone", stage="cloning", card=nfc_card,
+            progress=0.5, pages_written=18, pages_total=36))
+        nfc_screen.source = "live"
+        app.nfc_session = nfc_screen.session
+        for _ in range(14):
+            nfc_screen.on_tick(clock)
+            clock += 0.12
+        render("46-nfc-ghost-cloning")
+        nfc_screen.session = _NfcPreview(_nfc_snapshot(
+            mode="emulate", stage="emulating", card=nfc_card,
+            stats={"frames": 12, "reads": 4, "writes": 0, "selects": 1}))
+        app.nfc_session = nfc_screen.session
+        for _ in range(14):
+            nfc_screen.on_tick(clock)
+            clock += 0.12
+        render("47-nfc-ghost-emulating")
+        nfc_screen.session = None
+        app.nfc_session = None
+        app.nfc_card = None
+        app.pop()
+
         app.shutdown()
 
     for path in written:
