@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import math
+from pathlib import Path
 
 from .. import theme
 from ..hardware import aftermath, onslaught
@@ -46,6 +48,13 @@ def _fit_words() -> list[str]:
         "forms, links and risk hints. Forms are listed",
         "but never submitted. Logout links, static",
         "assets and external hosts are skipped.",
+        "",
+        "## API surface",
+        "Script bundles are fetched once for",
+        "quoted endpoint paths (GET only).",
+        "OpenAPI/Swagger documents and GET",
+        "GraphQL introspection are parsed too.",
+        "Press A to open the API surface view.",
         "",
         "## Setup",
         "T  target login URL",
@@ -138,8 +147,9 @@ class AftermathScreen(Screen):
     def hints(self):
         session = self.session
         if session is not None and session.running:
-            return [("x", "Stop"), ("esc", "Abort")]
-        return [("x", "Map"), ("t", "Target"), ("p", "Pass"), ("esc", "Back")]
+            return [("x", "Stop"), ("a", "API"), ("esc", "Abort")]
+        return [("x", "Map"), ("t", "Target"), ("p", "Pass"), ("a", "API"),
+                ("esc", "Back")]
 
     def on_key(self, event) -> bool:
         key = event.key
@@ -187,11 +197,126 @@ class AftermathScreen(Screen):
                 str(self.config.get("max_pages", aftermath.MAX_PAGES)),
                 self._set_max_pages, max_len=4)
             return True
+        if key == "a":
+            self._show_api()
+            return True
         if key in ("?", "h", "help"):
             self.app.push(TextScreen(self.app, "Aftermath help",
                                      _fit_words(), "Aftermath / Help"))
             return True
         return False
+
+    def _api_payload(self, status: dict) -> dict:
+        api = {
+            "endpoints": list(status.get("api_endpoints") or []),
+            "openapi": list(status.get("openapi") or []),
+            "graphql": list(status.get("graphql") or []),
+            "js_files": list(status.get("js_files") or []),
+        }
+        if any(api.values()):
+            return api
+        candidates = []
+        result = str(status.get("result_path") or "")
+        if result:
+            candidates.append(result)
+        try:
+            folder = aftermath.result_dir(self.app.paths)
+            candidates += [str(path) for path in sorted(
+                folder.glob("sitemap-*.json"),
+                key=lambda path: (path.stat().st_mtime, path.name),
+                reverse=True)[:3]]
+        except OSError:
+            pass
+        for candidate in candidates:
+            try:
+                data = json.loads(Path(candidate).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            raw = data.get("api") if isinstance(data, dict) else None
+            if not isinstance(raw, dict):
+                continue
+            return {
+                "endpoints": list(raw.get("endpoints") or []),
+                "openapi": list(raw.get("openapi") or []),
+                "graphql": list(raw.get("graphql") or []),
+                "js_files": list(raw.get("js_files") or []),
+            }
+        return api
+
+    def _show_api(self) -> None:
+        status = self._status()
+        api = self._api_payload(status)
+        endpoints = api["endpoints"]
+        docs = api["openapi"]
+        graphql = api["graphql"]
+        scripts = api["js_files"]
+        lines = [
+            "# API surface",
+            f"endpoints : {len(endpoints)}",
+            f"openapi   : {len(docs)}",
+            f"graphql   : {len(graphql)}",
+            f"js bundles: {len(scripts)}",
+            "",
+        ]
+        if endpoints:
+            lines.append("# endpoints")
+            for row in endpoints[:120]:
+                kind = row.get("kind") or "endpoint"
+                path = row.get("path") or ""
+                lines.append(f"[{kind:<9}] {path}")
+            if len(endpoints) > 120:
+                lines.append(f"... {len(endpoints) - 120} more")
+            lines.append("")
+        if docs:
+            lines.append("# openapi / swagger")
+            for doc in docs:
+                label = doc.get("title") or "document"
+                version = doc.get("version") or "?"
+                lines.append(f"{label} ({version})")
+                lines.append(f"  {doc.get('url') or '?'}")
+                for row in (doc.get("paths") or [])[:40]:
+                    methods = "/".join(row.get("methods") or []) or "ANY"
+                    lines.append(f"  {methods:<18} {row.get('path')}")
+                lines.append("")
+        if graphql:
+            lines.append("# graphql")
+            for server in graphql:
+                lines.append(str(server.get("url") or "?"))
+                query_type = server.get("query_type") or "Query"
+                mutation_type = server.get("mutation_type") or "Mutation"
+                queries = server.get("queries") or []
+                mutations = server.get("mutations") or []
+                lines.append(f"  {query_type}: "
+                             + (", ".join(queries[:12]) or "(no fields)"))
+                if mutations:
+                    lines.append(f"  {mutation_type}: "
+                                 + ", ".join(mutations[:12]))
+                if server.get("errors"):
+                    lines.append("  errors: "
+                                 + "; ".join(server["errors"][:2]))
+                if server.get("type_count"):
+                    lines.append(f"  schema types: {server['type_count']}")
+                lines.append("")
+        if scripts:
+            lines.append("# js bundles")
+            lines += [f"  {url}" for url in scripts[:20]]
+            lines.append("")
+        if not (endpoints or docs or graphql):
+            lines += [
+                "No API data captured yet.",
+                "",
+                "Run X to map the target. AFTERMATH records:",
+                "- quoted endpoint paths from JS bundles",
+                "- OpenAPI/Swagger path tables",
+                "- GraphQL endpoints (GET introspection probe)",
+                "- API-like form actions",
+                "",
+                "All discovery is read-only GET; forms are",
+                "never submitted and the password is not",
+                "written to the sitemap or logs.",
+            ]
+        self.app.push(TextScreen(self.app, "API surface", lines,
+                                 "Aftermath / API Surface"))
 
     def _set_target(self, text: str) -> None:
         value = text.strip()

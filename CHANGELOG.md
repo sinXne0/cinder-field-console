@@ -1,5 +1,61 @@
 # Changelog
 
+## 0.71.0 — 2026-12-24
+
+### Rogue AP / WIDS (Field)
+
+- Added **Field → Rogue AP / WIDS** (also **Wi-Fi → Rogue AP / WIDS**).
+  **Save baseline** stores known BSSIDs, SSIDs, security and channels at
+  `<data>/wids/baseline.json` (0600); **Analyze cached scan** compares the
+  passive scan against it and flags evil-twin candidates (known SSID, new
+  BSSID, weaker security), security downgrades on known BSSIDs, new BSSIDs for
+  known SSIDs, SSID/channel changes, mixed-security SSID clusters and new open
+  networks.
+- Added a passive **monitor WIDS** receiver for monitor-capable USB adapters:
+  channel hopping, raw 802.11 management parsing, deauth flood (12+ in 5s),
+  disassoc flood (10+ in 5s), evil-twin/security-downgrade beacons and
+  beacon SSID changes. Receive-only; adapter state is restored on stop, panic
+  stop or shutdown. Simulator fixture included.
+
+### AFTERMATH API surface discovery
+
+- AFTERMATH now captures an API surface during the same read-only GET crawl:
+  script bundles are fetched once (up to 10, 512 KiB each) and scanned for
+  quoted endpoint paths; inline scripts and API-like form actions are recorded;
+  OpenAPI/Swagger JSON and simple YAML path tables are parsed; GraphQL
+  endpoints are probed with one read-only GET introspection query per endpoint
+  (up to 4 endpoints) to list query/mutation fields and schema types.
+- New `a` API view lists endpoints by kind (`endpoint`, `graphql`, `openapi`,
+  `websocket`, `form`), OpenAPI documents and paths, GraphQL fields/types and
+  scanned JS bundles. The sitemap JSON now includes an `api` object with
+  endpoint/OpenAPI/GraphQL/JS data; forms remain unsubmitted and the password is
+  still never written. Help and hints updated.
+
+### IoT / Matter / Thread mDNS discovery (Network)
+
+- Added **Network → IoT / Matter**: sends one confirmed mDNS DNS-SD query burst
+  (PTR questions with the unicast-response bit) for Matter operational and
+  commissionable services, Thread Border Router (`_meshcop`), HomeKit, Google
+  Cast/AirPlay/Spotify, printers and common LAN services.
+- Parses DNS compression plus PTR/SRV/TXT/A/AAAA records into service
+  instances with category, host, port, IPv4/IPv6 and decoded TXT key/values.
+  Card lists services with detail views; exports JSON to `loot/iot` (0600).
+
+### RF Sensors with rtl_433 (Field)
+
+- Added **Field → RF Sensors** for passive RTL-SDR sensor decoding via
+  `rtl_433 -F json`: weather stations, TPMS, remotes/contacts, meters and
+  other decoders, with model/id/channel latest-value tracking, temperature/
+  humidity/RSSI/code details, extra JSON fields, band switching
+  (433.92/315/915/868.3 MHz), confirmed start/stop, export to `loot/rf433`
+  (0600) and cleanup on leave/panic/shutdown. Simulator fixture included.
+- Toolchain Health already lists `rtl_433` and `rtl_power`; use it to install
+  or update the `rtl-433` package.
+
+Added 13 tests (WIDS parsing/baseline/monitor/screen, API extraction and
+end-to-end mock-server crawl, mDNS parser/compression/screen, rtl_433 parsing/
+session/screen/panic); the suite is 880 passed, 1 skipped.
+
 ## 0.70.0 — 2026-12-24
 
 ### AP posture audit (Field)
@@ -50,7 +106,7 @@
 
 Added 17 tests covering parsing, grading, exports, version/hash compatibility,
 cracking rejection, toolchain detection/apt planning, GATT models/session,
-screen flows and panic cleanup; the suite is 861 passed, 1 skipped.
+screen flows and panic cleanup; the suite is 867 passed, 1 skipped.
 
 ## 0.69.0 — 2026-12-22
 

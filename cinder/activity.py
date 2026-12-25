@@ -45,6 +45,12 @@ TITLES = {
     "webui": "Web UI",
     "gps": "GPS",
     "health": "Health",
+    "wids": "WIDS",
+    "gatt": "BLE GATT",
+    "posture": "Wi-Fi Posture",
+    "toolchain": "Toolchain",
+    "iot": "IoT Discovery",
+    "rfsensors": "RF Sensors",
 }
 
 # Messages that are worth surfacing.  Filter/refresh noise stays in the log.

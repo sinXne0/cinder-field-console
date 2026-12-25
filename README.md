@@ -159,6 +159,24 @@ updates run while Cinder is idle.
   upgrade with live output. hcxtools 8 `WPA*03`/`WPA*04` FT-PSK hash lines are
   detected before cracking and require hashcat 8+. See
   [docs/toolchain.md](docs/toolchain.md).
+- **Rogue AP / WIDS** (Field / Wi-Fi): save a baseline of known BSSIDs and get
+  alerts for evil-twin candidates, security downgrades, SSID/channel changes
+  and mixed-security SSID clusters. With a monitor-capable USB adapter, passive
+  monitor WIDS also counts deauth/disassoc floods and watches rogue beacons.
+  See [docs/wids.md](docs/wids.md).
+- **AFTERMATH API surface** (Network): in addition to the HTML sitemap, the
+  read-only crawl extracts endpoints from JS bundles and inline scripts, parses
+  OpenAPI/Swagger documents and probes detected GraphQL endpoints with a GET
+  introspection query. Press `a` for the API view; the sitemap JSON includes
+  the API endpoints, docs and schema summary. See [docs/aftermath.md](docs/aftermath.md).
+- **IoT / Matter discovery** (Network): confirmed mDNS DNS-SD query burst for
+  Matter, Thread Border Router (`_meshcop`), HomeKit, Cast, printers and other
+  LAN services, with TXT record decoding and `loot/iot` export. See
+  [docs/iot.md](docs/iot.md).
+- **RF Sensors** (Field): passive `rtl_433` decoding for 315/433/868/915 MHz
+  weather stations, TPMS, remotes, contacts and meters on an RTL-SDR dongle,
+  with band switching, per-device latest readings and `loot/rf433` export. See
+  [docs/rfsensors.md](docs/rfsensors.md).
 - **Store** module: launches the original CardputerZero AppStore natively on
   the device framebuffer, the same app the stock firmware opens. Store tools
   (QR sign-in, permissions, package repair, background installs and service)

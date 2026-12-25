@@ -16,6 +16,7 @@ import collections
 import html.parser
 import json
 import os
+import re
 import threading
 import time
 import urllib.parse
@@ -31,6 +32,19 @@ MAX_LINKS_PER_PAGE = 120
 DEFAULT_DELAY = 0.12
 MAX_BODY = 192 * 1024
 UI_NODES = 48
+MAX_JS_FILES = 10
+MAX_JS_BYTES = 512 * 1024
+MAX_API_ENDPOINTS = 250
+MAX_GRAPHQL_PROBES = 4
+GRAPHQL_PROBE_QUERY = (
+    "{__schema{queryType{name fields{name args{name}}} "
+    "mutationType{name fields{name args{name}}} types{name kind}}}"
+)
+API_DOC_TOKENS = ("openapi", "swagger", "api-docs", "swagger.json",
+                  "openapi.json", "swagger.yaml", "openapi.yaml")
+ENDPOINT_PREFIXES = ("/api", "/v1", "/v2", "/v3", "/rest", "/graphql",
+                     "/graphql", "/auth", "/oauth", "/ws", "/socket",
+                     "/admin", "/internal", "/openapi", "/swagger")
 
 SKIP_EXTENSIONS = {
     ".css", ".js", ".mjs", ".map", ".png", ".jpg", ".jpeg", ".gif", ".svg",
@@ -209,7 +223,11 @@ class _PageParser(html.parser.HTMLParser):
         self.title = ""
         self.links: list[tuple[str, str]] = []
         self.forms: list[_Form] = []
+        self.scripts: list[str] = []
+        self.inline_scripts: list[str] = []
         self._in_title = False
+        self._in_script = False
+        self._script_buf: list[str] = []
         self._link: list | None = None
         self._form: _Form | None = None
 
@@ -219,6 +237,14 @@ class _PageParser(html.parser.HTMLParser):
         tag = str(tag).lower()
         if tag == "title":
             self._in_title = True
+        elif tag == "script":
+            src = (data.get("src") or "").strip()
+            if src:
+                self.scripts.append(src)
+                self._in_script = False
+            else:
+                self._in_script = True
+                self._script_buf = []
         elif tag == "a":
             href = (data.get("href") or "").strip()
             if href:
@@ -246,6 +272,8 @@ class _PageParser(html.parser.HTMLParser):
         tag = str(tag).lower()
         if tag == "title":
             self._in_title = False
+        elif tag == "script" and self._in_script:
+            self._flush_script()
         elif tag == "a" and self._link is not None:
             text = " ".join("".join(self._link[1]).split())[:80]
             self.links.append((self._link[0], text))
@@ -256,12 +284,24 @@ class _PageParser(html.parser.HTMLParser):
     def handle_data(self, data):
         if self._in_title:
             self.title += str(data)
+        if self._in_script:
+            self._script_buf.append(str(data))
         if self._link is not None:
             self._link[1].append(str(data))
 
     def close(self):
+        self._flush_script()
         self._finish_form()
         super().close()
+
+    def _flush_script(self):
+        if not self._in_script:
+            return
+        self._in_script = False
+        text = "".join(self._script_buf).strip()
+        self._script_buf = []
+        if text:
+            self.inline_scripts.append(text[:MAX_JS_BYTES])
 
     def _finish_form(self):
         form, self._form = self._form, None
@@ -269,15 +309,210 @@ class _PageParser(html.parser.HTMLParser):
             self.forms.append(form)
 
 
-def parse_page(html_text: str) -> tuple[str, list[tuple[str, str]], list[_Form]]:
+def parse_page_extended(html_text: str):
     parser = _PageParser()
     try:
         parser.feed(str(html_text or ""))
         parser.close()
     except Exception:
-        return "", [], []
+        return "", [], [], [], []
     title = " ".join(str(parser.title).split())[:100]
-    return title, parser.links, parser.forms
+    return (title, parser.links, parser.forms, parser.scripts,
+            parser.inline_scripts)
+
+
+def parse_page(html_text: str) -> tuple[str, list[tuple[str, str]], list[_Form]]:
+    title, links, forms, _scripts, _inline = parse_page_extended(html_text)
+    return title, links, forms
+
+
+def _endpoint_path(value: str) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    if text.startswith(("http://", "https://")):
+        try:
+            text = urllib.parse.urlsplit(text).path or ""
+        except ValueError:
+            return ""
+    elif not text.startswith("/"):
+        if text.startswith(("api/", "v1/", "v2/", "v3/", "rest/")):
+            text = "/" + text
+        else:
+            return ""
+    text = text.split("?", 1)[0].split("#", 1)[0]
+    if not text.startswith("/") or text.startswith("//"):
+        return ""
+    if len(text) > 180 or not re_full_path(text):
+        return ""
+    if len(text) > 1 and text.endswith("/"):
+        text = text.rstrip("/")
+    if not text or text == "/":
+        return ""
+    lower = text.lower()
+    if any(lower.endswith(suffix) for suffix in SKIP_EXTENSIONS):
+        return ""
+    return text
+
+
+def re_full_path(text: str) -> bool:
+    return all(ch.isalnum() or ch in "/._~{}:-" for ch in text)
+
+
+def classify_endpoint(path: str) -> str:
+    lower = str(path or "").lower()
+    if "graphql" in lower:
+        return "graphql"
+    if any(token in lower for token in API_DOC_TOKENS):
+        return "openapi"
+    if "/ws" == lower or "/socket" in lower:
+        return "websocket"
+    return "endpoint"
+
+
+def extract_js_endpoints(text: str, page_url: str = "",
+                         origin_host: str = "") -> list[str]:
+    """Extract quoted URL path candidates from a JavaScript bundle."""
+    host = (origin_host or _host(page_url)).lower()
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for match in re.finditer(r"""["'`]([^"'`\r\n]{1,240})["'`]""",
+                                           str(text or "")):
+        raw = match.group(1)
+        if not raw or any(token in raw for token in ("${", "<", ">", "\\")):
+            continue
+        if raw.startswith(("http://", "https://")):
+            try:
+                parsed = urllib.parse.urlsplit(raw)
+            except ValueError:
+                continue
+            if (parsed.netloc or "").lower() != host:
+                continue
+            raw = parsed.path or ""
+        elif not raw.startswith("/"):
+            continue
+        path = _endpoint_path(raw)
+        if not path:
+            continue
+        lower = path.lower()
+        if any(lower.startswith(token) for token in ENDPOINT_PREFIXES) or \
+                path.count("/") >= 2:
+            if path in seen:
+                continue
+            seen.add(path)
+            candidates.append(path)
+            if len(candidates) >= MAX_API_ENDPOINTS:
+                break
+    return candidates
+
+
+def parse_openapi(text: str) -> dict | None:
+    """Parse an OpenAPI/Swagger JSON or simple YAML document's paths."""
+    body = str(text or "").strip()
+    if not body:
+        return None
+    try:
+        data = json.loads(body)
+    except (ValueError, TypeError):
+        data = None
+    if isinstance(data, dict):
+        version = data.get("openapi") or data.get("swagger")
+        paths = data.get("paths")
+        info = data.get("info") if isinstance(data.get("info"), dict) else {}
+        if isinstance(paths, dict) and (version or info):
+            rows = []
+            for path, methods in paths.items():
+                if not isinstance(path, str) or not path.startswith("/"):
+                    continue
+                verbs = []
+                if isinstance(methods, dict):
+                    verbs = [str(name).upper() for name in methods
+                             if str(name).lower() in ("get", "post", "put",
+                                                      "patch", "delete",
+                                                      "head", "options")]
+                rows.append({"path": path, "methods": verbs})
+                if len(rows) >= MAX_API_ENDPOINTS:
+                    break
+            if rows:
+                return {
+                    "version": str(version or "swagger"),
+                    "title": str(info.get("title") or ""),
+                    "paths": rows,
+                }
+        return None
+    if not ("openapi:" in body or "swagger:" in body or
+            re.search(r"(?m)^paths:\s*$", body)):
+        return None
+    rows = []
+    in_paths = False
+    for line in body.splitlines():
+        if re.match(r"^paths:\s*$", line):
+            in_paths = True
+            continue
+        if in_paths:
+            if line and not line.startswith((" ", "\t")):
+                break
+            match = re.match(r"^  (/[^:\s]+):\s*$", line)
+            if match:
+                rows.append({"path": match.group(1), "methods": []})
+                if len(rows) >= MAX_API_ENDPOINTS:
+                    break
+    if not rows:
+        return None
+    version = "yaml"
+    match = re.search(r"(?m)^(?:openapi|swagger):\s*(\S+)", body)
+    if match:
+        version = match.group(1).strip("'\"")
+    title = ""
+    match = re.search(r"(?m)^\s{2}title:\s*(.+)$", body)
+    if match:
+        title = match.group(1).strip("'\"")
+    return {"version": version, "title": title, "paths": rows}
+
+
+def parse_graphql_json(text: str) -> dict | None:
+    """Recognise a GraphQL introspection/typename response."""
+    try:
+        data = json.loads(str(text or ""))
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    payload = data.get("data")
+    errors = data.get("errors")
+    if isinstance(payload, dict):
+        schema = payload.get("__schema")
+        if isinstance(schema, dict):
+            query_type = schema.get("queryType") if isinstance(
+                schema.get("queryType"), dict) else {}
+            mutation_type = schema.get("mutationType") if isinstance(
+                schema.get("mutationType"), dict) else {}
+            query_fields = query_type.get("fields") if isinstance(
+                query_type.get("fields"), list) else []
+            mutation_fields = mutation_type.get("fields") if isinstance(
+                mutation_type.get("fields"), list) else []
+            types = schema.get("types") if isinstance(schema.get("types"), list) else []
+            return {
+                "ok": True,
+                "query_type": str(query_type.get("name") or ""),
+                "mutation_type": str(mutation_type.get("name") or ""),
+                "queries": [str(row.get("name")) for row in query_fields
+                            if isinstance(row, dict) and row.get("name")][:40],
+                "mutations": [str(row.get("name")) for row in mutation_fields
+                              if isinstance(row, dict) and row.get("name")][:40],
+                "types": [str(row.get("name")) for row in types
+                          if isinstance(row, dict) and row.get("name")][:60],
+                "type_count": len(types),
+            }
+        if "__typename" in payload:
+            return {"ok": True, "typename": str(payload.get("__typename") or "")}
+        if payload:
+            return {"ok": True, "keys": list(payload.keys())[:12]}
+    if isinstance(errors, list) and errors:
+        messages = [str(row.get("message") or row) if isinstance(row, dict)
+                    else str(row) for row in errors[:3]]
+        return {"ok": True, "errors": messages}
+    return None
 
 
 # -- URL helpers -------------------------------------------------------------
@@ -400,6 +635,10 @@ class AftermathSession:
             self.finished_at = 0.0
             self.recent_times: collections.deque[float] = collections.deque(maxlen=60)
             self.logs: collections.deque[str] = collections.deque(maxlen=60)
+            self.api_endpoints: list[dict] = []
+            self.openapi_docs: list[dict] = []
+            self.graphql_servers: list[dict] = []
+            self.js_files: list[str] = []
 
     def _event(self, message: str, **fields) -> None:
         if self.log is None:
@@ -451,6 +690,132 @@ class AftermathSession:
         with self._lock:
             if self.running:
                 self.stage = "aborting"
+
+    def _add_endpoint(self, path: str, source: str = "",
+                      kind: str | None = None) -> None:
+        normalized = _endpoint_path(path)
+        if not normalized:
+            return
+        endpoint_kind = kind or classify_endpoint(normalized)
+        with self._lock:
+            if len(self.api_endpoints) >= MAX_API_ENDPOINTS:
+                return
+            for row in self.api_endpoints:
+                if row["path"] == normalized and row["kind"] == endpoint_kind:
+                    return
+            self.api_endpoints.append({
+                "path": normalized,
+                "kind": endpoint_kind,
+                "source": str(source or "")[:180],
+            })
+
+    def _add_openapi(self, url: str, doc: dict) -> None:
+        with self._lock:
+            if any(row.get("url") == url for row in self.openapi_docs):
+                return
+            paths = list(doc.get("paths") or [])[:MAX_API_ENDPOINTS]
+            self.openapi_docs.append({
+                "url": url,
+                "version": str(doc.get("version") or ""),
+                "title": str(doc.get("title") or ""),
+                "paths": paths,
+            })
+        for row in paths:
+            self._add_endpoint(row.get("path", ""), source=url, kind="openapi")
+
+    def _add_graphql(self, url: str, info: dict) -> None:
+        with self._lock:
+            if any(row.get("url") == url for row in self.graphql_servers):
+                return
+            self.graphql_servers.append({
+                "url": url,
+                "query_type": str(info.get("query_type") or ""),
+                "mutation_type": str(info.get("mutation_type") or ""),
+                "queries": list(info.get("queries") or [])[:40],
+                "mutations": list(info.get("mutations") or [])[:40],
+                "types": list(info.get("types") or [])[:60],
+                "type_count": int(info.get("type_count") or 0),
+                "errors": list(info.get("errors") or []),
+                "typename": str(info.get("typename") or ""),
+            })
+
+    @staticmethod
+    def _detect_openapi(url: str, body: str) -> dict | None:
+        path = _display_path(url).lower()
+        prefix = str(body or "")[:600].lower()
+        looks = (any(token in path for token in API_DOC_TOKENS)
+                 or ("openapi" in prefix and "paths" in prefix)
+                 or ("swagger" in prefix and "paths" in prefix)
+                 or (prefix.lstrip().startswith("openapi:")
+                     or prefix.lstrip().startswith("swagger:")))
+        if not looks:
+            return None
+        return parse_openapi(str(body or "")[:MAX_BODY])
+
+    def _scan_js(self, opener, origin_host: str,
+                 pending: list[str]) -> None:
+        if not pending:
+            return
+        limit = min(len(pending), MAX_JS_FILES)
+        self._log(f"+ scanning {limit} JS bundle(s) for API endpoints")
+        for url in pending[:limit]:
+            if self._stop.is_set():
+                return
+            if self.delay > 0 and self._stop.wait(self.delay * 0.5):
+                return
+            try:
+                status, final_url, body = onslaught._request(
+                    opener, url, timeout=self.timeout)
+            except onslaught.OnslaughtError:
+                continue
+            if status != 200 or _host(final_url) != origin_host:
+                continue
+            with self._lock:
+                if final_url not in self.js_files and len(self.js_files) < MAX_JS_FILES:
+                    self.js_files.append(final_url)
+            for path in extract_js_endpoints(body[:MAX_JS_BYTES], final_url,
+                                             origin_host):
+                self._add_endpoint(path, source=final_url)
+            self._log(f"+ js · {_display_path(final_url)}")
+
+    def _probe_graphql(self, opener, start_url: str) -> None:
+        with self._lock:
+            paths = []
+            for row in self.api_endpoints:
+                if ((row["kind"] == "graphql"
+                     or "graphql" in row["path"].lower())
+                        and row["path"] not in paths):
+                    paths.append(row["path"])
+            for node in self.nodes:
+                path = node.get("path") or ""
+                if "graphql" in path.lower() and path.split("?", 1)[0] not in paths:
+                    paths.append(path.split("?", 1)[0])
+        if not paths:
+            return
+        parts = urllib.parse.urlsplit(start_url)
+        base = f"{parts.scheme}://{parts.netloc}"
+        for path in paths[:MAX_GRAPHQL_PROBES]:
+            if self._stop.is_set():
+                return
+            url = base + path
+            separator = "&" if "?" in url else "?"
+            probe = (url + separator + "query="
+                     + urllib.parse.quote(GRAPHQL_PROBE_QUERY))
+            try:
+                status, _final, body = onslaught._request(
+                    opener, probe, timeout=self.timeout)
+            except onslaught.OnslaughtError:
+                continue
+            if status != 200:
+                continue
+            info = parse_graphql_json(body)
+            if not info or not info.get("ok"):
+                continue
+            self._add_graphql(url, info)
+            queries = len(info.get("queries") or [])
+            mutations = len(info.get("mutations") or [])
+            self._log(f"+ graphql · {path} · {queries} queries, "
+                      f"{mutations} mutations")
 
     def _run(self, target: str, username: str, password: str) -> None:
         state = "done"
@@ -512,6 +877,8 @@ class AftermathSession:
             queue: collections.deque[tuple[str, int, int]] = collections.deque(
                 [(start_url, 0, -1)])
             indexed: list[dict] = []
+            pending_scripts: list[str] = []
+            queued_scripts: set[str] = set()
             consecutive_errors = 0
             while queue:
                 if self._stop.is_set():
@@ -543,12 +910,49 @@ class AftermathSession:
                 title = ""
                 links: list[tuple[str, str]] = []
                 form_dicts: list[dict] = []
+                script_refs: list[str] = []
+                inline_js: list[str] = []
+                api_doc = None
                 same_origin_redirect = _host(final_url) == origin_host
                 if status < 400 and same_origin_redirect:
-                    title, raw_links, raw_forms = parse_page(body[:MAX_BODY])
+                    (title, raw_links, raw_forms, script_refs,
+                     inline_js) = parse_page_extended(body[:MAX_BODY])
                     form_dicts = [raw.as_dict(final_url) for raw in raw_forms]
                     links = raw_links
+                    for script in script_refs:
+                        absolute = urllib.parse.urljoin(final_url, script)
+                        try:
+                            parsed_script = urllib.parse.urlsplit(absolute)
+                        except ValueError:
+                            continue
+                        if (parsed_script.netloc.lower() != origin_host
+                                or parsed_script.path.lower().endswith(
+                                    (".css", ".png", ".jpg", ".svg", ".ico"))):
+                            continue
+                        clean = _canonical(absolute)
+                        if clean in queued_scripts or clean in visited:
+                            continue
+                        queued_scripts.add(clean)
+                        if len(pending_scripts) < 32:
+                            pending_scripts.append(clean)
+                    for inline in inline_js:
+                        for endpoint in extract_js_endpoints(
+                                inline, final_url, origin_host):
+                            self._add_endpoint(endpoint, source=final_url)
+                    for form in form_dicts:
+                        action_path = str(form.get("action_path") or "")
+                        if any(token in action_path.lower()
+                               for token in ("/api", "graphql", "/v1", "/v2",
+                                             "/v3", "/rest")):
+                            self._add_endpoint(action_path, source=final_url,
+                                               kind="form")
+                    api_doc = self._detect_openapi(final_url, body)
                 risky, flags = _classify_page(final_url, title, form_dicts)
+                if api_doc:
+                    self._add_openapi(final_url, api_doc)
+                    if "api documentation" not in flags:
+                        flags.append("api documentation")
+                    risky = True
                 node = {
                     "url": final_url,
                     "canonical": _canonical(final_url),
@@ -562,6 +966,7 @@ class AftermathSession:
                     "flags": flags,
                     "forms": form_dicts,
                     "links": len(links),
+                    "scripts": len(script_refs),
                     "error": "" if same_origin_redirect else "redirected off-host",
                 }
                 indexed.append(node)
@@ -597,6 +1002,14 @@ class AftermathSession:
                         added += 1
                 with self._lock:
                     self.queue_size = len(queue)
+            if state != "cancelled":
+                self._scan_js(opener, origin_host, pending_scripts)
+                if self._stop.is_set():
+                    state = "cancelled"
+                else:
+                    self._probe_graphql(opener, start_url)
+                    if self._stop.is_set():
+                        state = "cancelled"
             if state == "cancelled":
                 with self._lock:
                     self.state = "cancelled"
@@ -608,6 +1021,10 @@ class AftermathSession:
                     self.stage = "done"
                     self._log(f"+ surface mapped · {len(indexed)} pages · "
                               f"{self.risky_total} risky")
+                    if self.api_endpoints or self.openapi_docs or self.graphql_servers:
+                        self._log(f"+ api surface · {len(self.api_endpoints)} "
+                                  f"endpoints · {len(self.openapi_docs)} docs · "
+                                  f"{len(self.graphql_servers)} graphql")
             if indexed:
                 result_path = self._save_result(
                     target, start_url, username, indexed,
@@ -688,6 +1105,13 @@ class AftermathSession:
                 "elapsed": round(elapsed, 2),
                 "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "pages": indexed,
+                "api": {
+                    "endpoints_count": len(self.api_endpoints),
+                    "endpoints": list(self.api_endpoints),
+                    "openapi": list(self.openapi_docs),
+                    "graphql": list(self.graphql_servers),
+                    "js_files": list(self.js_files),
+                },
             }
             path.write_text(json.dumps(payload, indent=2) + "\n",
                             encoding="utf-8")
@@ -738,6 +1162,11 @@ class AftermathSession:
                 "rate": (pages / elapsed) if elapsed > 0.05 else 0.0,
                 "recent_times": list(self.recent_times),
                 "logs": list(self.logs)[-8:],
+                "api_total": len(self.api_endpoints),
+                "api_endpoints": [dict(row) for row in self.api_endpoints[:120]],
+                "openapi": [dict(row) for row in self.openapi_docs],
+                "graphql": [dict(row) for row in self.graphql_servers],
+                "js_files": list(self.js_files),
             }
 
 
@@ -750,4 +1179,6 @@ def idle_status() -> dict:
         "current_title": "", "current_status": 0, "current_size": 0,
         "current_flags": [], "nodes": [], "result_path": "", "progress": 0.0,
         "elapsed": 0.0, "rate": 0.0, "recent_times": [], "logs": [],
+        "api_total": 0, "api_endpoints": [], "openapi": [], "graphql": [],
+        "js_files": [],
     }

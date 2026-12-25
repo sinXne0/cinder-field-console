@@ -58,6 +58,25 @@ Only the target, username and page cap are saved to
    fonts/media/archives) and any link outside the target host, including
    off-host redirects.
 
+## API surface discovery
+
+During the same read-only GET crawl AFTERMATH also builds an API map:
+
+- `<script src>` bundles from crawled pages are fetched once (up to 10 files,
+  512 KiB each) and scanned for quoted endpoint paths; inline scripts are
+  scanned in place.
+- OpenAPI/Swagger documents are parsed when a page returns a JSON or simple
+  YAML spec (`openapi`/`swagger` keys and `paths`).
+- API-like form actions (`/api`, `/graphql`, `/v1`–`/v3`, `/rest`) are recorded
+  as endpoint candidates — forms are still never submitted.
+- Detected GraphQL endpoints get one read-only GET probe with an introspection
+  query (up to 4 endpoints) to list query/mutation fields and schema types.
+- Press `a` to open the **API Surface** view: endpoint list by kind, OpenAPI
+  documents and paths, GraphQL fields/types and scanned JS bundles.
+- The sitemap JSON includes an `api` object with `endpoints`, `openapi`,
+  `graphql` and `js_files`. Everything remains same-origin GET; the password is
+  still never written.
+
 ## Dashboard
 
 ![AFTERMATH pivot ready](screenshots/44-aftermath-pivot.png)
@@ -92,6 +111,7 @@ words. These are hints for operator review, not exploit findings.
 | `p` | Password (memory only) |
 | `l` | Load latest ONSLAUGHT breach |
 | `m` | Page cap (1–200) |
+| `a` | API surface view |
 | `?` / `h` | On-screen help |
 | `Esc` | Back, or confirm abort while running |
 
@@ -115,8 +135,10 @@ pages and save a partial sitemap when at least one page was read.
 ## Limits
 
 - Only links present in HTML are discovered. JavaScript-rendered navigation,
-  single-page apps, WebSocket/GraphQL endpoints and pages behind additional
-  prompts or forms may not be found.
+  single-page apps and pages behind additional prompts or forms may not be
+  found; JS bundle scanning and GraphQL GET introspection cover common API
+  endpoints, but websocket messages and GraphQL servers that reject GET
+  introspection are not enumerated.
 - Redirects leaving the target host are recorded but not crawled.
 - Only form metadata and field names are stored; field values are not read
   or submitted.

@@ -128,6 +128,8 @@ class App:
         self.nfc_session = None
         self.nfc_card = None
         self.gatt_session = None
+        self.wids_monitor = None
+        self.rf_sensor_session = None
         self.tracker_monitor = None
         self.rfsurvey_session = None
         self.jobs: list = []
@@ -204,6 +206,9 @@ class App:
             "rfsurvey": self._survey_cap(),
             "attacklab": self._attack_cap(),
             "posture": self._posture_cap(),
+            "wids": self._wids_cap(),
+            "iot": self._iot_cap(),
+            "rfsensors": self._rfsensors_cap(),
             "gatt": self._gatt_cap(),
             "toolchain": self._toolchain_cap(),
             "ktox": self._ktox_cap(),
@@ -302,6 +307,35 @@ class App:
         detail = ("parses cached scan data; no monitor adapter needed"
                   if status == "ready" else "iw and nmcli are missing")
         return Capability("posture", "Wi-Fi Posture", status, detail, ["iw", "nmcli"])
+
+    def _wids_cap(self) -> Capability:
+        if self.radio_sim:
+            return Capability("wids", "Rogue AP / WIDS", "unverified",
+                              "simulator; baseline + monitor alerts fixture",
+                              ["iw"])
+        try:
+            from .hardware import wids as wids_hw
+            status, detail = wids_hw.capability()
+            return Capability("wids", "Rogue AP / WIDS", status, detail, ["iw"])
+        except Exception as exc:
+            return Capability("wids", "Rogue AP / WIDS", "unavailable", str(exc),
+                              ["iw"])
+
+    def _iot_cap(self) -> Capability:
+        if self.radio_sim:
+            return Capability("iot", "IoT / Matter", "unverified",
+                              "simulator; mDNS Matter/Thread/HomeKit fixture", [])
+        from .hardware import mdns
+        status, detail = mdns.capability()
+        return Capability("iot", "IoT / Matter", status, detail, [])
+
+    def _rfsensors_cap(self) -> Capability:
+        if self.radio_sim:
+            return Capability("rfsensors", "RF Sensors", "unverified",
+                              "simulator; rtl_433 readings fixture", ["rtl_433"])
+        from .hardware import rfsensors
+        status, detail = rfsensors.capability()
+        return Capability("rfsensors", "RF Sensors", status, detail, ["rtl_433"])
 
     def _gatt_cap(self) -> Capability:
         if self.radio_sim:
@@ -781,6 +815,20 @@ class App:
                 from .hardware import gatt as gatt_hw
                 gatt_hw.disconnect(session)
                 self.gatt_session = None
+        except Exception:
+            pass
+        try:
+            monitor = getattr(self, "wids_monitor", None)
+            if monitor is not None:
+                monitor.stop()
+                self.wids_monitor = None
+        except Exception:
+            pass
+        try:
+            sensor = getattr(self, "rf_sensor_session", None)
+            if sensor is not None:
+                sensor.stop()
+                self.rf_sensor_session = None
         except Exception:
             pass
         try:
@@ -1342,6 +1390,20 @@ class App:
             except Exception:
                 pass
             self.rfsurvey_session = None
+        rf_sensor = getattr(self, "rf_sensor_session", None)
+        if rf_sensor is not None:
+            try:
+                rf_sensor.stop()
+            except Exception:
+                pass
+            self.rf_sensor_session = None
+        wids_monitor = getattr(self, "wids_monitor", None)
+        if wids_monitor is not None:
+            try:
+                wids_monitor.stop()
+            except Exception:
+                pass
+            self.wids_monitor = None
         gatt_session = getattr(self, "gatt_session", None)
         if gatt_session is not None:
             try:

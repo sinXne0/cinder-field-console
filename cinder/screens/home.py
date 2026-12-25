@@ -40,6 +40,7 @@ MODULES = [
     ("bluetooth", "Bluetooth", "bt", "recon", "field"),
     ("recon", "Recon", "net", "APs + clients", "field"),
     ("posture", "Wi-Fi Posture", "shield", "WPA3 / PMF audit", "field"),
+    ("wids", "Rogue AP / WIDS", "shield", "evil twin + deauth", "field"),
     ("pwnagotchi", "Pwnagotchi", "wifi", "auto handshakes", "field"),
     ("nightrider", "Nightrider", "wifi", "WiFi + BLE wardrive", "field"),
     ("gps", "GPS", "net", "receiver + satellites", "field"),
@@ -47,6 +48,7 @@ MODULES = [
     ("pet", "Cinder Pet", "media", "care + training", "pet"),
     ("lora", "LoRa", "net", "APRS", "field"),
     ("rfops", "RF Ops", "net", "2 field tools", "field"),
+    ("rfsensors", "RF Sensors", "wifi", "rtl_433", "field"),
     ("wififinder", "Wi-Fi Radar", "wifi", "signal + clicks", "field"),
     ("subghz", "Sub-GHz", "wifi", "CC1101 OOK", "field"),
     ("nfc", "NFC Ghost", "nfc", "read · clone · emulate", "field"),
@@ -61,6 +63,7 @@ MODULES = [
     ("strike", "Strike", "shield", "web workflow", "network"),
     ("onslaught", "Onslaught", "skull", "login storm", "network"),
     ("aftermath", "Aftermath", "web", "auth web map", "network"),
+    ("iot", "IoT / Matter", "net", "mDNS + Thread", "network"),
     ("zerodesk", "ZeroDesk", "code", "browser", "network"),
     ("apps", "Apps", "code", "installed", "network"),
     ("store", "Store", "net", "install", "network"),
@@ -634,6 +637,18 @@ class HomeScreen(Screen):
         if key == "toolchain":
             from ..hardware import toolchain
             return toolchain.short_status()
+        if key == "wids":
+            monitor = getattr(self.app, "wids_monitor", None)
+            if monitor is not None and getattr(monitor, "running", False):
+                return str(monitor.snapshot().get("frames", 0)) + " frames"
+            return "baseline + deauth"
+        if key == "rfsensors":
+            session = getattr(self.app, "rf_sensor_session", None)
+            if session is not None and getattr(session, "running", False):
+                return f"{session.snapshot().get('packets', 0)} packets"
+            return "rtl_433"
+        if key == "iot":
+            return "mDNS + Thread"
         if key == "zerodesk":
             from ..hardware import zerodesk
             if self.app.sim:
@@ -726,6 +741,12 @@ def _make_screen(app, key: str):
     if key == "posture":
         from .posture import PostureScreen
         return PostureScreen(app)
+    if key == "wids":
+        from .wids import WidsScreen
+        return WidsScreen(app)
+    if key == "rfsensors":
+        from .rfsensors import RfSensorsScreen
+        return RfSensorsScreen(app)
     if key == "recon":
         from .recon import ReconScreen
         return ReconScreen(app)
@@ -804,6 +825,9 @@ def _make_screen(app, key: str):
     if key == "aftermath":
         from .aftermath import AftermathScreen
         return AftermathScreen(app)
+    if key == "iot":
+        from .iot import IotScreen
+        return IotScreen(app)
     if key == "terminal":
         from .terminal import TerminalScreen
         return TerminalScreen(app)
