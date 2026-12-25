@@ -778,7 +778,11 @@ WDGWars API key and can upload the latest CSV. Credentials stay in
 always require confirmation. Uploads show live curl percentage/progress in the
 Output screen, use size-scaled timeouts, and split large CSVs into same-header
 parts (WDGWars ≤30 MiB under its 35 MB cap; WiGLE ≤160 MiB under its 180 MiB
-cap). The
+cap). **Wardrive files** (from Wardrive, Nightrider `f` or the command
+palette) manages recordings with checkboxes, per-service WiGLE/WDGWars
+uploaded/failed/queued/recording badges, batch upload of selected files, file
+details, and confirmed delete that also clears upload history and retry-queue
+entries. See [docs/wardrive-files.md](docs/wardrive-files.md). The
 internal brcmfmac radio cannot monitor but does support the managed Recon
 fallback; USB Realtek 8812AU/8821AU and ALFA AWUS036ACS (RTL8811AU) adapters
 are supported by the image's `rtl88XXau` driver for full monitor capture.

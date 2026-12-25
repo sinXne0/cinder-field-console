@@ -125,27 +125,34 @@ def process_item(paths, item: dict, job=None,
     if not wardrive.has_observations(target):
         return "empty", False, "CSV has no observations"
     all_ok = True
+    keys = wardrive.upload_key_status(paths)
     if not item.get("wigle_ok"):
         ok, message = wardrive.upload(paths, target, job)
         if not ok and wardrive.is_duplicate_response(message):
             ok, message = True, "already uploaded (duplicate skipped)"
         item["wigle_ok"] = bool(ok)
         item["wigle_msg"] = str(message)[:180]
+        wardrive.record_upload_result(paths, target, "wigle", ok, message,
+                                      attempted=keys["wigle"])
         if not ok:
             all_ok = False
     if not item.get("wdg_ok"):
         ok, message = wardrive.upload_wdgwars(paths, target, job)
         if not ok and wardrive.is_duplicate_response(message):
             ok, message = True, "already uploaded (duplicate skipped)"
+        attempted = bool(keys["wdgwars"] and keys["wdgwars_valid"])
         if not ok and "needs a CSV with Wi-Fi rows" in str(message):
             item["wdg_ok"] = True
             item["wdg_skip"] = True
             item["wdg_msg"] = str(message)[:180]
+            ok = True
         else:
             item["wdg_ok"] = bool(ok)
             item["wdg_msg"] = str(message)[:180]
             if not ok:
                 all_ok = False
+        wardrive.record_upload_result(paths, target, "wdgwars", ok, message,
+                                      attempted=attempted)
     item["attempts"] = int(item.get("attempts") or 0) + 1
     item["last_ts"] = time.time()
     summary = (f"WiGLE {'OK' if item.get('wigle_ok') else 'FAIL'} · "

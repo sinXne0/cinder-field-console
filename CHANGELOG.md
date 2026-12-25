@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.73.0 — 2026-12-25
+
+### Wardrive file manager: select, upload, status and delete
+
+- Added a shared **Wardrive files** manager reachable from **Recon → Wardrive →
+  Wardrive files**, **Nightrider (`f`)**, the command palette, and web-UI
+  links. The old plain-text file list has been replaced.
+- Shows every local wardrive CSV with date/time, size, selection checkbox and
+  per-service status badges: `W✓/W✗/W–` (WiGLE), `D✓/D✗/D–` (WDGWars), `Q`
+  (queued for retry) and `REC` (currently recording, locked). The header
+  summarises files, uploaded/partial/queued counts and selection count.
+- **Multi-select and batch actions**: Space toggles the highlighted file,
+  `A` selects/clears all non-recording files, `U` uploads selected files (or
+  the current file when none are selected) sequentially through one confirmed
+  output job with per-file and overall progress, and `D` deletes selected files
+  with one confirmation. Recording files are skipped with a clear message.
+- **Persistent upload ledger**: per-service results/messages/timestamps are
+  stored in `wardrive/uploads.json` (0600) from manual uploads, batch uploads,
+  queued retries and web-UI uploads. Files show uploaded status across
+  restarts. Deleting a file removes its CSV, ledger record and retry-queue
+  entry together.
+- **File details** (`Enter`): size/mtime, WiGLE/WDGWars status and messages,
+  queue state/attempts, upload-this-file, toggle selection, delete and a full
+  upload-details text view.
+- Web UI `nightrider_status` now includes the same upload state per file and
+  the web file list shows `WiGLE OK/FAIL/- · WDGWars OK/FAIL/-` plus queue
+  status; web deletes use the same ledger/queue cleanup helper.
+
+Added 11 tests covering ledger round-trip/state merging, bad-ledger safety,
+upload_both/queue ledger recording, file delete cleanup, statuses/selection,
+batch upload output flow, confirmed/active-safe deletion, detail actions,
+Wardrive/Nightrider entry points and web-UI status/delete; the suite is 900
+passed, 1 skipped.
+
 ## 0.72.0 — 2026-12-25
 
 ### Fixed: wardrive uploads stuck at 0%

@@ -1064,9 +1064,16 @@ class VirtualWebUI:
             upload = dict(self._nr_upload)
         active = (live.get("file", "")
                   if session is not None and session.running else "")
+        from .hardware import upload_queue
+        ledger = wardrive.load_upload_ledger(self.paths)
+        queue_map = {str(item.get("file")): item
+                     for item in upload_queue.load(self.paths)}
         files = []
         for row in wardrive.file_rows(self.paths, 50):
             row["active"] = bool(active and row["name"] == active)
+            row["upload"] = wardrive.upload_state(
+                self.paths, row["name"], queue_row=queue_map.get(row["name"]),
+                ledger=ledger)
             files.append(row)
         return {
             "ok": True,
@@ -1322,11 +1329,8 @@ class VirtualWebUI:
             active = str(session.status().get("file") or "")
             if target.name == active:
                 return False, "stop Nightrider before deleting the active file"
-        try:
-            target.unlink()
-        except OSError as exc:
-            return False, str(exc)
-        return True, f"deleted {target.name}"
+        ok, message = wardrive.delete_file(self.paths, target.name)
+        return ok, message
 
     def stop(self) -> None:
         self.running = False
@@ -2655,7 +2659,12 @@ function renderFiles(files){
     name.textContent = file.name + (file.active ? ' (recording)' : '');
     const meta = document.createElement('div');
     meta.className = 'meta';
-    meta.textContent = nrSize(file.size);
+    const upState = file.upload || {};
+    const bits = [nrSize(file.size)];
+    bits.push('WiGLE ' + (upState.wigle_ok ? 'OK' : upState.wigle_attempted ? 'FAIL' : '-'));
+    bits.push('WDGWars ' + (upState.wdg_ok ? 'OK' : upState.wdg_attempted ? 'FAIL' : '-'));
+    if (upState.queued) bits.push('queued');
+    meta.textContent = bits.join(' · ');
     const actions = document.createElement('div');
     actions.className = 'actions';
     const up = document.createElement('button');

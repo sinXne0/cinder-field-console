@@ -78,6 +78,9 @@ class SearchScreen(ListScreen):
         add("Updates", "check, apply or roll back Cinder",
             "code", "ota update rollback version", self._push_updates,
             "Action")
+        add("Wardrive files", "select, upload or delete wardrive CSVs",
+            "logs", "wardrive files upload delete wigle wdgwars",
+            self._push_wardrive_files, "Action")
         add("Loot", "captures, handshakes and payload output",
             "logs", "loot files pcap handshake", self._push_loot, "Action")
         add("Logs", "session history and current log",
@@ -197,6 +200,10 @@ class SearchScreen(ListScreen):
     def _push_health(self) -> None:
         from .health import HealthScreen
         self.app.push(HealthScreen(self.app))
+
+    def _push_wardrive_files(self) -> None:
+        from .wardrive_files import WardriveFilesScreen
+        self.app.push(WardriveFilesScreen(self.app))
 
     def _push_updates(self) -> None:
         from .system_screen import UpdatesScreen

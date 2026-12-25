@@ -8,6 +8,7 @@ from ..ui.canvas import Canvas
 from ..ui.widgets import MenuItem, draw_bottom_bar, draw_top_bar
 from .base import ListScreen, Screen, TextScreen
 from .run import run_job_output
+from .wardrive_files import WardriveFilesScreen
 
 
 def _session(app):
@@ -48,7 +49,7 @@ class WardriveScreen(ListScreen):
                          icon="net", meta={"active": True}),
                 MenuItem("Stop wardriving", status["file"] or "-",
                          status="available", icon="power"),
-                MenuItem("Files", f"{len(files)} CSV", status="available", icon="logs"),
+                MenuItem("Wardrive files", f"{len(files)} CSV · manage", status="available", icon="logs"),
             ]
         else:
             items = [
@@ -66,7 +67,7 @@ class WardriveScreen(ListScreen):
                          status="available" if files else "unavailable",
                          enabled=bool(files), reason="no wardrive CSV yet", icon="net",
                          meta={"active": True}),
-                MenuItem("Files", f"{len(files)} CSV", status="available", icon="logs"),
+                MenuItem("Wardrive files", f"{len(files)} CSV · manage", status="available", icon="logs"),
                 MenuItem("How wardriving works", "WiGLE CSV v1.6", status="available",
                          icon="help"),
             ]
@@ -118,9 +119,9 @@ class WardriveScreen(ListScreen):
                 "", "Upload the latest wardrive CSV to api.wigle.net. This sends "
                     "your SSID/BSSID/GPS observations to WiGLE using the saved "
                     "API key.", self._upload)
-        elif item.label == "Files":
-            self.app.push(TextScreen(self.app, "Wardrive files",
-                                     _file_lines(self.app), "Wardrive / Files"))
+        elif item.label == "Wardrive files":
+            self.app.push(WardriveFilesScreen(
+                self.app, breadcrumb="Recon / Wardrive / Files"))
         elif item.label == "How wardriving works":
             self.app.push(TextScreen(self.app, "Wardriving", [
                 "# WiGLE wardriving",
@@ -276,16 +277,3 @@ class WardriveQRCodeScreen(Screen):
                theme.TEXT_FAINT, anchor="lm")
         draw_bottom_bar(c, self)
 
-
-def _file_lines(app) -> list[str]:
-    rows = wardrive.files(app.paths)
-    if not rows:
-        return ["No wardrive CSV files yet."]
-    out = ["# wardrive CSV files", ""]
-    for path in rows[:20]:
-        try:
-            size = path.stat().st_size
-        except OSError:
-            size = 0
-        out.append(f"{path.name}  {size} bytes")
-    return out

@@ -7,6 +7,7 @@ are written in WiGLE CSV v1.6 and uploaded with the WiGLE v2 API.
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import datetime as dt
 import html
@@ -32,6 +33,7 @@ from .capability import run, tool
 
 WIGLE_URL = "https://api.wigle.net/api/v2/file/upload"
 WDGWARS_URL = "https://wdgwars.pl/api/upload-csv"
+UPLOAD_LEDGER_NAME = "uploads.json"
 UPLOAD_MIN_MAX_TIME = 180
 UPLOAD_MAX_MAX_TIME = 1800
 UPLOAD_MIN_BYTES_PER_SEC = 64 * 1024
@@ -891,6 +893,151 @@ def save_wdgwars_key(paths, key: str) -> Path:
     return target
 
 
+def upload_ledger_path(paths) -> Path:
+    return wardrive_dir(paths) / UPLOAD_LEDGER_NAME
+
+
+def load_upload_ledger(paths) -> dict[str, dict]:
+    """Return per-file upload results keyed by CSV filename."""
+    try:
+        raw = json.loads(upload_ledger_path(paths).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    rows = raw.get("files") if isinstance(raw, dict) else raw
+    if not isinstance(rows, dict):
+        return {}
+    ledger: dict[str, dict] = {}
+    for name, row in rows.items():
+        if not isinstance(name, str) or not isinstance(row, dict):
+            continue
+        if Path(name).name != name or not name.endswith(".csv"):
+            continue
+        clean: dict = {}
+        for key in ("wigle_ok", "wdg_ok", "wigle_attempted", "wdg_attempted"):
+            if key in row:
+                clean[key] = bool(row.get(key))
+        for key in ("wigle_msg", "wdg_msg"):
+            if key in row:
+                clean[key] = str(row.get(key) or "")[:180]
+        for key in ("wigle_at", "wdg_at", "last_attempt"):
+            if key in row:
+                try:
+                    clean[key] = float(row.get(key) or 0.0)
+                except (TypeError, ValueError):
+                    pass
+        if "attempts" in row:
+            try:
+                clean["attempts"] = int(row.get("attempts") or 0)
+            except (TypeError, ValueError):
+                pass
+        ledger[name] = clean
+    return ledger
+
+
+def save_upload_ledger(paths, ledger: dict[str, dict]) -> None:
+    target = upload_ledger_path(paths)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"schema": 1, "files": ledger}, indent=2) + "\n",
+                       encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, target)
+    except OSError:
+        pass
+
+
+def record_upload_result(paths, target, service: str, ok: bool, message: str,
+                         attempted: bool = True) -> None:
+    """Persist the latest upload outcome for one service and file."""
+    name = (getattr(target, "name", "") if isinstance(target, Path)
+            else Path(str(target or "")).name)
+    if not name or not name.endswith(".csv"):
+        return
+    key = "wigle" if str(service).lower().startswith("wigle") else "wdg"
+    if not attempted and not ok:
+        return
+    ledger = load_upload_ledger(paths)
+    row = dict(ledger.get(name) or {})
+    now = time.time()
+    row[f"{key}_ok"] = bool(ok)
+    row[f"{key}_attempted"] = bool(attempted)
+    row[f"{key}_msg"] = str(message or "")[:180]
+    row[f"{key}_at"] = now
+    row["last_attempt"] = now
+    try:
+        row["attempts"] = int(row.get("attempts") or 0) + 1
+    except (TypeError, ValueError):
+        row["attempts"] = 1
+    ledger[name] = row
+    save_upload_ledger(paths, ledger)
+
+
+def clear_upload_record(paths, name: str) -> None:
+    ledger = load_upload_ledger(paths)
+    if name in ledger:
+        del ledger[name]
+        save_upload_ledger(paths, ledger)
+
+
+def upload_state(paths, name: str, queue_row: dict | None = None,
+                 ledger: dict | None = None) -> dict:
+    """Combine the persistent ledger and retry queue into a UI state."""
+    source = ledger if ledger is not None else load_upload_ledger(paths)
+    row = source.get(name, {}) if isinstance(source, dict) else {}
+    wigle_ok = bool(row.get("wigle_ok"))
+    wdg_ok = bool(row.get("wdg_ok"))
+    wigle_attempted = bool(row.get("wigle_attempted",
+                                   bool(row.get("wigle_at"))))
+    wdg_attempted = bool(row.get("wdg_attempted", bool(row.get("wdg_at"))))
+    wigle_msg = str(row.get("wigle_msg") or "")
+    wdg_msg = str(row.get("wdg_msg") or "")
+    if isinstance(queue_row, dict):
+        wigle_ok = wigle_ok or bool(queue_row.get("wigle_ok"))
+        wdg_ok = wdg_ok or bool(queue_row.get("wdg_ok"))
+        wigle_msg = str(queue_row.get("wigle_msg") or "") or wigle_msg
+        wdg_msg = str(queue_row.get("wdg_msg") or "") or wdg_msg
+        wigle_attempted = wigle_attempted or bool(queue_row.get("wigle_msg"))
+        wdg_attempted = wdg_attempted or bool(queue_row.get("wdg_msg"))
+    complete = wigle_ok and wdg_ok
+    queued = isinstance(queue_row, dict)
+    return {
+        "wigle_ok": wigle_ok,
+        "wdg_ok": wdg_ok,
+        "wigle_attempted": wigle_attempted,
+        "wdg_attempted": wdg_attempted,
+        "wigle_msg": wigle_msg,
+        "wdg_msg": wdg_msg,
+        "wigle_at": float(row.get("wigle_at") or 0.0),
+        "wdg_at": float(row.get("wdg_at") or 0.0),
+        "last_attempt": float(row.get("last_attempt") or 0.0),
+        "attempts": int(row.get("attempts") or 0),
+        "queued": queued,
+        "complete": complete,
+        "partial": (wigle_ok or wdg_ok) and not complete,
+        "uploaded": complete,
+    }
+
+
+def delete_file(paths, name: str) -> tuple[bool, str]:
+    """Delete one wardrive CSV plus its ledger and queue records."""
+    target = find_file(paths, name)
+    if target is None:
+        return False, "select a valid wardrive CSV"
+    try:
+        target.unlink()
+    except OSError as exc:
+        return False, str(exc)
+    clear_upload_record(paths, target.name)
+    with contextlib.suppress(Exception):
+        from . import upload_queue
+        upload_queue.remove(paths, target.name)
+    return True, f"deleted {target.name}"
+
+
 def files(paths) -> list[Path]:
     root = wardrive_dir(paths)
     try:
@@ -1563,6 +1710,8 @@ def upload_both(paths, csv_path: Path | None = None,
     results = []
     services = (("WiGLE", upload), ("WDGWars", upload_wdgwars))
     total = len(services)
+    target = csv_path or latest_file(paths)
+    keys = upload_key_status(paths)
     for index, (name, fn) in enumerate(services):
         stage_job = (_StageJob(job, index / total, 1 / total)
                      if job is not None else None)
@@ -1571,6 +1720,11 @@ def upload_both(paths, csv_path: Path | None = None,
         except Exception as exc:
             ok, message = False, str(exc)
         results.append((name, ok, message))
+        if target is not None:
+            attempted = (keys["wigle"] if name == "WiGLE" else
+                         bool(keys["wdgwars"] and keys["wdgwars_valid"]))
+            record_upload_result(paths, target, name, ok, message,
+                                 attempted=attempted)
         if job:
             job.progress((index + 1) / total,
                          f"{name} {'done' if ok else 'failed'}")
