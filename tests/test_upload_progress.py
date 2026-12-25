@@ -329,3 +329,99 @@ def test_output_screen_redraws_when_progress_changes(tmp_path):
         assert app.canvas.image.size == (320, 170)
     finally:
         app.shutdown()
+
+
+def test_stage_labels_match_overall_bar_percent():
+    job = DummyJob()
+    wigle = wardrive._StageJob(job, 0.0, 0.5, "WiGLE")
+    wigle.progress(1.0, "WiGLE")
+    assert round(job.progress_value, 2) == 0.5
+    assert job.progress_text == "WiGLE 50%"
+    wdg = wardrive._StageJob(job, 0.5, 0.5, "WDGWars")
+    wdg.progress(1.0, "WDGWars")
+    assert job.progress_value == 1.0
+    assert job.progress_text == "WDGWars 100%"
+    # Nested batch -> service -> CSV part stages keep the root percentage.
+    batch = wardrive._StageJob(job, 0.0, 0.5, "1/2")
+    service = wardrive._StageJob(batch, 0.0, 0.5, "WiGLE")
+    part = wardrive._StageJob(service, 0.0, 0.5, "WiGLE 1/2")
+    part.progress(1.0, "WiGLE 1/2")
+    assert round(job.progress_value, 3) == 0.125
+    assert job.progress_text == "WiGLE 1/2 12%"
+
+
+def test_upload_both_labels_match_progress_and_runs_wdgwars(
+        monkeypatch, tmp_path):
+    paths, target = _setup_upload(monkeypatch, tmp_path)
+
+    def fake_popen(argv, **kwargs):
+        body = json.dumps({"success": True, "ok": True,
+                           "message": "ok"}).encode()
+        return FakeProgressProc(
+            [body], [b"\r########## 50.0%",
+                     b"\r#################### 100.0%"], lifetime=0.08)
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", fake_popen)
+    job = DummyJob()
+    samples = []
+    original_progress = job.progress
+
+    def recording_progress(fraction, text=""):
+        original_progress(fraction, text)
+        samples.append((job.progress_value, job.progress_text))
+
+    job.progress = recording_progress
+    ok, summary = wardrive.upload_both(paths, target, job)
+    assert ok and "WiGLE: OK" in summary and "WDGWars: OK" in summary
+    # Every percentage label agrees with the overall bar fraction.
+    import re as _re
+    for value, text in samples:
+        match = _re.search(r"(\d{1,3})%$", text)
+        if match:
+            assert int(match.group(1)) == round(value * 100), (value, text)
+    joined = "\n".join(job.lines)
+    assert "+ WiGLE upload starting" in joined
+    assert "+ WDGWars upload starting" in joined
+    assert "+ preparing WDGWars CSV" in joined
+    assert "$ upload wdgwars" in joined
+
+
+def test_wdgwars_large_mixed_csv_filters_ble_and_splits_streaming(
+        monkeypatch, tmp_path):
+    paths, target = _setup_upload(monkeypatch, tmp_path)
+    lines = ["WigleWifi-1.6,appRelease=CINDER\n", wardrive.CSV_HEADER + "\n"]
+    for index in range(8):
+        lines.append(
+            f"aa:bb:cc:dd:ee:{index:02x},TestNet,[WPA2][ESS],"
+            "2026-12-22 18:00:00,6,2437,-40,1.0,2.0,3.0,5.0,,,WIFI\n")
+        lines.append(
+            f"11:22:33:44:55:{index:02x},Watch,,2026-12-22 18:00:00,"
+            ",,-55,1.0,2.0,3.0,5.0,,,BLE\n")
+    target.write_text("".join(lines), encoding="utf-8")
+    monkeypatch.setattr(wardrive, "WDGWARS_MAX_BYTES", 500)
+    captured = []
+
+    def fake_popen(argv, **kwargs):
+        upload_arg = argv[argv.index("-F") + 1]
+        part_path = upload_arg.split("@", 1)[1].split(";", 1)[0]
+        with open(part_path, "r", encoding="utf-8") as handle:
+            captured.append(handle.read())
+        return FakeProgressProc(
+            [json.dumps({"ok": True, "message": "ok"}).encode()],
+            [b"\r#################### 100.0%"], lifetime=0.06)
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", fake_popen)
+    job = DummyJob()
+    ok, message = wardrive.upload_wdgwars(paths, target, job)
+    assert ok and message == "ok"
+    assert len(captured) > 1
+    wifi_rows = 0
+    for text in captured:
+        part_lines = text.splitlines()
+        assert part_lines[0].startswith("WigleWifi-1.6")
+        assert part_lines[1] == wardrive.CSV_HEADER
+        assert not any(line.endswith(",BLE") for line in part_lines[2:])
+        wifi_rows += sum(1 for line in part_lines[2:] if line.endswith(",WIFI"))
+    assert wifi_rows == 8
+    assert list((tmp_path / "wardrive").glob("upload-part-*.csv")) == []
+    assert not list((tmp_path / "wardrive").glob("wdgwars-*.csv"))

@@ -411,3 +411,26 @@ def test_webui_nightrider_status_and_delete_use_ledger(tmp_path):
         assert upload_queue.load(app.paths) == []
     finally:
         app.shutdown()
+
+
+def test_record_upload_partial_preserves_successful_service(
+        tmp_path, monkeypatch):
+    paths = _paths(tmp_path)
+    target = _csv(tmp_path)
+    queued = upload_queue.record_upload(
+        paths, target, True,
+        "WiGLE: OK — accepted\nWDGWars: FAIL — offline")
+    assert queued is True
+    item = upload_queue.load(paths)[0]
+    assert item["wigle_ok"] is True and item["wdg_ok"] is False
+    assert item["wigle_msg"] == "accepted"
+    assert item["wdg_msg"] == "offline"
+    # A retry only needs the failed service.
+    calls = []
+    monkeypatch.setattr(wardrive, "upload",
+                        lambda p, c, j=None: calls.append("wigle") or (True, "ok"))
+    monkeypatch.setattr(wardrive, "upload_wdgwars",
+                        lambda p, c, j=None: calls.append("wdgwars") or (True, "ok"))
+    state, ok, _message = upload_queue.process_item(paths, item)
+    assert state == "done" and ok is True
+    assert calls == ["wdgwars"]

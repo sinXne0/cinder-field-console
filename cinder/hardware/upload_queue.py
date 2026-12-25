@@ -93,6 +93,29 @@ def online(timeout: float = 2.0) -> bool:
     return False
 
 
+def _summary_results(message: str) -> dict[str, tuple[bool, str]]:
+    """Parse upload_both summary lines into per-service (ok, message)."""
+    parsed: dict[str, tuple[bool, str]] = {}
+    for line in str(message or "").splitlines():
+        line = line.strip()
+        if ":" not in line:
+            continue
+        service, rest = line.split(":", 1)
+        service = service.strip().lower()
+        if service not in ("wigle", "wdgwars"):
+            continue
+        rest = rest.strip()
+        if rest.startswith("OK"):
+            ok = True
+        elif rest.startswith("FAIL"):
+            ok = False
+        else:
+            continue
+        detail = rest.split("—", 1)[1].strip() if "—" in rest else rest
+        parsed[service] = (ok, detail[:180])
+    return parsed
+
+
 def record_upload(paths, target, ok: bool, message: str) -> bool:
     """Update the retry queue after a manual upload; return True if queued."""
     name = str(getattr(target, "name", "") or "")
@@ -105,10 +128,25 @@ def record_upload(paths, target, ok: bool, message: str) -> bool:
         has_obs = wardrive.has_observations(target)
     except OSError:
         has_obs = False
-    if has_obs:
-        enqueue(paths, name)
-        return True
-    return False
+    if not has_obs:
+        return False
+    enqueue(paths, name)
+    parsed = _summary_results(message)
+    if parsed:
+        items = load(paths)
+        changed = False
+        for item in items:
+            if item.get("file") != name:
+                continue
+            if "wigle" in parsed:
+                item["wigle_ok"], item["wigle_msg"] = parsed["wigle"]
+                changed = True
+            if "wdgwars" in parsed:
+                item["wdg_ok"], item["wdg_msg"] = parsed["wdgwars"]
+                changed = True
+        if changed:
+            save(paths, items)
+    return True
 
 
 def process_item(paths, item: dict, job=None,

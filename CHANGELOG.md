@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.74.0 — 2026-12-25
+
+### Fixed: progress label vs bar, and WDGWars prep/retry
+
+- **Progress label now matches the overall bar.** `_StageJob` maps nested
+  stages (batch file → service → CSV part) onto the overall job and rewrites
+  the label with the overall percentage. WiGLE finishing first now shows
+  `WiGLE 50%` (not `WiGLE 100%` with a half-full bar), then
+  `WDGWars starting...`, `WDGWars 75%`, and finally `WDGWars 100%`.
+- **WDGWars reliably starts after WiGLE** with explicit log lines
+  (`+ WiGLE upload starting`, `+ WDGWars upload starting`,
+  `+ preparing WDGWars CSV`) and progress at the stage boundary.
+- **Streaming WDGWars preparation for large files.** `_wifi_only_csv` and
+  `_split_csv_file` no longer load a 90+ MB CSV into a Python line list; a new
+  `_wdgwars_parts` pass filters BLE rows and splits Wi-Fi rows into ≤30 MiB
+  same-header parts in one streaming pass, avoiding the memory/SD stall that
+  could freeze the device after WiGLE completed. WiGLE splitting also streams.
+- **Partial retry queue keeps successful services.** `upload_queue.record_upload`
+  parses the `WiGLE: OK/FAIL` / `WDGWars: OK/FAIL` summary lines, so a partial
+  batch (WiGLE OK, WDGWars failed) queues only the failed service instead of
+  re-uploading the whole file to WiGLE.
+- **Invalid WDGWars key warning** in the Wardrive files upload confirmation and
+  upload log (`key invalid` vs `key set`).
+
+Added tests for stage label/bar agreement at every sample, both services
+running with explicit prep logs, streaming mixed BLE/Wi-Fi splitting, and
+partial-queue service preservation; the suite is 904 passed, 1 skipped.
+
 ## 0.73.0 — 2026-12-25
 
 ### Wardrive file manager: select, upload, status and delete

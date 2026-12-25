@@ -1267,68 +1267,79 @@ def upload_job_timeout(size: int) -> float:
 
 
 def _split_csv_file(path: Path, max_bytes: int) -> list[Path]:
-    """Split a WiGLE CSV into same-header parts no larger than max_bytes."""
+    """Stream-split a WiGLE CSV into same-header parts under max_bytes."""
     try:
         size = path.stat().st_size
     except OSError:
         return [path]
     if size <= max_bytes:
         return [path]
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines(
-            keepends=True)
-    except OSError:
-        return [path]
-    if len(lines) <= 2:
-        return [path]
-    header = lines[:2]
-    body = lines[2:]
-    header_size = sum(len(line.encode("utf-8", "replace")) for line in header)
     parts: list[Path] = []
-    current: list[str] = []
-    current_size = header_size
+    handle = None
+    current_size = 0
 
-    def flush() -> bool:
-        nonlocal current, current_size
-        if not current:
-            return True
-        try:
-            fd, name = tempfile.mkstemp(
-                prefix="upload-part-", suffix=".csv", dir=str(path.parent))
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-                handle.writelines(header)
-                handle.writelines(current)
+    def close_part() -> None:
+        nonlocal handle
+        if handle is not None:
             try:
-                os.chmod(name, 0o600)
-            except OSError:
-                pass
-            parts.append(Path(name))
-        except OSError:
-            for part in parts:
-                try:
-                    part.unlink()
-                except OSError:
-                    pass
-            return False
-        current = []
-        current_size = header_size
-        return True
+                handle.close()
+            finally:
+                handle = None
 
-    for line in body:
-        line_size = len(line.encode("utf-8", "replace"))
-        if (current and current_size + line_size > max_bytes
-                and not flush()):
-            return [path]
-        current.append(line)
-        current_size += line_size
-    if not flush() or not parts:
+    def cleanup() -> None:
+        close_part()
         for part in parts:
             try:
                 part.unlink()
             except OSError:
                 pass
+        parts.clear()
+
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace",
+                  newline="") as src:
+            header = [src.readline()]
+            if not header[0]:
+                return [path]
+            second = src.readline()
+            if second:
+                header.append(second)
+            header_size = sum(len(line.encode("utf-8", "replace"))
+                              for line in header)
+
+            def open_part() -> None:
+                nonlocal handle, current_size
+                close_part()
+                fd, name = tempfile.mkstemp(
+                    prefix="upload-part-", suffix=".csv", dir=str(path.parent))
+                try:
+                    os.chmod(name, 0o600)
+                except OSError:
+                    pass
+                handle = os.fdopen(fd, "w", encoding="utf-8", newline="")
+                handle.writelines(header)
+                current_size = header_size
+                parts.append(Path(name))
+
+            body_lines = 0
+            for line in src:
+                body_lines += 1
+                line_size = len(line.encode("utf-8", "replace"))
+                if (handle is None or (current_size > header_size
+                                       and current_size + line_size > max_bytes)):
+                    open_part()
+                handle.write(line)
+                current_size += line_size
+            close_part()
+            if not parts or body_lines == 0:
+                cleanup()
+                if body_lines == 0:
+                    return [path]
+                return [path]
+            return parts
+    except OSError:
+        cleanup()
         return [path]
-    return parts
 
 
 def _remove_temp_parts(parts: list[Path], original: Path) -> None:
@@ -1380,19 +1391,31 @@ def _terminate_upload(proc) -> None:
 
 
 class _StageJob:
-    """Map a single service's 0..100% progress onto an overall job bar."""
+    """Map a single service's 0..100% progress onto an overall job bar.
 
-    def __init__(self, job, base: float, span: float):
+    Progress text always reports the overall bar percentage, so a finished
+    service at 50% shows ``WiGLE 50%`` (not ``WiGLE 100%`` with a half bar).
+    Nested stages (batch file -> service -> CSV part) compose cleanly.
+    """
+
+    def __init__(self, job, base: float, span: float, label: str = ""):
         self._job = job
         self._base = min(1.0, max(0.0, float(base)))
         self._span = max(0.0, min(1.0 - self._base, float(span)))
+        self._label = str(label or "").strip()
 
     def log(self, line: str) -> None:
         self._job.log(line)
 
     def progress(self, fraction: float, text: str = "") -> None:
         mapped = self._base + self._span * max(0.0, min(1.0, float(fraction)))
-        self._job.progress(mapped, text)
+        label = str(text or "").strip() or self._label
+        label = re.sub(r"\s*\d{1,3}%$", "", label).strip() or self._label
+        if isinstance(self._job, _StageJob):
+            self._job.progress(mapped, label)
+            return
+        pct = round(mapped * 100)
+        self._job.progress(mapped, f"{label} {pct}%" if label else f"{pct}%")
 
     @property
     def cancel_event(self):
@@ -1400,6 +1423,15 @@ class _StageJob:
 
     def __getattr__(self, name):
         return getattr(self._job, name)
+
+
+def _emit_progress(job, fraction: float, label: str = "") -> None:
+    fraction = max(0.0, min(1.0, float(fraction)))
+    if isinstance(job, _StageJob):
+        job.progress(fraction, label)
+        return
+    pct = round(fraction * 100)
+    job.progress(fraction, f"{label} {pct}%" if label else f"{pct}%")
 
 
 def _run_upload_argv(argv: list[str], job, label: str,
@@ -1458,7 +1490,7 @@ def _run_upload_argv(argv: list[str], job, label: str,
                 if abs(pct - state["pct"]) >= 0.5 or (
                         pct >= 100.0 and state["pct"] < 100.0):
                     state["pct"] = pct
-                    job.progress(pct / 100.0, f"{label} {pct:.0f}%")
+                    _emit_progress(job, pct / 100.0, label)
                     if pct >= state["milestone"]:
                         job.log(f"+ {label} upload {int(pct)}%")
                         state["milestone"] += 25
@@ -1508,7 +1540,7 @@ def _run_upload_argv(argv: list[str], job, label: str,
         return 124, f"upload timed out after {int(timeout)}s"
     body = bytes(state["stdout"]).decode("utf-8", "replace").strip()
     if rc == 0:
-        job.progress(1.0, f"{label} 100%")
+        _emit_progress(job, 1.0, label)
         return 0, body
     text = body or _clean_curl_stderr(bytes(state["stderr"]))
     return int(rc or 1), text or f"curl exited {rc}"
@@ -1544,7 +1576,7 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
             part_size = part.stat().st_size
             max_time = upload_max_time(part_size)
             label = f"WiGLE {index + 1}/{count}" if count > 1 else "WiGLE"
-            stage_job = (_StageJob(job, index / count, 1 / count)
+            stage_job = (_StageJob(job, index / count, 1 / count, label)
                          if job is not None and count > 1 else job)
             if job and count > 1:
                 job.log(f"$ upload {label}: {part.name} ({part_size} bytes)")
@@ -1585,15 +1617,28 @@ def _wifi_only_csv(path: Path) -> tuple[Path | None, bool]:
     """Return (file, temporary) containing only WIFI rows for WDGWars.
 
     WDGWars rejects BLE-only files; a mixed WiGLE CSV is reduced to its Wi-Fi
-    rows in a private temporary file.  The caller deletes it when temporary.
+    rows in a private temporary file.  Both passes stream line by line so large
+    90+ MB recordings do not have to fit in RAM.
     """
     try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        with open(path, "r", encoding="utf-8", errors="replace",
+                  newline="") as handle:
+            has_wifi = False
+            has_ble = False
+            for index, line in enumerate(handle):
+                if index < 2:
+                    continue
+                stripped = line.rstrip("\r\n")
+                if not stripped:
+                    continue
+                if stripped.endswith(",WIFI"):
+                    has_wifi = True
+                elif stripped.endswith(",BLE"):
+                    has_ble = True
+                if has_wifi and has_ble:
+                    break
     except OSError:
         return None, False
-    body = lines[2:] if len(lines) > 2 else []
-    has_wifi = any(line.endswith(",WIFI") for line in body)
-    has_ble = any(line.endswith(",BLE") for line in body)
     if not has_wifi:
         return None, False
     if not has_ble:
@@ -1602,14 +1647,18 @@ def _wifi_only_csv(path: Path) -> tuple[Path | None, bool]:
                                 dir=str(path.parent))
     temp = Path(name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
-            for index, line in enumerate(lines):
-                if index < 2 or line.endswith(",WIFI"):
-                    handle.write(line + "\n")
-        try:
-            os.chmod(temp, 0o600)
-        except OSError:
-            pass
+        os.chmod(temp, 0o600)
+    except OSError:
+        pass
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace",
+                  newline="") as src, os.fdopen(fd, "w", encoding="utf-8",
+                                               newline="") as dst:
+            for index, line in enumerate(src):
+                if index < 2 or line.rstrip("\r\n").endswith(",WIFI"):
+                    if not line.endswith(("\n", "\r")):
+                        line += "\n"
+                    dst.write(line)
         return temp, True
     except OSError:
         try:
@@ -1617,6 +1666,91 @@ def _wifi_only_csv(path: Path) -> tuple[Path | None, bool]:
         except OSError:
             pass
         return None, False
+
+
+def _wdgwars_parts(path: Path, max_bytes: int) -> tuple[list[Path], list[Path]]:
+    """Return (parts, temporary_paths) for WDGWars: Wi-Fi rows, under limit.
+
+    Large files are filtered and split in a single streaming pass to avoid an
+    intermediate full-file copy and keep memory use flat.
+    """
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return [], []
+    if size <= max_bytes:
+        wifi_csv, temporary = _wifi_only_csv(path)
+        if wifi_csv is None:
+            return [], []
+        return [wifi_csv], ([wifi_csv] if temporary else [])
+    parts: list[Path] = []
+    handle = None
+    current_size = 0
+
+    def close_part() -> None:
+        nonlocal handle
+        if handle is not None:
+            try:
+                handle.close()
+            finally:
+                handle = None
+
+    def cleanup() -> None:
+        close_part()
+        for part in parts:
+            try:
+                part.unlink()
+            except OSError:
+                pass
+        parts.clear()
+
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace",
+                  newline="") as src:
+            header = [src.readline()]
+            if not header[0]:
+                return [], []
+            second = src.readline()
+            if second:
+                header.append(second)
+            header_size = sum(len(line.encode("utf-8", "replace"))
+                              for line in header)
+
+            def open_part() -> None:
+                nonlocal handle, current_size
+                close_part()
+                fd, name = tempfile.mkstemp(
+                    prefix="upload-part-", suffix=".csv", dir=str(path.parent))
+                try:
+                    os.chmod(name, 0o600)
+                except OSError:
+                    pass
+                handle = os.fdopen(fd, "w", encoding="utf-8", newline="")
+                handle.writelines(header)
+                current_size = header_size
+                parts.append(Path(name))
+
+            has_wifi = False
+            for line in src:
+                if not line.rstrip("\r\n").endswith(",WIFI"):
+                    continue
+                has_wifi = True
+                if not line.endswith(("\n", "\r")):
+                    line += "\n"
+                line_size = len(line.encode("utf-8", "replace"))
+                if (handle is None or (current_size > header_size
+                                       and current_size + line_size > max_bytes)):
+                    open_part()
+                handle.write(line)
+                current_size += line_size
+            close_part()
+            if not has_wifi or not parts:
+                cleanup()
+                return [], []
+            return parts, list(parts)
+    except OSError:
+        cleanup()
+        return [], []
 
 
 def upload_wdgwars(paths, csv_path: Path | None = None,
@@ -1629,19 +1763,21 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
     target = csv_path or latest_file(paths)
     if target is None or not target.exists():
         return False, "no wardrive CSV to upload"
-    wifi_csv, temporary = _wifi_only_csv(target)
-    if wifi_csv is None:
+    if job:
+        job.log("+ preparing WDGWars CSV (Wi-Fi rows, 30 MiB parts)...")
+    parts, temporary = _wdgwars_parts(target, WDGWARS_MAX_BYTES)
+    if not parts:
         return False, "WDGWars needs a CSV with Wi-Fi rows"
     if tool("curl") is None:
-        if temporary:
-            wifi_csv.unlink(missing_ok=True)
+        for temp in temporary:
+            temp.unlink(missing_ok=True)
         return False, "curl is not installed"
-    size = wifi_csv.stat().st_size
-    parts = _split_csv_file(wifi_csv, WDGWARS_MAX_BYTES)
     count = len(parts)
+    size = sum(part.stat().st_size for part in parts)
     try:
         if job:
-            job.log(f"$ upload wdgwars {wifi_csv.name} ({size} bytes)")
+            job.log(f"$ upload wdgwars {target.name} "
+                    f"({target.stat().st_size} bytes)")
             if count > 1:
                 job.log(f"+ split into {count} parts for WDGWars "
                         f"(max {WDGWARS_MAX_BYTES // (1024 * 1024)} MiB/part)")
@@ -1652,7 +1788,7 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
             part_size = part.stat().st_size
             max_time = upload_max_time(part_size)
             label = f"WDGWars {index + 1}/{count}" if count > 1 else "WDGWars"
-            stage_job = (_StageJob(job, index / count, 1 / count)
+            stage_job = (_StageJob(job, index / count, 1 / count, label)
                          if job is not None and count > 1 else job)
             if job and count > 1:
                 job.log(f"$ upload {label}: {part.name} ({part_size} bytes)")
@@ -1686,9 +1822,11 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
                            if count > 1 else message)
         return True, (messages[-1] if messages else "upload accepted")
     finally:
-        _remove_temp_parts(parts, wifi_csv)
-        if temporary:
-            wifi_csv.unlink(missing_ok=True)
+        for temp in temporary:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def upload_key_status(paths) -> dict:
@@ -1713,8 +1851,11 @@ def upload_both(paths, csv_path: Path | None = None,
     target = csv_path or latest_file(paths)
     keys = upload_key_status(paths)
     for index, (name, fn) in enumerate(services):
-        stage_job = (_StageJob(job, index / total, 1 / total)
+        stage_job = (_StageJob(job, index / total, 1 / total, name)
                      if job is not None else None)
+        if job:
+            _emit_progress(job, index / total, f"{name} starting...")
+            job.log(f"+ {name} upload starting")
         try:
             ok, message = fn(paths, csv_path, stage_job)
         except Exception as exc:
@@ -1726,8 +1867,8 @@ def upload_both(paths, csv_path: Path | None = None,
             record_upload_result(paths, target, name, ok, message,
                                  attempted=attempted)
         if job:
-            job.progress((index + 1) / total,
-                         f"{name} {'done' if ok else 'failed'}")
+            _emit_progress(job, (index + 1) / total,
+                           f"{name} {'done' if ok else 'failed'}")
             job.log(f"{'+' if ok else '!'}{name}: {message}")
     summary = "\n".join(
         f"{name}: {'OK' if ok else 'FAIL'} — {message}"

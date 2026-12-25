@@ -314,6 +314,9 @@ class WardriveFilesScreen(ListScreen):
             "selected services.")
         if missing:
             body += "\n\n" + missing[0] + " has no key saved."
+        if keys["wdgwars"] and not keys["wdgwars_valid"]:
+            body += ("\n\nWDGWars key is invalid (must be 64 hex "
+                     "characters); fix it in the web UI before uploading.")
         if skipped:
             body += "\n\nSkipped: " + skipped
         self.app.require_active("", body,
@@ -335,17 +338,20 @@ class WardriveFilesScreen(ListScreen):
         title = (f"Upload {paths[0].name}" if count == 1
                  else f"Upload {count} wardrive files")
 
+        wdg_state = ("key set" if keys["wdgwars"] and keys["wdgwars_valid"]
+                     else "key invalid" if keys["wdgwars"] else "key missing")
+
         def work(job):
             results: list[tuple[str, bool, bool]] = []
             for index, path in enumerate(paths):
                 if job.cancel_event.is_set():
                     break
                 size = sizes.get(path.name, 0)
-                stage = wardrive._StageJob(job, index / count, 1 / count)
+                stage = wardrive._StageJob(job, index / count, 1 / count,
+                                           f"{index + 1}/{count}")
                 stage.log(f"+ [{index + 1}/{count}] {path.name} ({size} bytes)")
                 stage.log(f"+ WiGLE {'key set' if keys['wigle'] else 'key missing'}"
-                          f" · WDGWars "
-                          f"{'key set' if keys['wdgwars'] else 'key missing'}")
+                          f" · WDGWars {wdg_state}")
                 stage.progress(0.0, f"{index + 1}/{count} connecting...")
                 try:
                     ok, message = wardrive.upload_both(
