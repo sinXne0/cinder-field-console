@@ -360,6 +360,7 @@ class OutputScreen(TextScreen):
         self.running = False
         self.status = ""
         self.job = None
+        self._last_progress = None
 
     def hints(self):
         hints = [("up/down", "Scroll"), ("esc", "Back")]
@@ -377,14 +378,23 @@ class OutputScreen(TextScreen):
 
     def on_tick(self, now: float) -> bool:
         if self.job is not None:
+            changed = False
             new = self.job.lines
             if len(new) != len(self.lines):
                 self.set_lines(list(new))
+                changed = True
+            progress_state = (round(float(self.job.progress_value), 3),
+                              str(self.job.progress_text))
+            if progress_state != self._last_progress:
+                self._last_progress = progress_state
+                changed = True
             if self.job.done:
                 self.running = False
                 self.status = "error" if self.job.error else "done"
                 self.job = None
+                self._last_progress = None
                 return True
+            return changed
         return False
 
     def draw_body(self, c: Canvas) -> None:

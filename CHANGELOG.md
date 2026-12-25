@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.72.0 — 2026-12-25
+
+### Fixed: wardrive uploads stuck at 0%
+
+- Wardrive/Nightrider uploads now stream curl's progress bar into the output
+  job: the progress label shows `WiGLE n%` / `WDGWars n%` (or
+  `WiGLE 2/3 45%` while chunked) and milestone lines appear in the log instead
+  of blocking at `0%` until the request finishes. The progress bar/error
+  cleaning never leaks curl's `####` bar into the result text.
+- `OutputScreen` now marks itself dirty whenever job progress changes, so the
+  percentage and bar redraw as soon as curl reports progress.
+- Added size-aware timeouts: uploads get `max(180s, 1800s cap, 60s + size/64
+  KiB/s)` per service instead of a fixed 180s, and the output-job timeout is
+  raised to cover WiGLE + WDGWars (including large-CSV parts). Cancel (Esc)
+  terminates curl and reports `upload cancelled`; timeouts report
+  `upload timed out after Ns`.
+- Large CSVs are split into same-header temp parts before upload so they stay
+  under service limits: WDGWars parts are capped at 30 MiB (under its 35 MB
+  `upload-csv` limit) and WiGLE parts at 160 MiB (under its 180 MiB limit).
+  Each part has its own progress stage and temp files are removed on success,
+  failure or cancel.
+- The upload screen logs the file size and per-service timeout before the
+  request, and the upload queue retry screens use the same size-aware job
+  timeout.
+- Diagnosed from a live 93 MB wardrive CSV (`wardrive-20261222-180112.csv`):
+  the old fixed 180s `curl` call and blocking `subprocess.run` kept the screen
+  at 0%; WDGWars also enforces a 35 MB per-request cap.
+
+Added 9 tests covering size-scaled timeouts, curl progress streaming, staged
+progress mapping, cancel/timeout termination, curl-error cleanup, chunked
+WDGWars uploads with temp cleanup, and OutputScreen progress redraws; the
+suite is 889 passed, 1 skipped.
+
 ## 0.71.0 — 2026-12-24
 
 ### Rogue AP / WIDS (Field)

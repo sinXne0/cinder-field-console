@@ -32,6 +32,13 @@ from .capability import run, tool
 
 WIGLE_URL = "https://api.wigle.net/api/v2/file/upload"
 WDGWARS_URL = "https://wdgwars.pl/api/upload-csv"
+UPLOAD_MIN_MAX_TIME = 180
+UPLOAD_MAX_MAX_TIME = 1800
+UPLOAD_MIN_BYTES_PER_SEC = 64 * 1024
+UPLOAD_RESPONSE_LIMIT = 4 * 1024 * 1024
+# Service limits: WiGLE v2 accepts 180 MiB; WDGWars caps upload-csv at 35 MB.
+WIGLE_MAX_BYTES = 160 * 1024 * 1024
+WDGWARS_MAX_BYTES = 30 * 1024 * 1024
 CSV_HEADER = ("MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,"
               "CurrentLatitude,CurrentLongitude,AltitudeMeters,"
               "AccuracyMeters,RCOIs,MfgrId,Type")
@@ -1089,6 +1096,277 @@ def has_observations(path: Path) -> bool:
     return False
 
 
+def upload_max_time(size: int) -> int:
+    """Seconds allowed for one service upload, scaled for large CSVs."""
+    try:
+        length = max(0, int(size))
+    except (TypeError, ValueError):
+        length = 0
+    estimate = 60 + length // UPLOAD_MIN_BYTES_PER_SEC
+    return max(UPLOAD_MIN_MAX_TIME, min(UPLOAD_MAX_MAX_TIME, estimate))
+
+
+def upload_job_timeout(size: int) -> float:
+    """Overall UI job timeout for WiGLE + WDGWars on one file."""
+    try:
+        length = max(1, int(size))
+    except (TypeError, ValueError):
+        length = 1
+    wigle_parts = max(1, (length + WIGLE_MAX_BYTES - 1) // WIGLE_MAX_BYTES)
+    wdg_parts = max(1, (length + WDGWARS_MAX_BYTES - 1) // WDGWARS_MAX_BYTES)
+    wigle_time = upload_max_time(min(length, WIGLE_MAX_BYTES)) * wigle_parts
+    wdg_time = upload_max_time(min(length, WDGWARS_MAX_BYTES)) * wdg_parts
+    return float(wigle_time + wdg_time + 180)
+
+
+def _split_csv_file(path: Path, max_bytes: int) -> list[Path]:
+    """Split a WiGLE CSV into same-header parts no larger than max_bytes."""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return [path]
+    if size <= max_bytes:
+        return [path]
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines(
+            keepends=True)
+    except OSError:
+        return [path]
+    if len(lines) <= 2:
+        return [path]
+    header = lines[:2]
+    body = lines[2:]
+    header_size = sum(len(line.encode("utf-8", "replace")) for line in header)
+    parts: list[Path] = []
+    current: list[str] = []
+    current_size = header_size
+
+    def flush() -> bool:
+        nonlocal current, current_size
+        if not current:
+            return True
+        try:
+            fd, name = tempfile.mkstemp(
+                prefix="upload-part-", suffix=".csv", dir=str(path.parent))
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+                handle.writelines(header)
+                handle.writelines(current)
+            try:
+                os.chmod(name, 0o600)
+            except OSError:
+                pass
+            parts.append(Path(name))
+        except OSError:
+            for part in parts:
+                try:
+                    part.unlink()
+                except OSError:
+                    pass
+            return False
+        current = []
+        current_size = header_size
+        return True
+
+    for line in body:
+        line_size = len(line.encode("utf-8", "replace"))
+        if (current and current_size + line_size > max_bytes
+                and not flush()):
+            return [path]
+        current.append(line)
+        current_size += line_size
+    if not flush() or not parts:
+        for part in parts:
+            try:
+                part.unlink()
+            except OSError:
+                pass
+        return [path]
+    return parts
+
+
+def _remove_temp_parts(parts: list[Path], original: Path) -> None:
+    for part in parts:
+        if part == original:
+            continue
+        try:
+            part.unlink()
+        except OSError:
+            pass
+
+
+def _clean_curl_stderr(raw: bytes | str) -> str:
+    if isinstance(raw, bytes):
+        text = raw.decode("utf-8", "replace")
+    else:
+        text = str(raw or "")
+    lines: list[str] = []
+    for part in re.split(r"[\r\n]+", text):
+        line = part.strip()
+        if not line:
+            continue
+        if re.fullmatch(r"#*\s*\d{1,3}(?:\.\d+)?%", line):
+            continue
+        if re.fullmatch(r"#+", line):
+            continue
+        lines.append(line)
+    return "\n".join(lines[-12:])[:2000]
+
+
+def _terminate_upload(proc) -> None:
+    try:
+        proc.terminate()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=3)
+        return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=2)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+class _StageJob:
+    """Map a single service's 0..100% progress onto an overall job bar."""
+
+    def __init__(self, job, base: float, span: float):
+        self._job = job
+        self._base = min(1.0, max(0.0, float(base)))
+        self._span = max(0.0, min(1.0 - self._base, float(span)))
+
+    def log(self, line: str) -> None:
+        self._job.log(line)
+
+    def progress(self, fraction: float, text: str = "") -> None:
+        mapped = self._base + self._span * max(0.0, min(1.0, float(fraction)))
+        self._job.progress(mapped, text)
+
+    @property
+    def cancel_event(self):
+        return self._job.cancel_event
+
+    def __getattr__(self, name):
+        return getattr(self._job, name)
+
+
+def _run_upload_argv(argv: list[str], job, label: str,
+                     timeout: float) -> tuple[int, str]:
+    """Run curl, streaming its progress bar into job.progress when present."""
+    timeout = max(0.1, float(timeout))
+    if job is None:
+        rc, out, err = run(argv, timeout=timeout + 10)
+        if rc == 0:
+            return rc, (out or err).strip()
+        text = (out or "").strip() or _clean_curl_stderr(err)
+        return rc, text or f"curl exited {rc}"
+
+    try:
+        proc = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+    except OSError as exc:
+        return 127, str(exc)
+
+    state = {"pct": -1.0, "milestone": 25, "stdout": bytearray(),
+             "stderr": bytearray()}
+
+    def read_stdout() -> None:
+        try:
+            while proc.stdout is not None:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                room = UPLOAD_RESPONSE_LIMIT - len(state["stdout"])
+                if room > 0:
+                    state["stdout"].extend(chunk[:room])
+        except (OSError, ValueError):
+            pass
+
+    def read_stderr() -> None:
+        buf = ""
+        try:
+            while proc.stderr is not None:
+                chunk = proc.stderr.read(4096)
+                if not chunk:
+                    break
+                room = 16384 - len(state["stderr"])
+                if room > 0:
+                    state["stderr"].extend(chunk[:room])
+                buf += chunk.decode("utf-8", "replace")
+                matches = re.findall(r"(\d{1,3}(?:\.\d+)?)%", buf)
+                buf = buf[-32:]
+                if not matches:
+                    continue
+                try:
+                    pct = max(0.0, min(100.0, float(matches[-1])))
+                except ValueError:
+                    continue
+                if abs(pct - state["pct"]) >= 0.5 or (
+                        pct >= 100.0 and state["pct"] < 100.0):
+                    state["pct"] = pct
+                    job.progress(pct / 100.0, f"{label} {pct:.0f}%")
+                    if pct >= state["milestone"]:
+                        job.log(f"+ {label} upload {int(pct)}%")
+                        state["milestone"] += 25
+        except (OSError, ValueError):
+            pass
+
+    out_thread = threading.Thread(target=read_stdout, daemon=True,
+                                  name="cinder-upload-stdout")
+    err_thread = threading.Thread(target=read_stderr, daemon=True,
+                                  name="cinder-upload-stderr")
+    out_thread.start()
+    err_thread.start()
+    reason = ""
+    started = time.monotonic()
+    try:
+        while proc.poll() is None:
+            if job.cancel_event.is_set():
+                reason = "cancelled"
+                job.log("!upload cancelled")
+                _terminate_upload(proc)
+                break
+            if time.monotonic() - started > timeout:
+                reason = "timeout"
+                job.log(f"!upload timed out after {int(timeout)}s")
+                _terminate_upload(proc)
+                break
+            time.sleep(0.1)
+        rc = proc.poll()
+        if rc is None:
+            try:
+                rc = proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                _terminate_upload(proc)
+                rc = proc.poll()
+        out_thread.join(timeout=2.0)
+        err_thread.join(timeout=2.0)
+    finally:
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except OSError:
+                    pass
+    if reason == "cancelled":
+        return 130, "upload cancelled"
+    if reason == "timeout":
+        return 124, f"upload timed out after {int(timeout)}s"
+    body = bytes(state["stdout"]).decode("utf-8", "replace").strip()
+    if rc == 0:
+        job.progress(1.0, f"{label} 100%")
+        return 0, body
+    text = body or _clean_curl_stderr(bytes(state["stderr"]))
+    return int(rc or 1), text or f"curl exited {rc}"
+
+
 def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
     creds = load_credentials(paths)
     name = str(creds.get("name") or "").strip()
@@ -1103,30 +1381,58 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
                        "before uploading)")
     if tool("curl") is None:
         return False, "curl is not installed"
-    if job:
-        job.log(f"$ upload {target.name} ({target.stat().st_size} bytes)")
-    argv = ["curl", "-sS", "--connect-timeout", "10", "--max-time", "180",
-            "-u", f"{name}:{token}",
-            "-F", f"file=@{target};type=text/csv",
-            "-F", "donate=" + ("on" if creds.get("donate") else "off"),
-            WIGLE_URL]
-    rc, out, err = run(argv, timeout=190)
-    text = (out or err).strip()
-    if job and text:
-        job.log(text[:4000])
-    if rc != 0:
-        return False, text or f"curl exited {rc}"
+    size = target.stat().st_size
+    parts = _split_csv_file(target, WIGLE_MAX_BYTES)
+    count = len(parts)
     try:
-        data = json.loads(text)
-    except ValueError:
-        return False, text or "invalid WiGLE response"
-    if data.get("success"):
-        return True, str(data.get("message") or "upload accepted")
-    message = str(data.get("message") or data)
-    if is_duplicate_response(message):
-        return True, "already uploaded (duplicate skipped)"
-    return False, message
-
+        if job:
+            job.log(f"$ upload {target.name} ({size} bytes)")
+            if count > 1:
+                job.log(f"+ split into {count} parts for WiGLE "
+                        f"(max {WIGLE_MAX_BYTES // (1024 * 1024)} MiB/part)")
+            job.log(f"+ WiGLE upload max {upload_max_time(size)}s for "
+                    f"{size / (1024 * 1024):.1f} MB")
+        messages: list[str] = []
+        for index, part in enumerate(parts):
+            part_size = part.stat().st_size
+            max_time = upload_max_time(part_size)
+            label = f"WiGLE {index + 1}/{count}" if count > 1 else "WiGLE"
+            stage_job = (_StageJob(job, index / count, 1 / count)
+                         if job is not None and count > 1 else job)
+            if job and count > 1:
+                job.log(f"$ upload {label}: {part.name} ({part_size} bytes)")
+            argv = ["curl", "--progress-bar", "--show-error",
+                    "--connect-timeout", "10", "--max-time", str(max_time),
+                    "-u", f"{name}:{token}",
+                    "-F", f"file=@{part};type=text/csv",
+                    "-F", "donate=" + ("on" if creds.get("donate") else "off"),
+                    WIGLE_URL]
+            rc, text = _run_upload_argv(argv, stage_job, label, max_time + 10)
+            text = (text or "").strip()
+            if job and text:
+                job.log(text[:4000])
+            if rc != 0:
+                message = text or f"curl exited {rc}"
+                return False, (f"part {index + 1}/{count}: {message}"
+                               if count > 1 else message)
+            try:
+                data = json.loads(text)
+            except ValueError:
+                message = text or "invalid WiGLE response"
+                return False, (f"part {index + 1}/{count}: {message}"
+                               if count > 1 else message)
+            if data.get("success"):
+                messages.append(str(data.get("message") or "upload accepted"))
+                continue
+            message = str(data.get("message") or data)
+            if is_duplicate_response(message):
+                messages.append("already uploaded (duplicate skipped)")
+                continue
+            return False, (f"part {index + 1}/{count}: {message}"
+                           if count > 1 else message)
+        return True, (messages[-1] if messages else "upload accepted")
+    finally:
+        _remove_temp_parts(parts, target)
 
 def _wifi_only_csv(path: Path) -> tuple[Path | None, bool]:
     """Return (file, temporary) containing only WIFI rows for WDGWars.
@@ -1183,31 +1489,57 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
         if temporary:
             wifi_csv.unlink(missing_ok=True)
         return False, "curl is not installed"
-    if job:
-        job.log(f"$ upload wdgwars {wifi_csv.name} "
-                f"({wifi_csv.stat().st_size} bytes)")
-    argv = ["curl", "-sS", "--connect-timeout", "10", "--max-time", "180",
-            "-H", f"X-API-Key: {key}",
-            "-F", f"file=@{wifi_csv};type=text/csv",
-            WDGWARS_URL]
+    size = wifi_csv.stat().st_size
+    parts = _split_csv_file(wifi_csv, WDGWARS_MAX_BYTES)
+    count = len(parts)
     try:
-        rc, out, err = run(argv, timeout=190)
-        text = (out or err).strip()
-        if job and text:
-            job.log(text[:4000])
-        if rc != 0:
-            return False, text or f"curl exited {rc}"
-        try:
-            data = json.loads(text)
-        except ValueError:
-            return False, text or "invalid WDGWars response"
-        if data.get("ok") is True:
-            return True, str(data.get("message") or "upload accepted")
-        message = str(data.get("message") or data.get("error") or data)
-        if is_duplicate_response(message):
-            return True, "already uploaded (duplicate skipped)"
-        return False, message
+        if job:
+            job.log(f"$ upload wdgwars {wifi_csv.name} ({size} bytes)")
+            if count > 1:
+                job.log(f"+ split into {count} parts for WDGWars "
+                        f"(max {WDGWARS_MAX_BYTES // (1024 * 1024)} MiB/part)")
+            job.log(f"+ WDGWars upload max {upload_max_time(size)}s for "
+                    f"{size / (1024 * 1024):.1f} MB")
+        messages: list[str] = []
+        for index, part in enumerate(parts):
+            part_size = part.stat().st_size
+            max_time = upload_max_time(part_size)
+            label = f"WDGWars {index + 1}/{count}" if count > 1 else "WDGWars"
+            stage_job = (_StageJob(job, index / count, 1 / count)
+                         if job is not None and count > 1 else job)
+            if job and count > 1:
+                job.log(f"$ upload {label}: {part.name} ({part_size} bytes)")
+            argv = ["curl", "--progress-bar", "--show-error",
+                    "--connect-timeout", "10", "--max-time", str(max_time),
+                    "-H", f"X-API-Key: {key}",
+                    "-F", f"file=@{part};type=text/csv",
+                    WDGWARS_URL]
+            rc, text = _run_upload_argv(argv, stage_job, label, max_time + 10)
+            text = (text or "").strip()
+            if job and text:
+                job.log(text[:4000])
+            if rc != 0:
+                message = text or f"curl exited {rc}"
+                return False, (f"part {index + 1}/{count}: {message}"
+                               if count > 1 else message)
+            try:
+                data = json.loads(text)
+            except ValueError:
+                message = text or "invalid WDGWars response"
+                return False, (f"part {index + 1}/{count}: {message}"
+                               if count > 1 else message)
+            if data.get("ok") is True:
+                messages.append(str(data.get("message") or "upload accepted"))
+                continue
+            message = str(data.get("message") or data.get("error") or data)
+            if is_duplicate_response(message):
+                messages.append("already uploaded (duplicate skipped)")
+                continue
+            return False, (f"part {index + 1}/{count}: {message}"
+                           if count > 1 else message)
+        return True, (messages[-1] if messages else "upload accepted")
     finally:
+        _remove_temp_parts(parts, wifi_csv)
         if temporary:
             wifi_csv.unlink(missing_ok=True)
 
@@ -1229,13 +1561,19 @@ def upload_both(paths, csv_path: Path | None = None,
                 job=None) -> tuple[bool, str]:
     """Upload to WiGLE and WDGWars, reporting each result separately."""
     results = []
-    for name, fn in (("WiGLE", upload), ("WDGWars", upload_wdgwars)):
+    services = (("WiGLE", upload), ("WDGWars", upload_wdgwars))
+    total = len(services)
+    for index, (name, fn) in enumerate(services):
+        stage_job = (_StageJob(job, index / total, 1 / total)
+                     if job is not None else None)
         try:
-            ok, message = fn(paths, csv_path, job)
+            ok, message = fn(paths, csv_path, stage_job)
         except Exception as exc:
             ok, message = False, str(exc)
         results.append((name, ok, message))
         if job:
+            job.progress((index + 1) / total,
+                         f"{name} {'done' if ok else 'failed'}")
             job.log(f"{'+' if ok else '!'}{name}: {message}")
     summary = "\n".join(
         f"{name}: {'OK' if ok else 'FAIL'} — {message}"

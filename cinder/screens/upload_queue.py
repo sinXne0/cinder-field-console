@@ -55,8 +55,16 @@ class UploadQueueScreen(ListScreen):
             self.app.toast("no internet · queue kept")
             return
 
+        target_path = upload_queue.wardrive.find_file(self.app.paths, name)
+        try:
+            timeout = upload_queue.wardrive.upload_job_timeout(
+                target_path.stat().st_size) if target_path is not None else 380
+        except OSError:
+            timeout = 380
+
         def work(job):
             job.log("$ retry " + name)
+            job.progress(0.0, "connecting...")
             target = upload_queue.load(self.app.paths)
             match = next((row for row in target
                           if row.get("file") == name), None)
@@ -76,7 +84,7 @@ class UploadQueueScreen(ListScreen):
             self.app.toast(message[:64])
             self.refresh()
 
-        self.start("Retry upload", work, on_done=done, timeout=380)
+        self.start("Retry upload", work, on_done=done, timeout=timeout)
 
     def _retry_all(self) -> None:
         if not upload_queue.load(self.app.paths):
@@ -85,6 +93,17 @@ class UploadQueueScreen(ListScreen):
         if not upload_queue.online():
             self.app.toast("no internet · queue kept")
             return
+
+        timeout = 380.0
+        for row in upload_queue.load(self.app.paths):
+            target_path = upload_queue.wardrive.find_file(
+                self.app.paths, str(row.get("file") or ""))
+            if target_path is not None:
+                try:
+                    timeout += upload_queue.wardrive.upload_job_timeout(
+                        target_path.stat().st_size)
+                except OSError:
+                    pass
 
         def work(job):
             job.log("$ retry upload queue")
@@ -98,4 +117,4 @@ class UploadQueueScreen(ListScreen):
             self.app.toast(f"retried {len(rows)} · {done_count} done")
             self.refresh()
 
-        self.start("Retry queue", work, on_done=done, timeout=380)
+        self.start("Retry queue", work, on_done=done, timeout=timeout)

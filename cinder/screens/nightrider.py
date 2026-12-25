@@ -356,11 +356,18 @@ class NightriderScreen(Screen):
             return
         keys = wardrive.upload_key_status(self.app.paths)
 
+        size = target.stat().st_size
+        max_time = wardrive.upload_max_time(size)
+        timeout = wardrive.upload_job_timeout(size)
+
         def work(job):
-            job.log(f"+ upload {target.name} ({target.stat().st_size} bytes)")
+            job.log(f"+ upload {target.name} ({size} bytes)")
             job.log(f"+ WiGLE {'key set' if keys['wigle'] else 'key missing'} · "
                     f"WDGWars {'key set' if keys['wdgwars'] else 'key missing'}")
+            job.log(f"+ {size / (1024 * 1024):.1f} MB · up to {max_time}s per "
+                    "service · live curl progress")
             job.log("+ connecting to WiGLE / WDGWars...")
+            job.progress(0.0, "connecting...")
             ok, message = wardrive.upload_both(self.app.paths, target, job)
             if upload_queue.record_upload(self.app.paths, target, ok, message):
                 message += "\nQueued for retry when online."
@@ -380,7 +387,8 @@ class NightriderScreen(Screen):
             self.app.toast(_upload_summary(ok, message)[:64])
 
         run_job_output(self.app, f"Upload {target.name}", work,
-                       "Field / Nightrider / Upload", timeout=420, on_done=done)
+                       "Field / Nightrider / Upload", timeout=timeout,
+                       on_done=done)
 
     def _files(self) -> None:
         self.app.push(NightriderFilesScreen(self.app))
@@ -682,11 +690,18 @@ class NightriderFilesScreen(ListScreen):
     def _do_upload(self, path) -> None:
         keys = wardrive.upload_key_status(self.app.paths)
 
+        size = path.stat().st_size
+        max_time = wardrive.upload_max_time(size)
+        timeout = wardrive.upload_job_timeout(size)
+
         def work(job):
-            job.log(f"+ upload {path.name} ({path.stat().st_size} bytes)")
+            job.log(f"+ upload {path.name} ({size} bytes)")
             job.log(f"+ WiGLE {'key set' if keys['wigle'] else 'key missing'} · "
                     f"WDGWars {'key set' if keys['wdgwars'] else 'key missing'}")
+            job.log(f"+ {size / (1024 * 1024):.1f} MB · up to {max_time}s per "
+                    "service · live curl progress")
             job.log("+ connecting to WiGLE / WDGWars...")
+            job.progress(0.0, "connecting...")
             ok, message = wardrive.upload_both(self.app.paths, path, job)
             if upload_queue.record_upload(self.app.paths, path, ok, message):
                 message += "\nQueued for retry when online."
@@ -706,7 +721,8 @@ class NightriderFilesScreen(ListScreen):
             self.app.toast(_upload_summary(ok, message)[:64])
 
         run_job_output(self.app, f"Upload {path.name}", work,
-                       "Field / Nightrider / Upload", timeout=420, on_done=done)
+                       "Field / Nightrider / Upload", timeout=timeout,
+                       on_done=done)
 
     def _delete(self, path) -> None:
         if path is None:

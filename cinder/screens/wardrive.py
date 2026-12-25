@@ -193,11 +193,18 @@ class WardriveScreen(ListScreen):
             return
         keys = wardrive.upload_key_status(self.app.paths)
 
+        size = target.stat().st_size
+        max_time = wardrive.upload_max_time(size)
+        timeout = wardrive.upload_job_timeout(size)
+
         def work(job):
-            job.log(f"+ upload {target.name} ({target.stat().st_size} bytes)")
+            job.log(f"+ upload {target.name} ({size} bytes)")
             job.log(f"+ WiGLE {'key set' if keys['wigle'] else 'key missing'} · "
                     f"WDGWars {'key set' if keys['wdgwars'] else 'key missing'}")
+            job.log(f"+ {size / (1024 * 1024):.1f} MB · up to {max_time}s per "
+                    "service · live curl progress")
             job.log("+ connecting to WiGLE / WDGWars...")
+            job.progress(0.0, "connecting...")
             ok, message = wardrive.upload_both(self.app.paths, target, job)
             if upload_queue.record_upload(self.app.paths, target, ok, message):
                 message += "\nQueued for retry when online."
@@ -221,7 +228,7 @@ class WardriveScreen(ListScreen):
             self.app.toast(summary[:64])
 
         run_job_output(self.app, f"Upload {target.name}", work,
-                       "Wardrive / Upload", timeout=420, on_done=done)
+                       "Wardrive / Upload", timeout=timeout, on_done=done)
 
 
 class WardriveQRCodeScreen(Screen):

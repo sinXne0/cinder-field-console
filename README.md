@@ -775,7 +775,10 @@ count and the LC86 antenna status, so `0 SAT · ANT OPEN` means the receiver is
 connected but has no usable antenna/sky view. That page also stores the WiGLE API name/token and
 WDGWars API key and can upload the latest CSV. Credentials stay in
 `wardrive/wigle.json` and `wardrive/wdgwars.json`, both mode 0600; uploads
-always require confirmation. The
+always require confirmation. Uploads show live curl percentage/progress in the
+Output screen, use size-scaled timeouts, and split large CSVs into same-header
+parts (WDGWars ≤30 MiB under its 35 MB cap; WiGLE ≤160 MiB under its 180 MiB
+cap). The
 internal brcmfmac radio cannot monitor but does support the managed Recon
 fallback; USB Realtek 8812AU/8821AU and ALFA AWUS036ACS (RTL8811AU) adapters
 are supported by the image's `rtl88XXau` driver for full monitor capture.

@@ -1,0 +1,331 @@
+"""Wardrive upload streaming progress, sizes and OutputScreen redraw tests."""
+
+from __future__ import annotations
+
+import json
+import stat
+import threading
+import time
+from types import SimpleNamespace
+
+from cinder.app import App
+from cinder.hardware import wardrive
+from cinder.screens.dialogs import OutputScreen
+
+
+def _csv(tmp_path, name="wardrive-20261222-180112.csv", rows=1):
+    root = tmp_path / "wardrive"
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / name
+    body = "".join(
+        "aa:bb:cc:dd:ee:%02x,TestNet,[WPA2][ESS],2026-12-22 18:00:00,"
+        "6,2437,-40,1.0,2.0,3.0,5.0,,,WIFI\n" % (index % 256)
+        for index in range(rows))
+    path.write_text(
+        "WigleWifi-1.6,appRelease=CINDER\n" + wardrive.CSV_HEADER + "\n"
+        + body, encoding="utf-8")
+    return path
+
+
+def _paths(tmp_path):
+    return SimpleNamespace(data=tmp_path)
+
+
+class DummyJob:
+    def __init__(self):
+        self.lines = []
+        self.progress_values = []
+        self.progress_texts = []
+        self.progress_value = 0.0
+        self.progress_text = ""
+        self.cancel_event = threading.Event()
+
+    def log(self, line):
+        self.lines.append(str(line))
+
+    def progress(self, fraction, text=""):
+        self.progress_value = max(0.0, min(1.0, float(fraction)))
+        self.progress_values.append(self.progress_value)
+        self.progress_text = str(text)
+        self.progress_texts.append(self.progress_text)
+
+
+class FakePipe:
+    def __init__(self, chunks):
+        self.chunks = list(chunks)
+        self.closed = False
+
+    def read(self, _size=-1):
+        if self.chunks:
+            return self.chunks.pop(0)
+        return b""
+
+    def close(self):
+        self.closed = True
+
+
+class FakeProgressProc:
+    def __init__(self, stdout_chunks, stderr_chunks, lifetime=0.12,
+                 ignore_terminate=False, exit_code=0):
+        self.stdout = FakePipe(stdout_chunks)
+        self.stderr = FakePipe(stderr_chunks)
+        self.returncode = None
+        self.started = time.monotonic()
+        self.lifetime = lifetime
+        self.ignore_terminate = ignore_terminate
+        self.exit_code = exit_code
+        self.terminated = False
+        self.killed = False
+
+    def poll(self):
+        if self.returncode is not None:
+            return self.returncode
+        if not self.ignore_terminate and time.monotonic() - self.started > self.lifetime:
+            self.returncode = self.exit_code
+            return self.exit_code
+        return None
+
+    def terminate(self):
+        self.terminated = True
+        if not self.ignore_terminate:
+            self.returncode = 130
+
+    def kill(self):
+        self.killed = True
+        self.returncode = -9
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+def _setup_upload(monkeypatch, tmp_path):
+    paths = _paths(tmp_path)
+    target = _csv(tmp_path)
+    wardrive.save_credentials(paths, "api-name", "api-token")
+    wardrive.save_wdgwars_key(paths, "a" * 64)
+    monkeypatch.setattr(wardrive, "tool", lambda name: "/usr/bin/curl")
+    return paths, target
+
+
+def test_upload_max_time_scales_with_file_size():
+    assert wardrive.upload_max_time(1_000) == 180
+    big = 93_452_942
+    expected = 60 + big // (64 * 1024)
+    assert wardrive.upload_max_time(big) == expected
+    assert 180 < expected <= 1800
+    wdg_parts = ((big + wardrive.WDGWARS_MAX_BYTES - 1)
+                 // wardrive.WDGWARS_MAX_BYTES)
+    assert wdg_parts == 3  # 93 MB exceeds WDGWars' 35 MB cap
+    wdg_time = wardrive.upload_max_time(wardrive.WDGWARS_MAX_BYTES) * wdg_parts
+    timeout = wardrive.upload_job_timeout(big)
+    assert timeout == expected + wdg_time + 180
+    assert timeout > expected * 2
+    assert wardrive.upload_max_time(10 ** 12) == 1800
+    assert wardrive.upload_job_timeout(10 ** 12) > 100000
+
+
+def test_split_csv_file_keeps_headers_and_respects_limit(tmp_path):
+    path = _csv(tmp_path, rows=12)
+    parts = wardrive._split_csv_file(path, 220)
+    assert len(parts) > 1
+    try:
+        total_rows = 0
+        for part in parts:
+            lines = part.read_text(encoding="utf-8").splitlines()
+            assert lines[0].startswith("WigleWifi-1.6")
+            assert lines[1] == wardrive.CSV_HEADER
+            assert len(lines) > 2
+            assert part.stat().st_size <= 220 + len(lines[1]) + 2
+            assert stat.S_IMODE(part.stat().st_mode) == 0o600
+            total_rows += len(lines) - 2
+        assert total_rows == 12
+    finally:
+        for part in parts:
+            if part != path:
+                part.unlink()
+
+
+def test_wdgwars_large_csv_uploads_in_chunks_and_cleans_up(
+        monkeypatch, tmp_path):
+    paths, target = _setup_upload(monkeypatch, tmp_path)
+    # Make the target big enough to exceed a small test chunk limit.
+    target.write_text(
+        "WigleWifi-1.6,appRelease=CINDER\n" + wardrive.CSV_HEADER + "\n" + "".join(
+            f"aa:bb:cc:dd:ee:{index:02x},TestNet,[WPA2][ESS],"
+            "2026-12-22 18:00:00,6,2437,-40,1.0,2.0,3.0,5.0,,,WIFI\n"
+            for index in range(10)), encoding="utf-8")
+    monkeypatch.setattr(wardrive, "WDGWARS_MAX_BYTES", 300)
+    calls = []
+
+    def fake_popen(argv, **kwargs):
+        calls.append(argv)
+        return FakeProgressProc(
+            [json.dumps({"ok": True, "message": "ok"}).encode()],
+            [b"\r#################### 100.0%"], lifetime=0.08)
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", fake_popen)
+    job = DummyJob()
+    ok, message = wardrive.upload_wdgwars(paths, target, job)
+    assert ok and message == "ok"
+    assert len(calls) > 1
+    assert len(job.progress_values) > 1
+    assert job.progress_value == 1.0
+    assert [round(value, 2) for value in job.progress_values] == sorted(
+        round(value, 2) for value in job.progress_values)
+    assert any("split into" in line and "WDGWars" in line for line in job.lines)
+    assert any("WDGWars 1/" in line for line in job.lines)
+    # Chunk temp files were deleted after upload.
+    leftovers = list((tmp_path / "wardrive").glob("upload-part-*.csv"))
+    assert leftovers == []
+    # Every chunk sent the WiGLE two-line header.
+    files = [argv[argv.index("-F") + 1] for argv in calls]
+    assert all(item.startswith("file=@") for item in files)
+
+
+def test_upload_streams_curl_progress_into_job(monkeypatch, tmp_path):
+    paths, target = _setup_upload(monkeypatch, tmp_path)
+    procs = []
+
+    def fake_popen(argv, **kwargs):
+        proc = FakeProgressProc(
+            [json.dumps({"success": True, "message": "accepted"}).encode()],
+            [b"\r#### 10.0%", b"\r########## 55.0%",
+             b"\r#################### 100.0%\n"],
+        )
+        procs.append((argv, proc))
+        return proc
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", fake_popen)
+    job = DummyJob()
+    ok, message = wardrive.upload(paths, target, job)
+    assert ok and message == "accepted"
+    assert procs
+    argv = procs[0][0]
+    assert "--progress-bar" in argv
+    assert argv[argv.index("--connect-timeout") + 1] == "10"
+    max_time = str(wardrive.upload_max_time(target.stat().st_size))
+    assert argv[argv.index("--max-time") + 1] == max_time
+    assert 0.1 in [round(value, 2) for value in job.progress_values]
+    assert 0.55 in [round(value, 2) for value in job.progress_values]
+    assert job.progress_value == 1.0
+    assert any("55%" in text for text in job.progress_texts)
+    assert any("WiGLE upload 100%" in line for line in job.lines)
+    assert any("upload max" in line for line in job.lines)
+
+
+def test_upload_both_maps_stage_progress(monkeypatch, tmp_path):
+    paths, target = _setup_upload(monkeypatch, tmp_path)
+
+    def fake_popen(argv, **kwargs):
+        if "--progress-bar" not in argv:  # pragma: no cover - guard
+            raise AssertionError(argv)
+        body = json.dumps({"success": True, "ok": True,
+                           "message": "ok"}).encode()
+        return FakeProgressProc([body], [b"\r########## 50.0%",
+                                         b"\r#################### 100.0%"])
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", fake_popen)
+    job = DummyJob()
+    ok, summary = wardrive.upload_both(paths, target, job)
+    assert ok and "WiGLE: OK" in summary and "WDGWars: OK" in summary
+    values = [round(value, 2) for value in job.progress_values]
+    assert 0.25 in values and 0.5 in values
+    assert 0.75 in values and 1.0 in values
+    assert values == sorted(values)
+    assert any("WiGLE done" in text for text in job.progress_texts)
+    assert any("WDGWars done" in text for text in job.progress_texts)
+    assert any(line.startswith("+WiGLE:") for line in job.lines)
+    assert any(line.startswith("+WDGWars:") for line in job.lines)
+
+
+def test_upload_cancel_terminates_curl_and_reports(monkeypatch, tmp_path):
+    paths, target = _setup_upload(monkeypatch, tmp_path)
+    holder = {}
+
+    def fake_popen(argv, **kwargs):
+        proc = FakeProgressProc([], [], ignore_terminate=True)
+        holder["proc"] = proc
+        return proc
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", fake_popen)
+    job = DummyJob()
+    timer = threading.Timer(0.08, job.cancel_event.set)
+    timer.start()
+    try:
+        ok, message = wardrive.upload(paths, target, job)
+    finally:
+        timer.cancel()
+    assert not ok and "cancelled" in message
+    assert holder["proc"].terminated
+    assert any("upload cancelled" in line for line in job.lines)
+
+
+def test_upload_timeout_terminates_curl(monkeypatch):
+    holder = {}
+
+    def fake_popen(argv, **kwargs):
+        proc = FakeProgressProc([], [], ignore_terminate=True)
+        holder["proc"] = proc
+        return proc
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", fake_popen)
+    job = DummyJob()
+    started = time.monotonic()
+    rc, text = wardrive._run_upload_argv(
+        ["curl", "--progress-bar", "https://example.invalid"],
+        job, "WiGLE", 0.15)
+    elapsed = time.monotonic() - started
+    assert rc == 124 and "timed out" in text
+    assert holder["proc"].terminated
+    assert elapsed < 2.0
+    assert any("timed out" in line for line in job.lines)
+
+
+def test_upload_curl_error_cleans_progress_bar(monkeypatch, tmp_path):
+    paths, target = _setup_upload(monkeypatch, tmp_path)
+
+    def fake_popen(argv, **kwargs):
+        return FakeProgressProc([], [b"\r#### 25.0%\rcurl: (28) timeout\n"],
+                                lifetime=0.05, exit_code=28)
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", fake_popen)
+    job = DummyJob()
+    ok, message = wardrive.upload(paths, target, job)
+    assert not ok and "curl: (28) timeout" in message
+    assert "####" not in message
+
+
+def test_output_screen_redraws_when_progress_changes(tmp_path):
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        screen = OutputScreen(app, "Upload test")
+        app.push(screen)
+
+        class FakeJob:
+            def __init__(self):
+                self.lines = []
+                self.progress_value = 0.0
+                self.progress_text = ""
+                self.done = False
+                self.error = ""
+                self.cancel_event = threading.Event()
+
+        job = FakeJob()
+        screen.job = job
+        screen.running = True
+        assert screen.on_tick(1.0) is True   # first progress sample
+        assert screen.on_tick(1.0) is False  # unchanged
+        job.progress_value = 0.2
+        job.progress_text = "WiGLE 20%"
+        assert screen.on_tick(1.1) is True
+        job.lines.append("+ WiGLE upload 25%")
+        assert screen.on_tick(1.2) is True
+        job.done = True
+        assert screen.on_tick(1.3) is True
+        assert screen.running is False
+        assert screen.job is None
+        assert screen.status == "done"
+        app.draw()
+        assert app.canvas.image.size == (320, 170)
+    finally:
+        app.shutdown()
