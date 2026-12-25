@@ -70,7 +70,13 @@ class PayloadHubScreen(ListScreen):
         items = []
         for entry in rows:
             state = hub.state_for(entry, metas)
-            detail = (f"v{entry.get('version', '?')} · {STATE_TEXT[state]} · "
+            meta = metas.get(str(entry.get("id", ""))) or {}
+            if state == "update" and meta.get("version"):
+                version_text = (f"v{meta['version']} → "
+                                f"v{entry.get('version', '?')}")
+            else:
+                version_text = f"v{entry.get('version', '?')}"
+            detail = (f"{version_text} · {STATE_TEXT[state]} · "
                       f"{entry.get('risk', '?')} · {scope_text(entry)}")
             items.append(MenuItem(str(entry.get("name", entry.get("id", "?"))),
                                   detail, status="available", icon="code",
@@ -230,14 +236,33 @@ class HubEntryScreen(ListScreen):
 
     def _build(self) -> None:
         entry = self.entry
-        state = hub.state_for(entry, hub.installed(self.app.paths))
+        metas = hub.installed(self.app.paths)
+        state = hub.state_for(entry, metas)
         action = ACTION_TEXT[state]
-        detail = f"v{entry.get('version', '?')} · {STATE_TEXT[state]}"
+        meta = metas.get(str(entry.get("id", ""))) or {}
+        installed_note = (f"installed v{meta.get('version', '?')} · "
+                          f"offered v{entry.get('version', '?')} · "
+                          f"{STATE_TEXT[state]}")
+        preflight = hub.preflight(self.app.paths, entry)
+        if preflight["requirements"]:
+            missing = preflight["missing"]
+            req_detail = (("missing: " + ", ".join(missing)) if missing
+                          else "all requirements satisfied")
+            req_status = "degraded" if missing else "verified"
+        else:
+            req_detail = "none declared"
+            req_status = "available"
         items = [
-            MenuItem(action, detail, status="available", icon="power",
+            MenuItem(action, installed_note, status="available", icon="power",
                      meta={"active": entry.get("risk") == "active"}),
+            MenuItem("Requirements", req_detail, status=req_status,
+                     icon="shield"),
             MenuItem("Scopes", scope_text(entry), status="available",
                      icon="shield"),
+            MenuItem("Changelog",
+                     f"{len(hub.changelog_lines(entry))} line(s)"
+                     if any(hub.changelog_lines(entry)) else "not provided",
+                     status="available", icon="logs"),
             MenuItem("Files", f"{len(entry.get('files') or [])} signed files",
                      status="available", icon="logs"),
             MenuItem("Signature", "catalog verified with OpenSSL",
@@ -245,11 +270,41 @@ class HubEntryScreen(ListScreen):
             MenuItem("Details", str(entry.get("description", "")),
                      status="available", icon="help"),
         ]
+        if meta:
+            items.append(MenuItem("Uninstall",
+                                  f"remove installed v{meta.get('version', '?')}",
+                                  status="available", icon="delete",
+                                  meta={"active": True}))
         self.set_items(items, keep=True)
 
     def on_activate(self, item: MenuItem) -> None:
         if item.label in ACTION_TEXT.values():
             self._install()
+        elif item.label == "Requirements":
+            preflight = hub.preflight(self.app.paths, self.entry)
+            lines = [f"# {self.entry.get('id', '?')} requirements", ""]
+            if not preflight["requirements"]:
+                lines.append("No extra tools or payloads declared.")
+            for row in preflight["requirements"]:
+                mark = "+" if row["ok"] else "!"
+                lines.append(f"{mark} {row['kind']}: {row['name']} — "
+                             f"{row['detail']}")
+            lines += ["", "Missing requirements block installation",
+                      "until the tool or payload is installed."]
+            self.app.push(TextScreen(self.app, "Hub requirements", lines,
+                                     "Payloads / Hub / Requirements"))
+        elif item.label == "Changelog":
+            lines = [(f"# {self.entry.get('name', '?')} "
+                      f"v{self.entry.get('version', '?')} changelog"), ""]
+            notes = hub.changelog_lines(self.entry)
+            lines += notes if any(notes) else [
+                "No changelog supplied for this version.",
+                ("The signed catalog covers version and file hashes."),
+            ]
+            self.app.push(TextScreen(self.app, "Hub changelog", lines,
+                                     "Payloads / Hub / Changelog"))
+        elif item.label == "Uninstall":
+            self._uninstall()
         elif item.label == "Scopes":
             self.app.push(TextScreen(self.app, "Hub scopes", [
                 f"# {self.entry.get('id', '?')}",
@@ -308,18 +363,68 @@ class HubEntryScreen(ListScreen):
         entry = self.entry
         state = hub.state_for(entry, hub.installed(self.app.paths))
         action = ACTION_TEXT[state]
+        preflight = hub.preflight(self.app.paths, entry)
+        if not preflight["ok"]:
+            lines = ["This payload declares requirements that are not met:"]
+            for row in preflight["requirements"]:
+                if not row["ok"]:
+                    lines.append(f"- {row['kind']} {row['name']}")
+            lines += ["", "Install the missing tool or payload first."]
+            self.app.confirm("Missing requirements", "\n".join(lines),
+                             "Close", lambda: None, danger=True)
+            return
+        changelog = [line for line in hub.changelog_lines(entry) if line.strip()]
+        notes = ("\n".join(changelog[:4]) + "\n\n") if changelog else ""
         body = (
             f"{action} {entry.get('name')} v{entry.get('version')} "
             f"from the signed Payload Hub?\n\n"
             f"Risk: {entry.get('risk')}\n"
             f"Scopes: {scope_text(entry)}\n"
-            f"Files: {len(entry.get('files') or [])}\n\n"
+            f"Files: {len(entry.get('files') or [])}\n"
+            f"Requirements: {'satisfied' if preflight['requirements'] else 'none'}\n\n"
+            + notes +
             "The catalog signature and every file SHA-256 are checked first. "
             "An existing install is replaced only after all checks pass."
         )
         self.app.confirm(f"{action} hub payload", body, action,
                          lambda: self._start_install(entry),
                          danger=entry.get("risk") == "active")
+
+    def _uninstall(self) -> None:
+        entry = self.entry
+        meta = hub.installed(self.app.paths).get(str(entry.get("id", "")))
+        if not meta:
+            self.app.toast("not installed")
+            return
+
+        def do() -> None:
+            def work(job):
+                ok, message = hub.uninstall(self.app.paths,
+                                            str(entry.get("id", "")))
+                job.log(("+ " if ok else "! ") + message)
+                job.progress(1.0, "done" if ok else "failed")
+                return ok, message
+
+            def done(result):
+                ok, message = result if isinstance(result, tuple) else (
+                    bool(result), str(result))
+                self.app.log.event("payload", "hub-uninstall",
+                                   id=entry.get("id"),
+                                   version=entry.get("version"), ok=ok,
+                                   detail=message)
+                self.app.toast(str(message)[:64])
+                self._build()
+                self.app.invalidate()
+
+            self.start(f"Uninstall {entry.get('id')}", work,
+                       on_done=done, timeout=30)
+
+        self.app.confirm(
+            "Uninstall hub payload",
+            f"Remove {entry.get('name')} (v{meta.get('version', '?')}) and "
+            "revoke its scope grant?\n\nPayload data under the Cinder data "
+            "directory is kept. You can reinstall it from the Hub later.",
+            "Uninstall", do, danger=True)
 
     def _start_install(self, entry: dict) -> None:
         digest = str(self.catalog.get("_sha256", ""))

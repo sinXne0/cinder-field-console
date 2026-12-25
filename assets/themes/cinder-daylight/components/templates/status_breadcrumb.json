@@ -1,0 +1,6 @@
+{
+  "text_size": "small",
+  "text_color_palette": "text_dim",
+  "max_chars": 16,
+  "anchor": "lm"
+}

@@ -1,0 +1,148 @@
+{
+  "screen_name": "status_bar",
+  "background": {
+    "layers": [
+      {
+        "rect": [
+          0,
+          0,
+          320,
+          19
+        ],
+        "fill_palette": "black"
+      },
+      {
+        "line": [
+          0,
+          19,
+          320,
+          19
+        ],
+        "fill_palette": "line"
+      },
+      {
+        "rect": [
+          0,
+          20,
+          320,
+          20
+        ],
+        "fill_palette": "accent_dim"
+      }
+    ]
+  },
+  "status_bar_items": {
+    "brand": {
+      "x": 7,
+      "y": 10,
+      "layers": {
+        "default": [
+          {
+            "text": "CINDER",
+            "text_size": 12,
+            "text_color_palette": "accent",
+            "bold": true,
+            "anchor": "lm"
+          }
+        ]
+      }
+    },
+    "breadcrumb": {
+      "x": 66,
+      "y": 10,
+      "layers": {
+        "default": [
+          {
+            "variable_name": "$_BREADCRUMB",
+            "use_template": "status_breadcrumb"
+          }
+        ]
+      }
+    },
+    "clock": {
+      "x": 195,
+      "y": 10,
+      "layers": {
+        "default": [
+          {
+            "variable_name": "$_CLOCK",
+            "use_template": "status_clock"
+          }
+        ]
+      }
+    },
+    "battery": {
+      "x": 313,
+      "y": 10,
+      "layers": {
+        "ok": [
+          {
+            "variable_name": "$_BATTERY",
+            "use_template": "status_battery_ok"
+          }
+        ],
+        "low": [
+          {
+            "variable_name": "$_BATTERY",
+            "use_template": "status_battery_low"
+          }
+        ],
+        "critical": [
+          {
+            "variable_name": "$_BATTERY",
+            "use_template": "status_battery_critical"
+          }
+        ]
+      }
+    },
+    "rf": {
+      "x": 276,
+      "y": 10,
+      "layers": {
+        "on": [
+          {
+            "variable_name": "$_RF",
+            "use_template": "status_rf_on"
+          }
+        ],
+        "off": [
+          {
+            "variable_name": "$_RF",
+            "use_template": "status_rf_off"
+          }
+        ]
+      }
+    },
+    "tx": {
+      "x": 235,
+      "y": 10,
+      "layers": {
+        "active": [
+          {
+            "variable_name": "$_TX",
+            "use_template": "status_tx_active"
+          }
+        ],
+        "idle": [
+          {
+            "variable_name": "$_TX",
+            "use_template": "status_tx_idle"
+          }
+        ]
+      }
+    },
+    "sym": {
+      "x": 160,
+      "y": 10,
+      "layers": {
+        "on": [
+          {
+            "variable_name": "$_SYM",
+            "use_template": "status_sym_on"
+          }
+        ],
+        "off": []
+      }
+    }
+  }
+}

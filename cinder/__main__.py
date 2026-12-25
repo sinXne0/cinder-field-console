@@ -33,6 +33,17 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _report_crash(app, exc: BaseException) -> Path | None:
+    """Write a redacted local crash report; never raise from the handler."""
+    try:
+        from .crash import write_crash_report
+        return write_crash_report(app.paths, exc, app=app)
+    except Exception as report_exc:  # noqa: BLE001 - last-resort handler
+        print(f"cinder: could not write crash report: {report_exc}",
+              file=sys.stderr)
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -57,7 +68,23 @@ def main(argv: list[str] | None = None) -> int:
         else:
             for url in ui.urls:
                 print(f"CINDER virtual web UI: {url}", flush=True)
-    return app.run()
+    try:
+        return app.run()
+    except KeyboardInterrupt:
+        return 0
+    except Exception as exc:  # noqa: BLE001 - top-level crash boundary
+        report = _report_crash(app, exc)
+        print(f"cinder: crashed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        if report is not None:
+            print(f"cinder: crash report saved to {report}", file=sys.stderr)
+            print("cinder: next start shows a recovery notice; "
+                  "use System -> Cinder Doctor -> Diagnostics for support.",
+                  file=sys.stderr)
+        try:
+            app.shutdown()
+        except Exception:
+            pass
+        return 1
 
 
 if __name__ == "__main__":

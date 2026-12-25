@@ -216,6 +216,26 @@ def record_grant(paths: Paths, payload_id: str, scopes,
     tmp.replace(path)
 
 
+def revoke_grant(paths: Paths, payload_id: str) -> bool:
+    """Remove a Hub scope grant when its payload is uninstalled."""
+    path = _grants_path(paths)
+    raw = load_grants(paths)
+    if str(payload_id) not in raw:
+        return False
+    raw.pop(str(payload_id), None)
+    try:
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+    except OSError:
+        return False
+    return True
+
+
 class PayloadStore:
     def __init__(self, paths: Paths):
         self.paths = paths

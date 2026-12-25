@@ -362,10 +362,16 @@ class OutputScreen(TextScreen):
         self.job = None
         self._last_progress = None
 
+    def _failed(self) -> bool:
+        return (self.status == "error"
+                or any(line.startswith("!") for line in self.lines[-4:]))
+
     def hints(self):
         hints = [("up/down", "Scroll"), ("esc", "Back")]
         if self.running:
             hints.insert(0, ("esc", "Cancel job"))
+        elif self._failed():
+            hints.append(("d", "Diagnostics"))
         return hints
 
     def on_key(self, event) -> bool:
@@ -374,7 +380,33 @@ class OutputScreen(TextScreen):
             self.running = False
             self.set_lines(self.lines + ["!", "cancelled by operator"])
             return True
+        if event.key == "d" and not self.running and self._failed():
+            self._diagnostics()
+            return True
         return super().on_key(event)
+
+    def _diagnostics(self) -> None:
+        from ..hardware import diagnostics
+
+        def work(job):
+            job.log("# generating redacted diagnostics bundle")
+            target = diagnostics.collect(self.app.paths, app=self.app,
+                                         log=self.app.log)
+            job.log("+ saved " + str(target))
+            job.progress(1.0, "done")
+            return target
+
+        def done(job):
+            if job.error:
+                self.app.toast("diagnostics failed: " + job.error[:40])
+            else:
+                target = job.result
+                self.app.toast(
+                    f"saved {getattr(target, 'name', 'diagnostics zip')}"[:64])
+
+        self.app.toast("collecting diagnostics…")
+        self.app.start_job("Diagnostics bundle", work, timeout=25,
+                           on_done=done)
 
     def on_tick(self, now: float) -> bool:
         if self.job is not None:

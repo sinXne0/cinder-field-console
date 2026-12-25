@@ -84,6 +84,11 @@ class App:
         self.activity = ActivityFeed(self.paths)
         self.log.add_listener(self.activity.listener)
         try:
+            from .crash import check_recovery
+            check_recovery(self.paths, self.activity, self.log)
+        except Exception:
+            pass
+        try:
             free = shutil.disk_usage("/").free
             if free < 1024 ** 3:
                 self.activity.record(
@@ -665,6 +670,13 @@ class App:
         else:
             self.invalidate()
 
+    def open_jobs(self) -> None:
+        from .screens.jobs import JobsScreen
+        if not any(isinstance(row, JobsScreen) for row in self.stack):
+            self.push(JobsScreen(self))
+        else:
+            self.invalidate()
+
     def handle_key(self, event) -> bool:
         """Deliver one key event and redraw immediately when handled."""
         self.last_input = time.monotonic()
@@ -675,12 +687,14 @@ class App:
             else:
                 self.open_activity()
             return True
-        # Keep the shell's own Ctrl+K / Ctrl+N bindings in the terminal.
-        if event.ctrl and event.key in ("k", "n"):
+        # Keep the shell's own Ctrl+K / Ctrl+N / Ctrl+J bindings in the terminal.
+        if event.ctrl and event.key in ("k", "n", "j"):
             from .screens.terminal import TerminalScreen
             if not isinstance(screen, TerminalScreen):
                 if event.key == "k":
                     self.open_command_palette()
+                elif event.key == "j":
+                    self.open_jobs()
                 else:
                     self.open_activity()
                 return True

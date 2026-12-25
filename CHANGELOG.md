@@ -1,5 +1,117 @@
 # Changelog
 
+## 0.80.0 — 2026-12-25
+
+Consolidated field-flow, Doctor/Setup, web-parity, design-system, ecosystem and
+reliability polish release. All new functionality stays offline-first,
+local-only, scope-gated and confirm-gated where it acts; secrets remain
+redacted and excluded from backups/reports/diagnostics.
+
+### Field flow and workspaces
+
+- **Workspace profiles**: `cinder/profiles.py` adds Field, Lab, Passive and
+  Travel presets and `Settings.workspace_profile` (persisted, validated).
+  Settings → **Workspace profile** cycles and applies the preset (privacy
+  blur/hostnames, monitor wardrive, auto-upload, reduced motion, scope) with a
+  toast and event log.
+- **Mission & Report**: `cinder/hardware/mission_report.py` and
+  `cinder/screens/mission_report.py` add named mission start/stop, case/client,
+  redacted notes and timeline notes. Export writes
+  `loot/reports/mission-report-*.zip` (0600) with `report.md`, `report.html`,
+  `manifest.json`, `timeline.json` and a hashed `loot-index.json`; timeline
+  events are limited to the mission window; secrets are redacted.
+- **Jobs centre**: `cinder/screens/jobs.py` lists active/recent jobs with
+  overall progress, cancel and bounded output detail; `Ctrl+J` opens it from
+  any non-terminal screen, and System/command palette link to it. Home adds
+  Mission & Report, Cinder Doctor, Jobs, Vault and Licenses modules.
+
+### Doctor, Setup and trust tools
+
+- **Cinder Doctor** (`cinder/hardware/doctor.py`, `cinder/screens/doctor.py`):
+  consolidated checks for display/input, storage/thermal/battery, radios, hash
+  tools, API keys, retry queue, internet, web UI, OTA health and recent errors,
+  with statuses, summary counts, text report, actions and diagnostics.
+- **Setup wizard** walks hardware, Wi-Fi, GPS, API keys, toolchain, theme,
+  web UI and diagnostics. **Caps / HATs** shows cap/radio detection and power
+  rails.
+- **Config backups** (`cinder/hardware/backup.py`, `cinder/screens/backup.py`):
+  export/import ZIP with manifest, settings (password hash cleared + API keys
+  excluded by default), scope, baselines, mission metadata, upload ledger,
+  themes and GATT/NFC config. Import validates manifest, paths, member count
+  and size, and refuses traversal; optional secret export is explicit.
+- **Encrypted vault** (`cinder/hardware/vault.py`, `cinder/screens/vault.py`):
+  optional OpenSSL AES-256-CBC + PBKDF2 (200000 iterations, SHA-256) lock for
+  loot files; locking removes the original and unlocking verifies the
+  passphrase/restores it; passphrases are never stored.
+- **Licenses / SBOM** screen lists bundled components, licenses and notices.
+
+### Web parity and companion
+
+- **Web settings API/UI**: authenticated `GET/POST /api/settings` for
+  auto-upload, retention/storage cap, filming/hostname privacy, reduced motion,
+  clock and workspace profile, with server-side validation; HTML panel added.
+- **Live events + PWA**: authenticated SSE `/api/events` streams status,
+  upload/files and activity payloads; public `/manifest.webmanifest` and
+  `/sw.js` make the dashboard installable with a service-worker shell cache.
+- **Web backups and diagnostics**: `GET /api/backup/export`,
+  `POST /api/backup/import` (octet-stream ZIP) and `GET /api/diagnostics/export`
+  with buttons in the Settings panel. Existing web file manager/key tests
+  remain.
+
+### Design system and themes
+
+- **UI components**: `cinder/ui/components.py` provides shared `badge`,
+  `status_badge`, `section_label`, `meter` and `key_value` primitives with
+  status colour integration.
+- **Cinder Daylight** built-in theme (`assets/themes/cinder-daylight/`) adds a
+  high-contrast light palette while preserving the Pager theme structure.
+- **Performance budgets** documented in `docs/performance.md` and checked by
+  host tests (draw budgets, bounded job output/list, scoped report hashing).
+
+### Ecosystem and trust
+
+- **Payload Hub 2.0**: list shows installed → offered versions/state;
+  detail adds requirements preflight (tools/payloads, prefixes supported),
+  changelog view, install review lines (risk/scopes/files/requirements/notes)
+  and uninstall that removes the Hub payload directory and revokes its scope
+  grant. `hub.uninstall`, `hub.preflight`, `hub.changelog_lines` and
+  `store.revoke_grant` are unit-tested; missing requirements block install.
+- **OTA 0.80**: `update.check(..., channel=...)` selects stable
+  `version.json` or beta `version-beta.json`; Updates screen adds release
+  channel, release notes view from the signed manifest, explicit opt-in
+  **Apply on charger** with 6-hour rate limit/state file and automatic
+  rollback on failed verification, and rollback detail showing the backup
+  version. Settings/worker integration is opt-in and off by default.
+- **Toolchain 0.80**: `toolchain.selftest(key)` runs focused version probes
+  and flags below-minimum tools; `toolchain.run_source_build` executes fixed
+  recipes (hashcat, hcxdumptool, hcxtools, rtl_433, bettercap) through
+  confirmed `apt-get`/`git`/`make`/`cmake` steps with cleanup. Toolchain
+  screen adds `s` self-test, `b` source build and a Source-build helper screen.
+- **Release check**: `tools/check-release.py` validates version consistency
+  across `version.py`, `pyproject.toml`, `CHANGELOG.md`, `README.md` and
+  `docs/compatibility.md`, ISO build date, performance budget docs and the
+  bundled Hub public key.
+
+### Reliability
+
+- **Crash handling**: `cinder/crash.py` writes redacted
+  `logs/crash/crash-*.txt` (0700/0600) with traceback plus diagnostics bundle
+  attempt; the top-level `main()` catches unexpected exceptions, prints a
+  concise error, shuts down and returns 1. The next start records a one-time
+  **Recovered from crash** activity. Error Output screens offer `d` to generate
+  a diagnostics bundle directly.
+- Docs updated: `README.md`, `docs/workflows.md` (new),
+  `docs/compatibility.md`, `docs/performance.md`, `docs/webui.md`,
+  `docs/diagnostics.md`, `docs/payload-hub.md`, `docs/toolchain.md`.
+
+Added 0.80 tests covering profiles, mission/report export + redaction, jobs
+centre/Ctrl+J, Doctor/Setup/Caps, config backups/validation, vault encryption,
+web settings/SSE/PWA/backup/diagnostics, Hub preflight/uninstall/changelog,
+OTA channels/notes/apply-on-charge/failure rollback, toolchain self-test/source
+build, OutputScreen diagnostics, crash report/recovery/top-level handler,
+components/daylight theme golden checks, performance budgets and release check;
+the suite is 941 passed, 1 skipped.
+
 ## 0.75.0 — 2026-12-25
 
 ### Upload workflow quick wins

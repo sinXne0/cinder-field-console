@@ -284,6 +284,14 @@ def worker_loop(paths, log=None, stop_event: threading.Event | None = None,
     while not stop.wait(interval):
         try:
             run_retention_if_configured(paths, log)
+            try:
+                from ..config import load_settings
+                from . import update
+                settings = load_settings(paths)
+                if getattr(settings, "ota_apply_on_charge", False):
+                    update.auto_apply_if_ready(paths, settings, log=log)
+            except Exception:  # noqa: BLE001 - optional OTA housekeeping
+                pass
             if not load(paths):
                 continue
             if not online():

@@ -32,7 +32,13 @@ class SettingsScreen(ListScreen):
         auto_active = bool(getattr(self.app, "privacy_auto", False))
         filming_detail = ("on · IP/AP/host" if s.privacy_blur else
                           ("auto · web UI" if auto_active else "off"))
+        from .. import profiles
+        profile_key = getattr(s, "workspace_profile", "field") or "field"
+        profile = profiles.PROFILES.get(profile_key, profiles.PROFILES["field"])
         items = [
+            MenuItem("Workspace profile",
+                     f"{profile['label']} · {profile['description']}",
+                     status="available", icon="shield"),
             MenuItem("System", "status, updates, power",
                      status="available", icon="shield"),
             MenuItem("Theme", theme_name, status="available", icon="settings"),
@@ -110,7 +116,16 @@ class SettingsScreen(ListScreen):
     # ------------------------------------------------------------------
     def on_activate(self, item: MenuItem) -> None:
         s = self.app.settings
-        if item.label == "System":
+        if item.label == "Workspace profile":
+            from .. import profiles
+            current = getattr(s, "workspace_profile", "field")
+            order = list(profiles.ORDER)
+            index = order.index(current) if current in order else -1
+            key = order[(index + 1) % len(order)]
+            profiles.apply(s, key)
+            self._apply()
+            self.app.toast(f"workspace: {profiles.label(key)}")
+        elif item.label == "System":
             from .system_screen import SystemScreen
             self.app.push(SystemScreen(self.app))
         elif item.label == "Theme":
@@ -479,7 +494,7 @@ class SettingsScreen(ListScreen):
                       "home_background", "payload_timeout_default",
                       "payload_memory_mb", "log_retention_days",
                       "privacy_blur", "privacy_hostnames",
-                      "privacy_auto_webui")
+                      "privacy_auto_webui", "workspace_profile")
         })
         self._build()
         self.app.invalidate()

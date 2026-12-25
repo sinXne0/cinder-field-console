@@ -84,6 +84,8 @@ class Paths:
 class Settings:
     accent: str = "teal"
     theme: str = "cinder-default"
+    # Workspace preset (field, lab, passive, travel) applied from Settings.
+    workspace_profile: str = "field"
     reduced_motion: bool = False
     # One cached 320x170 dashboard image instead of an animated field.
     home_background: bool = True
@@ -123,6 +125,10 @@ class Settings:
     # as a PBKDF2 hash, never in plaintext.
     webui_password_hash: str = ""
     update_url: str = "https://sinXne0.github.io/cinder-field-console"  # OTA feed
+    # Release channel: stable uses version.json; beta uses version-beta.json.
+    ota_channel: str = "stable"
+    # Explicit opt-in: apply a newer verified update automatically while charging.
+    ota_apply_on_charge: bool = False
     # Signed Payload Hub catalog.  Empty falls back to the built-in GitHub URL.
     payload_hub_url: str = (
         "https://raw.githubusercontent.com/sinXne0/cinder-field-console/"
@@ -206,6 +212,10 @@ def load_settings(paths: Paths) -> Settings:
         values["start_screen"] = "home"
     if values.get("gps_source") not in ("auto", "phone", "dongle", "cap"):
         values["gps_source"] = "auto"
+    if values.get("workspace_profile") not in ("field", "lab", "passive", "travel"):
+        values["workspace_profile"] = "field"
+    if values.get("ota_channel") not in ("stable", "beta"):
+        values["ota_channel"] = "stable"
     try:
         return Settings(**values)
     except TypeError:

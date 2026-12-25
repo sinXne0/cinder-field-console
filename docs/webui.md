@@ -265,6 +265,27 @@ the page.
 **The URL shows `127.0.0.1`.** The host has no non-loopback IPv4 address;
 connect from the device itself or use a reachable interface address manually.
 
+## Web parity, live events and PWA (0.80)
+
+The web UI now mirrors the 0.80 device features:
+
+- **Settings panel**: reads `GET /api/settings` and saves with
+  `POST /api/settings` (auto-upload, retention days/storage cap, filming blur,
+  hostname masking, reduced motion, clock and workspace profile). Keys are
+  validated server-side and persisted to `settings.json`.
+- **Live events**: `/api/events` streams `status` SSE payloads (status,
+  nightrider upload files, recent activity) while a session is valid; the page
+  refreshes status panels from it.
+- **Installable PWA**: `/manifest.webmanifest` and `/sw.js` are public shell
+  assets; the dashboard registers the service worker and links the manifest.
+- **Config backup and diagnostics**: `GET /api/backup/export` downloads a
+  secret-free config ZIP, `POST /api/backup/import` accepts an
+  `application/octet-stream` backup ZIP (validated paths/size/manifest), and
+  `GET /api/diagnostics/export` downloads a redacted diagnostics bundle. The
+  Settings panel has buttons for all three.
+- **Mission and jobs**: existing status/upload/activity panels refresh from
+  the SSE stream; keys still go through the same screen stack.
+
 ## Tests
 
 `tests/test_webui.py` covers key parsing and modifiers, PNG frame encoding and

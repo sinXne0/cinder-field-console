@@ -104,6 +104,26 @@ swapon --show
 the GPU/fstab/journald settings and timer/service symlinks directly, and
 installs `packaging/tune.sh` and the shared-scanner code.
 
+## Performance budgets (0.80)
+
+These budgets keep the 320×170 UI responsive on the CardputerZero and are
+checked by host tests in `tests/test_v080.py` where practical:
+
+| Budget | Target | Notes |
+|---|---|---|
+| Home/screen draw | average < 100 ms on the host; hard test gate 250 ms | Pillow RGB image draw; 320×170 |
+| Idle dashboard redraws | ≤ 1 Hz (only the clock/status) | Carousel animates only while moving |
+| Active jobs list | bounded to 32 recent jobs | `App.start_job` prunes finished rows |
+| Output scrollback | 2000 lines per job | bounded `Job.log` |
+| Web frame mirror cache | one PNG per frame version | `FrameMirror` caches until the canvas changes |
+| Web settings payload | ≤ 64 KiB JSON request body | shared `MAX_BODY` guard |
+| Config backup ZIP | ≤ 32 MiB total / 2000 members | reject oversized/invalid archives before writing |
+| Mission report loot hashing | first 500 loot files, streamed 64 KiB chunks | avoids loading files into RAM |
+| Vault crypto | OpenSSL PBKDF2 200000 iterations | off the draw loop in a job |
+
+Performance should be measured after a reboot with the commands below and the
+process memory checked with `ps -o rss` while the dashboard idles.
+
 ## Measuring
 
 After a reboot:

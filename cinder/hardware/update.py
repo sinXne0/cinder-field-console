@@ -24,6 +24,9 @@ from urllib import request
 from ..version import __version__
 
 MANIFEST_NAME = "version.json"
+BETA_MANIFEST_NAME = "version-beta.json"
+CHANNELS = ("stable", "beta")
+AUTO_APPLY_INTERVAL = 6 * 3600
 MAX_ARTIFACT_BYTES = 512 * 1024 * 1024
 MAX_UPDATE_MEMBERS = 20_000
 MAX_UPDATE_BYTES = 512 * 1024 * 1024
@@ -65,18 +68,24 @@ def verify_manifest(data: bytes, signature: bytes, key_path=None) -> bool:
         raise ValueError(f"update signature check failed: {exc}") from exc
 
 
-def manifest_url(base_url: str) -> str:
-    return base_url.rstrip("/") + "/" + MANIFEST_NAME
+def manifest_filename(channel: str = "stable") -> str:
+    return BETA_MANIFEST_NAME if str(channel).lower() == "beta" else MANIFEST_NAME
 
 
-def check(base_url: str, timeout: float = 10.0, verify: bool = True) -> dict:
+def manifest_url(base_url: str, channel: str = "stable") -> str:
+    return base_url.rstrip("/") + "/" + manifest_filename(channel)
+
+
+def check(base_url: str, timeout: float = 10.0, verify: bool = True,
+          channel: str = "stable") -> dict:
     """Fetch, authenticate and validate the release manifest.
 
     A signed release feed requires ``https://`` and a detached
     ``version.json.sig`` made by the bundled CINDER Hub key.  ``verify=False``
-    is only for tests and local tooling.
+    is only for tests and local tooling.  ``channel="beta"`` selects
+    ``version-beta.json`` from the same signed feed.
     """
-    url = manifest_url(base_url)
+    url = manifest_url(base_url, channel)
     if verify:
         if not str(base_url).startswith("https://"):
             raise ValueError("update feed must use https")
@@ -95,6 +104,57 @@ def check(base_url: str, timeout: float = 10.0, verify: bool = True) -> dict:
 
 def newer(manifest_version: str, current: str = __version__) -> bool:
     return _version_key(manifest_version) > _version_key(current)
+
+
+def installed_version(root: Path) -> str:
+    """Read the version string from an install or backup tree."""
+    path = Path(root) / "cinder" / "version.py"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("__version__"):
+            parts = line.split("=", 1)
+            if len(parts) == 2:
+                return parts[1].strip().strip("\"'")
+    return ""
+
+
+def backup_info(backup: Path) -> dict:
+    backup = Path(backup)
+    return {"name": backup.name, "path": str(backup),
+            "version": installed_version(backup)}
+
+
+def release_notes_lines(manifest: dict) -> list[str]:
+    """Human-readable release notes for the Updates screen."""
+    if not isinstance(manifest, dict):
+        return ["# Release notes", "No manifest loaded."]
+    version = manifest.get("version", "?")
+    lines = [
+        f"# CINDER {version}",
+        f"channel    {manifest.get('channel', 'stable')}",
+        f"artifact   {manifest.get('artifact', '-')}",
+        f"sha256     {str(manifest.get('sha256', '-'))[:32]}",
+    ]
+    for key in ("published", "date", "released"):
+        if manifest.get(key):
+            lines.append(f"{key:<10} {manifest[key]}")
+            break
+    lines.append("")
+    notes = manifest.get("notes") or manifest.get("changelog") or ""
+    if isinstance(notes, list):
+        note_lines = [str(row) for row in notes]
+    else:
+        note_lines = str(notes).splitlines()
+    if not note_lines or not any(line.strip() for line in note_lines):
+        lines += ["No release notes supplied for this", "version.",
+                  "The manifest still carries the signed", "artifact SHA-256."]
+    else:
+        lines += ["# notes", ""] + note_lines
+    return lines
 
 
 def verify_sha256(path: Path, expected: str) -> bool:
@@ -605,3 +665,130 @@ def post_apply(root: Path) -> list[str]:
     if setup:
         messages.append(setup)
     return messages
+
+
+def auto_apply_state_path(paths) -> Path:
+    return Path(paths.data) / "update-auto.json"
+
+
+def _load_auto_state(paths) -> dict:
+    try:
+        raw = json.loads(auto_apply_state_path(paths).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _save_auto_state(paths, state: dict) -> None:
+    target = auto_apply_state_path(paths)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, target)
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
+    except OSError:
+        pass
+
+
+def _online(host: str, timeout: float = 1.5) -> bool:
+    import socket
+    try:
+        with socket.create_connection((host, 443), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _charging() -> bool:
+    try:
+        from .wardrive import charger_connected
+        return bool(charger_connected())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def auto_apply_if_ready(paths, settings, root: Path = Path("/opt/cinder"),
+                        log=None, charger=None, online=None,
+                        now: float | None = None,
+                        force: bool = False) -> str:
+    """Apply a newer verified update while charging (explicit opt-in).
+
+    Controlled by the ``ota_apply_on_charge`` setting.  The check is rate
+    limited to one network pass per ``AUTO_APPLY_INTERVAL``.  The current
+    install is backed up and verified before the health marker is written;
+    a failed verification restores the backup automatically.
+    """
+    if not getattr(settings, "ota_apply_on_charge", False):
+        return "disabled"
+    stamp_now = time.time() if now is None else float(now)
+    state = _load_auto_state(paths)
+    last = float(state.get("last_check") or 0.0)
+    if not force and last and stamp_now - last < AUTO_APPLY_INTERVAL:
+        return "recently checked"
+    charger_check = charger or _charging
+    if not charger_check():
+        return "not charging"
+    base = str(getattr(settings, "update_url", "") or "")
+    if not base:
+        return "no update feed"
+    channel = str(getattr(settings, "ota_channel", "stable") or "stable")
+    from urllib.parse import urlparse
+    host = urlparse(base).hostname or "sinXne0.github.io"
+    online_check = online or (lambda: _online(host))
+    if not online_check():
+        return "offline"
+    state["last_check"] = stamp_now
+    try:
+        manifest = check(base, channel=channel)
+        state["offered"] = str(manifest.get("version", ""))
+        if not newer(manifest["version"]):
+            state["result"] = "up to date"
+            _save_auto_state(paths, state)
+            return "up to date"
+        dest = download_dir(paths)
+        ok, message = preflight_download(dest)
+        if not ok:
+            raise ValueError(message)
+        tarball = download(base, manifest["artifact"], manifest["sha256"], dest,
+                           timeout=300)
+        ok, message = preflight_apply(tarball, Path(root))
+        if not ok:
+            raise ValueError(message)
+        backup = apply(tarball, Path(root))
+        ok, message = verify_install(Path(root))
+        if not ok:
+            restore(backup, Path(root))
+            raise ValueError("verification failed; rolled back: " + message)
+        for line in post_apply(Path(root)):
+            if log is not None:
+                try:
+                    log.event("update", "post-apply", detail=str(line)[:160])
+                except Exception:  # noqa: BLE001
+                    pass
+        write_health_marker(paths, backup, manifest["version"])
+        state["result"] = f"applied {manifest['version']}"
+        state["applied"] = str(manifest.get("version", ""))
+        _save_auto_state(paths, state)
+        if log is not None:
+            try:
+                log.event("update", "auto-apply", ok=True,
+                          version=str(manifest.get("version", "")),
+                          detail=f"backup {backup.name}")
+            except Exception:  # noqa: BLE001
+                pass
+        return f"staged {manifest['version']}"
+    except Exception as exc:  # noqa: BLE001 - background worker boundary
+        state["result"] = "failed"
+        state["last_error"] = str(exc)[:200]
+        _save_auto_state(paths, state)
+        if log is not None:
+            try:
+                log.event("update", "auto-apply", ok=False,
+                          detail=str(exc)[:160])
+            except Exception:  # noqa: BLE001
+                pass
+        return "failed: " + str(exc)

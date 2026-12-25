@@ -38,6 +38,7 @@ class ToolchainScreen(ListScreen):
     breadcrumb = "System / Toolchain"
     subtitle = "Security tool versions, missing dependencies and apt updates."
     key_hints = (("up/down", "Move"), ("enter", "Details / Update"),
+                 ("s", "Self-test"), ("b", "Source build"),
                  ("r", "Rescan"), ("esc", "Back"))
 
     def __init__(self, app):
@@ -98,6 +99,9 @@ class ToolchainScreen(ListScreen):
                      enabled=bool(outdated) and not sim,
                      reason="simulator" if sim and outdated else "up to date",
                      icon="power", meta={"active": True}),
+            MenuItem("Source-build helper",
+                     f"{len(toolchain.SOURCE_RECIPES)} supported recipes",
+                     status="available", icon="code"),
             MenuItem("Report", "full toolchain text report",
                      status="available", icon="logs"),
             MenuItem("Help", "why versions matter", status="available",
@@ -121,6 +125,10 @@ class ToolchainScreen(ListScreen):
             self._apt("install")
         elif item.label == "Upgrade outdated":
             self._apt("upgrade")
+        elif item.label == "Source-build helper":
+            self.app.push(TextScreen(self.app, "Source builds",
+                                     toolchain.source_recipes_lines(),
+                                     "System / Toolchain / Source"))
         elif item.label == "Report":
             self.app.push(TextScreen(self.app, "Toolchain report",
                                      toolchain.lines(self.rows),
@@ -137,6 +145,62 @@ class ToolchainScreen(ListScreen):
             else:
                 self._detail(row)
 
+    def on_key(self, event) -> bool:
+        item = self.menu.selected
+        row = item.data if item is not None else None
+        if event.key == "s" and isinstance(row, toolchain.ToolStatus):
+            self._selftest(row)
+            return True
+        if event.key == "b" and isinstance(row, toolchain.ToolStatus):
+            self._confirm_source(row)
+            return True
+        return super().on_key(event)
+
+    def _selftest(self, row: toolchain.ToolStatus) -> None:
+        def work(job):
+            job.log(f"# self-test {row.key}")
+            ok, lines = toolchain.selftest(row.key)
+            for line in lines:
+                job.log(line)
+            job.progress(1.0, "pass" if ok else "check failed")
+            self.app.log.event("toolchain", "selftest", tool=row.key, ok=ok)
+            return ok
+
+        run_output(self.app, f"Self-test {row.name}", work,
+                   "System / Toolchain / Self-test", timeout=20)
+
+    def _confirm_source(self, row: toolchain.ToolStatus) -> None:
+        recipe = toolchain.SOURCE_RECIPES.get(row.key)
+        if recipe is None:
+            self.app.toast(f"no source recipe for {row.name}")
+            return
+        if self.app.sim:
+            self.app.toast("simulator: source build disabled")
+            return
+        body = (
+            f"Build {recipe['name']} from source?\n\n"
+            f"Repository: {recipe['repo']}\n"
+            f"Build packages: {', '.join(recipe['deps'])}\n\n"
+            f"{recipe['note']}\n\n"
+            "Runs apt-get update, installs build dependencies, clones the "
+            "repository into a temporary directory, then builds and installs "
+            "with make/cmake. Network access is required."
+        )
+        self.app.require_active(
+            "", body, lambda: self._run_source(row, recipe),
+            confirm_label="Build")
+
+    def _run_source(self, row: toolchain.ToolStatus, recipe: dict) -> None:
+        def work(job):
+            rc = toolchain.run_source_build(job, row.key)
+            self.app.log.event("toolchain", "source-build", tool=row.key,
+                               ok=rc == 0, code=rc, repo=recipe["repo"])
+            job.progress(1.0, "done" if rc == 0 else "failed")
+            return rc
+
+        run_output(self.app, f"Build {recipe['name']}", work,
+                   "System / Toolchain / Source", timeout=1800)
+
     def _detail(self, row: toolchain.ToolStatus) -> None:
         lines = [
             f"# {row.name}",
@@ -152,6 +216,12 @@ class ToolchainScreen(ListScreen):
             lines += ["", "# version output", row.line]
         if row.note:
             lines += ["", "# note", row.note]
+        if row.key in toolchain.SOURCE_RECIPES:
+            recipe = toolchain.SOURCE_RECIPES[row.key]
+            lines += ["", "# source build",
+                      f"repository  {recipe['repo']}",
+                      f"note        {recipe['note']}",
+                      "press b in Toolchain to build from source"]
         self.app.push(TextScreen(self.app, row.name, lines,
                                  "System / Toolchain / Tool"))
 

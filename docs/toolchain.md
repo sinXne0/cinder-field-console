@@ -30,3 +30,25 @@ Grouped as Wireless, Cracking, Network, RF / Sensors and Bluetooth:
 - Both ask for confirmation, set `DEBIAN_FRONTEND=noninteractive`, stream
   output on the Output screen (600 s cap) and never remove packages.
 - The simulator shows sample versions and disables apt actions.
+
+## Self-tests and source builds (0.80)
+
+Select a tool in **System → Toolchain health**:
+
+- **`s` — Self-test**: runs the tool's focused version/behaviour probe and
+  shows the command, exit code, first output line and version. A build below
+  the required minimum fails with guidance to upgrade or build from source.
+- **`b` — Source build**: for supported recipes (`hashcat`, `hcxdumptool`,
+  `hcxpcapngtool`/hcxtools, `rtl_433`, `bettercap`), asks for an explicit
+  active confirmation, then runs `apt-get update`, installs build
+  dependencies, clones the official repository into a temporary directory,
+  builds and installs with make/cmake, streams output to the Output screen and
+  removes the source tree afterwards. Network access is required; in the
+  simulator source builds are disabled.
+- **Source-build helper** in the list shows every supported recipe, repository
+  URL, build packages and steps. Recipe commands are fixed and never accept
+  user-supplied shell fragments.
+
+`toolchain.selftest(key)` and `toolchain.run_source_build(job, key, ...)` are
+host-tested with injected probes/runners; no live source build was run in this
+pass.

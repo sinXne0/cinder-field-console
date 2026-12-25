@@ -78,6 +78,30 @@ class SearchScreen(ListScreen):
         add("Updates", "check, apply or roll back Cinder",
             "code", "ota update rollback version", self._push_updates,
             "Action")
+        add("Cinder Doctor", "self-check: radios, caps, tools, uploads and services",
+            "shield", "doctor health check diagnose self-test caps hardware",
+            lambda: self._push_screen("doctor"), "Action")
+        add("Setup wizard", "guided hardware, Wi-Fi, keys, toolchain and web UI setup",
+            "code", "setup wizard first run configure guide onboarding",
+            lambda: self._push_screen("setup"), "Action")
+        add("Caps / HATs", "cap detection, power rails and guidance",
+            "wifi", "caps hats lora cc1101 nfc gps ir power rails",
+            lambda: self._push_screen("caps"), "Action")
+        add("Mission & Report", "named mission workspace and redacted report ZIP",
+            "logs", "mission report export evidence case timeline zip",
+            lambda: self._push_screen("missionreport"), "Action")
+        add("Jobs centre", "active and recent background jobs with progress and cancel",
+            "power", "jobs centre running background progress cancel ctrl+j",
+            self.app.open_jobs, "Action")
+        add("Encrypted vault", "OpenSSL AES-256 lock for loot files",
+            "shield", "vault encrypt lock aes openssl passphrase loot",
+            lambda: self._push_screen("vault"), "Action")
+        add("Config backups", "export or restore settings without secrets",
+            "logs", "backup restore config settings export import zip",
+            lambda: self._push_screen("backup"), "Action")
+        add("Licenses / SBOM", "components, licenses and notices",
+            "help", "licenses sbom components mit notices mit license",
+            lambda: self._push_screen("licenses"), "Action")
         add("Wardrive files", "select, upload or delete wardrive CSVs",
             "logs", "wardrive files upload delete wigle wdgwars",
             self._push_wardrive_files, "Action")
@@ -178,6 +202,9 @@ class SearchScreen(ListScreen):
         screen = _make_screen(self.app, key)
         if screen is not None:
             self.app.push(screen)
+
+    def _push_screen(self, key: str) -> None:
+        self._open_module(key)
 
     def _push_mission(self) -> None:
         from .mission import MissionControlScreen

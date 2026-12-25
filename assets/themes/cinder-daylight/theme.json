@@ -1,0 +1,101 @@
+{
+  "theme_name": "Cinder Daylight",
+  "author": "Cinder",
+  "theme_version": "1.0.0",
+  "theme_framework_version": "0.1",
+  "status_bars": {
+    "default": "components/status_bars/status_bar.json"
+  },
+  "generic_menus": {
+    "dashboard_path": "components/dashboards/dashboard.json"
+  },
+  "string_templates": {
+    "status_breadcrumb": "components/templates/status_breadcrumb.json",
+    "status_clock": "components/templates/status_clock.json",
+    "status_battery_ok": "components/templates/status_battery_ok.json",
+    "status_battery_low": "components/templates/status_battery_low.json",
+    "status_battery_critical": "components/templates/status_battery_critical.json",
+    "status_rf_on": "components/templates/status_rf_on.json",
+    "status_rf_off": "components/templates/status_rf_off.json",
+    "status_tx_active": "components/templates/status_tx_active.json",
+    "status_tx_idle": "components/templates/status_tx_idle.json",
+    "status_sym_on": "components/templates/status_sym_on.json"
+  },
+  "color_palette": {
+    "black": {
+      "r": 245,
+      "g": 247,
+      "b": 242
+    },
+    "bg": {
+      "r": 238,
+      "g": 242,
+      "b": 234
+    },
+    "panel": {
+      "r": 228,
+      "g": 234,
+      "b": 226
+    },
+    "panel_hi": {
+      "r": 214,
+      "g": 222,
+      "b": 212
+    },
+    "line": {
+      "r": 126,
+      "g": 142,
+      "b": 132
+    },
+    "line_soft": {
+      "r": 190,
+      "g": 200,
+      "b": 190
+    },
+    "text": {
+      "r": 18,
+      "g": 24,
+      "b": 20
+    },
+    "text_dim": {
+      "r": 55,
+      "g": 70,
+      "b": 62
+    },
+    "text_faint": {
+      "r": 92,
+      "g": 108,
+      "b": 98
+    },
+    "accent": {
+      "r": 10,
+      "g": 120,
+      "b": 105
+    },
+    "accent_dim": {
+      "r": 16,
+      "g": 88,
+      "b": 78
+    },
+    "acid": {
+      "r": 70,
+      "g": 125,
+      "b": 20
+    },
+    "amber": {
+      "r": 154,
+      "g": 96,
+      "b": 10
+    },
+    "red": {
+      "r": 170,
+      "g": 40,
+      "b": 30
+    },
+    "blue": {
+      "r": 30,
+      "g": 90,
+      "b": 155
+    }
+  }
+}

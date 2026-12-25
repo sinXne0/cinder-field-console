@@ -36,6 +36,7 @@ CATEGORY_PALETTE_NAMES = {
 MODULES = [
     # Field
     ("mission", "Mission Control", "shield", "GPS + radios + queue", "field"),
+    ("missionreport", "Mission & Report", "logs", "redacted report ZIP", "field"),
     ("wifi", "Wi-Fi", "wifi", "passive scan", "field"),
     ("bluetooth", "Bluetooth", "bt", "recon", "field"),
     ("recon", "Recon", "net", "APs + clients", "field"),
@@ -80,6 +81,10 @@ MODULES = [
     # System
     ("logs", "Logs", "logs", "session", "system"),
     ("loot", "Loot", "logs", "browse + clear", "system"),
+    ("doctor", "Cinder Doctor", "shield", "self-check + fixes", "system"),
+    ("jobs", "Jobs centre", "power", "running + history", "system"),
+    ("vault", "Encrypted vault", "shield", "AES-256 loot", "system"),
+    ("licenses", "Licenses / SBOM", "help", "components + notices", "system"),
     ("toolchain", "Toolchain", "settings", "versions + updates", "system"),
     ("settings", "Settings", "settings", "policy", "system"),
     ("help", "Help", "help", "recovery", "system"),
@@ -510,6 +515,24 @@ class HomeScreen(Screen):
                        fill=theme.LINE_SOFT)
 
     def _module_status(self, key: str, fallback: str) -> str:
+        if key == "missionreport":
+            from ..hardware import mission_report
+            data = mission_report.load(self.app.paths)
+            if data.get("active"):
+                return "ACTIVE · " + (data.get("name") or "mission")[:18]
+            return f"{(data.get('name') or 'no mission')[:18]}"
+        if key == "jobs":
+            active = sum(1 for job in getattr(self.app, "jobs", []) or []
+                         if not job.done)
+            return f"{active} active" if active else "idle"
+        if key == "vault":
+            from ..hardware import vault
+            count = len(vault.entries(self.app.paths))
+            return f"{count} locked" if count else "empty"
+        if key == "doctor":
+            return "self-check"
+        if key == "licenses":
+            return "MIT + notices"
         if key == "help":
             return "recovery"
         if key == "settings":
@@ -726,6 +749,30 @@ def _make_screen(app, key: str):
     if key == "mission":
         from .mission import MissionControlScreen
         return MissionControlScreen(app)
+    if key == "missionreport":
+        from .mission_report import MissionReportScreen
+        return MissionReportScreen(app)
+    if key == "doctor":
+        from .doctor import DoctorScreen
+        return DoctorScreen(app)
+    if key == "setup":
+        from .doctor import SetupWizardScreen
+        return SetupWizardScreen(app)
+    if key == "caps":
+        from .doctor import CapsScreen
+        return CapsScreen(app)
+    if key == "jobs":
+        from .jobs import JobsScreen
+        return JobsScreen(app)
+    if key == "vault":
+        from .vault import VaultScreen
+        return VaultScreen(app)
+    if key == "licenses":
+        from .licenses import screen as licenses_screen
+        return licenses_screen(app)
+    if key == "backup":
+        from .backup import BackupScreen
+        return BackupScreen(app)
     if key == "gps":
         from .gps import GpsScreen
         return GpsScreen(app)

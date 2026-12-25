@@ -26,3 +26,21 @@ The bundle scrubs 64-hex secrets, `password=`/`token=`/`api_key=`/`secret=`
 patterns, `Authorization` values, `Bearer` tokens and URL credentials.
 Credential files (`wardrive/wigle.json`, `wdgwars.json`) are never copied into
 the bundle; only boolean key status is included.
+
+## Crash reports and recovery (0.80)
+
+If the UI loop raises an unexpected exception, the top-level handler in
+`cinder/__main__.py` writes a redacted report to
+`/var/log/cinder/crash/crash-YYYYMMDD-HHMMSS.txt` (directory 0700, file 0600),
+attempts a diagnostics bundle under `loot/diagnostics` and returns exit code 1
+with a short stderr message. The report includes version, platform, the
+redacted exception/traceback and the diagnostics bundle path; tokens,
+passwords, 64-hex secrets, bearer values and URL credentials are scrubbed.
+
+On the next start Cinder records a **Recovered from crash** activity entry
+once per report so the operator can open **System → Cinder Doctor** or
+**Diagnostics bundle**. On an error Output screen (for example a failed job),
+press **d** to generate a diagnostics bundle directly.
+
+Tests cover crash report redaction, diagnostics invocation, next-start
+recovery activity and the top-level `main()` handler.

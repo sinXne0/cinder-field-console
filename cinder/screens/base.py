@@ -295,6 +295,7 @@ class HelpScreen(TextScreen):
             "/            filter the current list",
             "ctrl+k / F2  command palette (not terminal)",
             "ctrl+n / F3  activity / notifications",
+            "ctrl+j       jobs centre (not terminal)",
             "r            refresh a scan",
             "t            Kali Linux terminal",
             "?            this help",

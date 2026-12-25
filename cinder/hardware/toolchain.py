@@ -8,7 +8,11 @@ FT-PSK hashes), and builds confirmed apt install/upgrade commands.
 
 from __future__ import annotations
 
+import os
+import shutil
+import tempfile
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from . import hctools
 from .capability import run, tool
@@ -331,3 +335,231 @@ def lines(rows: list[ToolStatus]) -> list[str]:
 
 def short_status() -> str:
     return "versions + apt"
+
+
+# -- self-test and source-build helpers -------------------------------------
+
+SOURCE_RECIPES: dict[str, dict] = {
+    "hashcat": {
+        "name": "hashcat", "repo": "https://github.com/hashcat/hashcat.git",
+        "deps": ["git", "build-essential", "libssl-dev", "zlib1g-dev",
+                 "opencl-headers", "ocl-icd-opencl-dev"],
+        "build": [["make", "-j2"]],
+        "install": [["make", "install"]],
+        "note": "Builds the latest hashcat (8.x) from the official repository.",
+    },
+    "hcxdumptool": {
+        "name": "hcxdumptool",
+        "repo": "https://github.com/ZerBea/hcxdumptool.git",
+        "deps": ["git", "build-essential", "libcurl4-openssl-dev",
+                 "libssl-dev"],
+        "build": [["make", "-j2"]],
+        "install": [["make", "install"]],
+        "note": "Builds hcxdumptool 8.x; produces WPA*03/WPA*04 frames.",
+    },
+    "hcxpcapngtool": {
+        "name": "hcxtools", "binary": "hcxpcapngtool",
+        "repo": "https://github.com/ZerBea/hcxtools.git",
+        "deps": ["git", "build-essential", "libcurl4-openssl-dev",
+                 "libssl-dev", "zlib1g-dev"],
+        "build": [["make", "-j2"]],
+        "install": [["make", "install"]],
+        "note": "Builds hcxtools (hcxpcapngtool and friends) 8.x.",
+    },
+    "rtl_433": {
+        "name": "rtl_433",
+        "repo": "https://github.com/merbanan/rtl_433.git",
+        "deps": ["git", "cmake", "build-essential", "librtlsdr-dev",
+                 "libusb-1.0-0-dev"],
+        "build": [["cmake", "-B", "build"], ["cmake", "--build", "build", "-j2"]],
+        "install": [["cmake", "--install", "build"]],
+        "note": "Builds rtl_433 from upstream with RTL-SDR support.",
+    },
+    "bettercap": {
+        "name": "bettercap",
+        "repo": "https://github.com/bettercap/bettercap.git",
+        "deps": ["git", "golang-go", "libpcap-dev", "libusb-1.0-0-dev"],
+        "build": [["make", "build"]],
+        "install": [["make", "install"]],
+        "note": "Builds bettercap with Go; needs network for Go modules.",
+    },
+}
+
+
+def selftest(key: str) -> tuple[bool, list[str]]:
+    """Run a focused version/behaviour probe for one selected tool."""
+    spec = SPEC_BY_KEY.get(str(key))
+    if spec is None:
+        return False, [f"# self-test: {key}", "!unknown tool"]
+    path = tool(spec.binary)
+    lines = [
+        f"# self-test: {spec.name}",
+        f"package    {spec.package}",
+        f"binary     {path or 'missing'}",
+        f"purpose    {spec.purpose}",
+        f"minimum    {spec.minimum_text() or 'none'}",
+        "",
+    ]
+    if not path:
+        lines.append(f"! {spec.binary} is not installed")
+        lines.append(f"  install with: apt-get install {spec.package}")
+        return False, lines
+    if not spec.version_argv:
+        lines.append("+ binary present (no version probe defined)")
+        return True, lines
+    argv = [spec.binary, *spec.version_argv]
+    rc, out, err = run(argv, timeout=8)
+    text = ((out or "") + "\n" + (err or "")).strip()
+    first = next((row.strip() for row in text.splitlines() if row.strip()), "")
+    version = hctools.parse_version(text) if text else None
+    version_text = hctools.version_text(version, "") if version else ""
+    lines += [
+        f"command    {' '.join(argv)}",
+        f"exit       {rc}",
+        f"output     {first[:120] or '(no output)'}",
+        f"version    {version_text or 'not reported'}",
+    ]
+    if spec.minimum and version is not None and not hctools.version_at_least(
+            version, spec.minimum):
+        lines += ["", (f"! version {version_text} is below the required "
+                       f"{spec.minimum_text()}+"),
+                  "  build from source (press b) or upgrade via apt."]
+        return False, lines
+    if not text and rc != 0:
+        lines += ["", f"! probe exited {rc} without output"]
+        return False, lines
+    if rc != 0:
+        lines += ["", f"! probe exited {rc} (output captured above)"]
+        return False, lines
+    lines += ["", "+ self-test passed"]
+    return True, lines
+
+
+def source_recipes_lines() -> list[str]:
+    lines = [
+        "# Source-build helper",
+        "Some tools need a newer release than the",
+        "distro package (hashcat 8, hcxtools 8,",
+        "rtl_433). Cinder can clone the official",
+        "repository and build it as a confirmed",
+        "active action.",
+        "",
+        "Select a tool in Toolchain and press b,",
+        "or pick one of the supported builds:",
+        "",
+    ]
+    for key, recipe in SOURCE_RECIPES.items():
+        lines.append(f"- {recipe['name']} ({key})")
+        lines.append(f"  {recipe['repo']}")
+        lines.append(f"  {recipe['note']}")
+    lines += [
+        "",
+        "Builds run as the Cinder service user and",
+        "stream on the Output screen. apt-get",
+        "installs build dependencies first; the",
+        "source tree is removed after install.",
+        "Network access is required and each",
+        "build asks for confirmation.",
+    ]
+    return lines
+
+
+def source_recipe_lines(key: str) -> list[str]:
+    recipe = SOURCE_RECIPES.get(str(key))
+    if recipe is None:
+        return [f"# Source build: {key}", "", "No source recipe for this tool."]
+    lines = [
+        f"# Source build: {key}",
+        f"repository  {recipe['repo']}",
+        f"packages    {' '.join(recipe['deps'])}",
+        f"note        {recipe['note']}",
+        "",
+        "# steps",
+        "apt-get update",
+        f"apt-get install -y --no-install-recommends {' '.join(recipe['deps'])}",
+        f"git clone --depth 1 {recipe['repo']} <tmp>/{recipe['name']}",
+    ]
+    for argv in recipe["build"] + recipe["install"]:
+        lines.append(" ".join(argv))
+    lines += ["", "Select the tool in Toolchain and press b to run."]
+    return lines
+
+
+def _stream_step(job, argv: list[str], cwd) -> int:
+    from ..jobs import stream_command
+    env = dict(os.environ)
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    return stream_command(job, argv, timeout=1800, env=env,
+                          cwd=str(cwd) if cwd else None)
+
+
+def run_source_build(job, key: str, work_dir: str | Path | None = None,
+                     runner=None) -> int:
+    """Clone and build a supported tool from its official repository."""
+    recipe = SOURCE_RECIPES.get(str(key))
+    if recipe is None:
+        job.log(f"! no source recipe for {key}")
+        job.progress(1.0, "unsupported")
+        return 2
+    runner = runner or _stream_step
+    if tool("git") is None:
+        job.log("! git is not installed")
+        job.progress(1.0, "failed")
+        return 127
+    created = work_dir is None
+    root = Path(work_dir) if work_dir is not None else Path(
+        tempfile.mkdtemp(prefix="cinder-src-"))
+    root.mkdir(parents=True, exist_ok=True)
+    dest = root / recipe["name"]
+    rc = 0
+    try:
+        job.log(f"# source build: {key} ({recipe['repo']})")
+        job.progress(0.05, "dependencies")
+        if tool("apt-get") is not None:
+            rc = runner(job, ["apt-get", "update"], None)
+            if rc != 0:
+                job.log("! apt-get update failed")
+                job.progress(1.0, "failed")
+                return rc
+            rc = runner(job, ["apt-get", "install", "-y",
+                              "--no-install-recommends", *recipe["deps"]],
+                        None)
+            if rc != 0:
+                job.log("! build dependencies failed to install")
+                job.progress(1.0, "failed")
+                return rc
+        else:
+            job.log("! apt-get missing; relying on already-installed deps")
+        job.progress(0.25, "cloning")
+        clone_argv = ["git", "clone", "--depth", "1", recipe["repo"],
+                      str(dest)]
+        rc = runner(job, clone_argv, root)
+        if rc != 0:
+            job.log("! git clone failed")
+            job.progress(1.0, "failed")
+            return rc
+        total = len(recipe["build"]) + len(recipe["install"])
+        done = 0
+        for argv in recipe["build"]:
+            job.progress(0.3 + 0.5 * done / max(1, total),
+                         "building " + argv[0])
+            rc = runner(job, list(argv), dest)
+            done += 1
+            if rc != 0:
+                job.log(f"! build failed: {' '.join(argv)}")
+                job.progress(1.0, "failed")
+                return rc
+        for argv in recipe["install"]:
+            job.progress(0.8, "installing")
+            rc = runner(job, list(argv), dest)
+            done += 1
+            if rc != 0:
+                job.log(f"! install failed: {' '.join(argv)}")
+                job.progress(1.0, "failed")
+                return rc
+        job.log(f"+ source build complete: {recipe.get('binary', key)}")
+        job.progress(1.0, "done")
+        return 0
+    finally:
+        if created:
+            shutil.rmtree(root, ignore_errors=True)

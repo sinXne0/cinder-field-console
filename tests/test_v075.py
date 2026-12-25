@@ -19,6 +19,7 @@ from cinder.screens.home import HomeScreen
 from cinder.screens.system_screen import SystemScreen
 from cinder.screens.wardrive_files import WardriveFilesScreen
 from cinder.screens.wardrive_tools import WardriveToolsScreen
+from cinder.version import __version__
 from cinder.webui import VirtualWebUI, _dashboard_html
 
 
@@ -376,7 +377,7 @@ def test_diagnostics_bundle_redacts_secrets_and_collects_state(tmp_path):
                 archive.read(name).decode("utf-8", "replace")
                 for name in names)
             manifest = json.loads(archive.read("manifest.json"))
-            assert manifest["version"] == "0.75.0"
+            assert manifest["version"] == __version__
             uploads = json.loads(archive.read("uploads.json"))
             assert uploads["keys"]["wigle_set"] is True
             assert uploads["keys"]["wdgwars_set"] is True

@@ -1,5 +1,13 @@
 # Compatibility and hardware status
 
+This document describes **CINDER 0.80.0**. New in 0.80.0: workspace profiles,
+Mission & Report, Jobs centre, Doctor/Setup/Caps, config backups, encrypted
+loot vault, Licenses/SBOM, Payload Hub 2.0 preflight/uninstall/changelog, OTA
+channels/release notes/apply-on-charge, Toolchain self-tests/source builds,
+web settings/SSE/PWA/backups, Cinder Daylight theme, crash reports and
+`tools/check-release.py`. All new paths are host-tested; physical-device
+sessions for the new screens were not re-run in this pass.
+
 Status words used everywhere in CINDER:
 
 | Status | Meaning |
@@ -89,7 +97,19 @@ hardware evidence behind each **VERIFIED** row is in
 | RTC | `/sys/class/rtc/rtc0` | VERIFIED | `rtc-ds1307 1-0032` returned a valid date/time |
 | Loot browser | local `/var/lib/cinder/loot` + preview/delete | READY | Host-tested: scoped listing/summary, text and bounded hex preview, outside-path/symlink refusal, guarded delete and the System entry. Loot is local only; the web UI can export a ZIP |
 | Logs | local filesystem | VERIFIED | Session files written under `/var/log/cinder` on the device |
-| Settings | JSON file | READY | Atomic write |
+| Settings | JSON file | READY | Atomic write; 0.80 adds workspace profile, OTA channel and opt-in apply-on-charge settings, plus web GET/POST `/api/settings` |
+| Workspace profiles / Field Flow | Settings presets + Mission & Report + Jobs centre | READY | Host-tested: Field/Lab/Passive/Travel presets with persisted `workspace_profile`, named mission start/stop/notes, redacted Markdown/HTML/manifest/timeline/loot-index report ZIP under `loot/reports`, Jobs centre (`Ctrl+J`) active/recent/cancel/detail. No physical-device pass |
+| Cinder Doctor / Setup wizard / Caps | capability probes, health snapshot, toolchain, upload state | READY | Host-tested: grouped checks with status/action, summary, text report, diagnostics action, guided Setup wizard, cap/radio/power rail view. Simulator reports degraded/unverified hardware rows by design |
+| Config backups | ZIP manifest + settings.json + baselines/themes/mission/ledger | READY | Host-tested: export excludes password hash/API keys by default, optional secret export is explicit, import validates manifest/paths/size and restores settings/scope/baselines/themes/mission; web export/import + on-device Backup screen |
+| Encrypted vault | OpenSSL AES-256-CBC + PBKDF2 (200k, SHA-256) | READY | Host-tested: lock removes original loot file, wrong passphrase/corrupt file fails cleanly, unlock restores loot path; passphrase never stored; requires `openssl` CLI |
+| Licenses / SBOM | bundled component inventory + notices | READY | Host-tested screen listing app, PAGERCTL, Bumble, Pillow, Pwnagotchi and upstream components with license/author notes |
+| Cinder Daylight theme + UI components | Pager theme palette + `cinder/ui/components.py` | READY | Host-tested: built-in theme discovery/load/palette, Home render with daylight, badge/meter/key-value/section pixel checks, performance draw budgets |
+| Payload Hub 2.0 | signed catalog + hub-meta + grants + preflight | READY | Host-tested: installed/update version display, requirements preflight (tools/payloads), changelog view, install confirmation with scopes/notes, uninstall removes payload dir and revokes scope grant |
+| OTA 0.80 | signed feed channel manifests + auto-apply worker | READY | Host-tested: stable/beta manifest selection, release notes view, apply-on-charge disabled/charging/up-to-date/staged/failure-rollback, state file, rate limit, backup version detail, rollback UX |
+| Toolchain self-test / source build | version probes + confirmed apt/git/make/cmake runner | READY | Host-tested with injected tool/run/runner: selftest pass/outdated/missing, recipe text, ordered source-build steps and cleanup; no real network/source build run in this pass |
+| Web UI 0.80 | HTTP + SSE + PWA + config/diagnostics export | READY | Host-tested: manifest/service worker public routes, authenticated settings GET/POST validation, backup export/import, diagnostics ZIP download, events payload + 401 gate, HTML controls. Live browser/device pass not re-run |
+| Crash recovery | top-level handler + local report + diagnostics | READY | Host-tested: redacted crash report 0600, diagnostics bundle attempt, next-start recovery activity once, error Output screen `d` diagnostics action, `main()` catches top-level exceptions and returns 1 |
+| Release metadata check | `tools/check-release.py` | READY | Host-tested: version consistency across version.py/pyproject/CHANGELOG/README/compatibility, build date, performance budgets doc and bundled Hub public key |
 | System actions | `systemctl reboot/poweroff` | UNVERIFIED | Confirmed before acting; not triggered in the hardware run |
 
 ## Application compatibility

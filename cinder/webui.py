@@ -506,6 +506,63 @@ class WebHandler(BaseHTTPRequestHandler):
             # The shell is public. Frames, status and keys need a session, so
             # a bare LAN URL shows the Cardputer with a password prompt.
             return self._send(200, _dashboard_html(ui))
+        if path in ("/manifest.webmanifest", "/manifest.json"):
+            body = {
+                "name": "CINDER Field Console", "short_name": "CINDER",
+                "start_url": "/", "display": "standalone",
+                "background_color": "#0d0f12", "theme_color": "#36c9b2",
+                "icons": [{"src": "/device-shell.png", "sizes": "320x170",
+                           "type": "image/png"}],
+            }
+            return self._send(200, json.dumps(body) + "\n",
+                              "application/manifest+json")
+        if path == "/sw.js":
+            sw = (
+                "const C='cinder-shell-v1';"
+                "self.addEventListener('install',e=>{"
+                "e.waitUntil(caches.open(C).then(c=>c.add('/')));});"
+                "self.addEventListener('fetch',e=>{"
+                "if(e.request.method!=='GET')return;"
+                "e.respondWith(fetch(e.request).catch(()=>caches.match(e.request)"
+                ".then(r=>r||caches.match('/'))));});"
+            )
+            return self._send(200, sw, "application/javascript")
+        if path == "/api/events":
+            if not self._allowed():
+                return self._json(401, {"ok": False, "error": "unauthorized"})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            try:
+                for _ in range(12):
+                    payload = json.dumps(ui.events_payload())
+                    self.wfile.write(
+                        f"event: status\ndata: {payload}\n\n".encode())
+                    self.wfile.flush()
+                    time.sleep(0.8)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            self.close_connection = True
+            return
+        if path == "/api/backup/export":
+            if not self._allowed():
+                return self._json(401, {"ok": False, "error": "unauthorized"})
+            data, name = ui.export_backup_zip()
+            if data is None:
+                return self._json(500, {"ok": False, "error": name})
+            return self._send(200, data, "application/zip",
+                              {"Content-Disposition":
+                               'attachment; filename="cinder-config.zip"'})
+        if path == "/api/diagnostics/export":
+            if not self._allowed():
+                return self._json(401, {"ok": False, "error": "unauthorized"})
+            data, name = ui.diagnostics_zip()
+            if data is None:
+                return self._json(500, {"ok": False, "error": name})
+            return self._send(200, data, "application/zip",
+                              {"Content-Disposition":
+                               f'attachment; filename="{name}"'})
         if path == "/terminal":
             if not self._allowed():
                 return self._send(302, b"", "text/plain; charset=utf-8",
@@ -533,6 +590,8 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(200, ui.mission_status())
         if path == "/api/upload-queue":
             return self._json(200, ui.upload_queue_status())
+        if path == "/api/settings":
+            return self._json(200, ui.settings_status())
         return self._send(404, "not found\n", "text/plain; charset=utf-8")
 
     def do_POST(self):  # noqa: N802
@@ -568,6 +627,31 @@ class WebHandler(BaseHTTPRequestHandler):
         if not self._allowed():
             self._discard(length)
             return self._json(401, {"ok": False, "error": "unauthorized"})
+        if path == "/api/settings":
+            if length <= 0 or length > MAX_BODY:
+                self.close_connection = True
+                return self._json(400, {"ok": False, "error": "bad body"})
+            try:
+                payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                if not isinstance(payload, dict):
+                    raise ValueError("body must be an object")
+            except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                return self._json(400, {"ok": False, "error": str(exc)})
+            ok, message = self.server.ui.save_web_settings(payload)
+            return self._json(200 if ok else 400,
+                              {"ok": ok, "message": message})
+        if path == "/api/backup/import":
+            if "application/octet-stream" not in content_type.lower():
+                self._discard(length)
+                return self._json(415, {"ok": False,
+                                        "error": "octet-stream required"})
+            if length <= 0 or length > 32 * 1024 * 1024:
+                self.close_connection = True
+                return self._json(400, {"ok": False, "error": "bad backup size"})
+            data = self.rfile.read(length)
+            ok, message = self.server.ui.import_backup_bytes(data)
+            return self._json(200 if ok else 400,
+                              {"ok": ok, "message": message})
         if path == "/api/subghz/upload":
             return self._upload_subghz(length)
         if path == "/api/loot/clear":
@@ -1438,6 +1522,111 @@ class VirtualWebUI:
             return wardrive.validate_wdgwars_key(self.paths)
         return wardrive.test_keys(self.paths)
 
+    def settings_status(self) -> dict:
+        from .config import load_settings
+        s = load_settings(self.paths)
+        return {
+            "ok": True,
+            "privacy_blur": bool(s.privacy_blur),
+            "privacy_hostnames": bool(s.privacy_hostnames),
+            "reduced_motion": bool(s.reduced_motion),
+            "show_clock": bool(s.show_clock),
+            "wardrive_auto_upload": bool(s.wardrive_auto_upload),
+            "wardrive_retention_days": int(s.wardrive_retention_days),
+            "wardrive_storage_cap_mb": int(s.wardrive_storage_cap_mb),
+            "wardrive_monitor": bool(s.wardrive_monitor),
+            "wardrive_wait_fix": bool(s.wardrive_wait_fix),
+            "workspace_profile": str(getattr(s, "workspace_profile", "field")),
+        }
+
+    def save_web_settings(self, payload: dict) -> tuple[bool, str]:
+        from .config import load_settings, save_settings
+        if not isinstance(payload, dict):
+            return False, "body must be an object"
+        s = load_settings(self.paths)
+        bool_keys = ("privacy_blur", "privacy_hostnames", "reduced_motion",
+                     "show_clock", "wardrive_auto_upload",
+                     "wardrive_monitor", "wardrive_wait_fix")
+        int_keys = {"wardrive_retention_days": (0, 3650),
+                    "wardrive_storage_cap_mb": (0, 1048576)}
+        changed = 0
+        for key in bool_keys:
+            if key in payload:
+                setattr(s, key, bool(payload.get(key)))
+                changed += 1
+        for key, (low, high) in int_keys.items():
+            if key in payload:
+                try:
+                    value = int(payload.get(key))
+                except (TypeError, ValueError):
+                    return False, f"{key} must be a number"
+                setattr(s, key, max(low, min(high, value)))
+                changed += 1
+        if "workspace_profile" in payload:
+            from .profiles import apply as apply_profile
+            profile, _desc = apply_profile(s, str(payload.get("workspace_profile")))
+            changed += 1
+            message = f"saved {changed} setting(s) · profile {profile}"
+        else:
+            message = f"saved {changed} setting(s)"
+        save_settings(self.paths, s)
+        try:
+            self.app.settings = s
+            self.app.apply_privacy()
+        except Exception:  # noqa: BLE001
+            pass
+        return True, message
+
+    def export_backup_zip(self) -> tuple[bytes | None, str]:
+        from .hardware import backup
+        try:
+            path, count = backup.export_backup(self.paths)
+            return path.read_bytes(), f"config backup ({count} items)"
+        except Exception as exc:  # noqa: BLE001
+            return None, str(exc)
+
+    def import_backup_bytes(self, data: bytes) -> tuple[bool, str]:
+        from .hardware import backup
+        temp_dir = Path(self.paths.cache) / "import"
+        try:
+            temp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            target = temp_dir / "backup-upload.zip"
+            target.write_bytes(data)
+            ok, message = backup.import_backup(self.paths, target, app=self.app)
+            try:
+                target.unlink()
+            except OSError:
+                pass
+            return ok, message
+        except Exception as exc:  # noqa: BLE001
+            return False, str(exc)
+
+    def diagnostics_zip(self) -> tuple[bytes | None, str]:
+        from .hardware import diagnostics
+        try:
+            target = diagnostics.collect(self.paths, app=self.app, log=self.app.log)
+            return target.read_bytes(), target.name
+        except Exception as exc:  # noqa: BLE001
+            return None, str(exc)
+
+    def events_payload(self) -> dict:
+        try:
+            status = self.status()
+        except Exception:
+            status = {}
+        try:
+            nr = self.nightrider_status()
+        except Exception:
+            nr = {}
+        return {"status": status, "nightrider": nr,
+                "upload": nr.get("upload", {}),
+                "files": nr.get("files", []),
+                "activity": [
+                    {"title": item.title, "detail": item.detail,
+                     "severity": item.severity, "ts": item.ts}
+                    for item in self.app.activity.recent(12)
+                ]}
+
     def stop(self) -> None:
         self.running = False
         if self._mission_gps is not None:
@@ -1739,7 +1928,7 @@ _HTML = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>Cinder // Virtual Cardputer</title>
+<title>Cinder // Virtual Cardputer</title>\n<link rel="manifest" href="/manifest.webmanifest">
 <style>
 :root{
   --bg:#07090a;--panel:#101518;--panel-2:#0b1012;--line:#26333a;
@@ -2082,6 +2271,30 @@ main{
       <div id="nrFiles"></div>
       <p class="note" id="nrResult"></p>
       <p class="note" id="nrLink"></p>
+    </section>
+    <section class="panel">
+      <h2>Web settings &amp; backups</h2>
+      <div class="row">
+        <label class="note"><input type="checkbox" id="wsAutoUpload"> Auto-upload wardrives (Wi-Fi + charger)</label>
+      </div>
+      <div class="row">
+        <label class="note">Retention days <input id="wsRetention" type="number" min="0" max="3650" style="width:70px"></label>
+        <label class="note">Storage cap MiB <input id="wsCap" type="number" min="0" max="1048576" style="width:90px"></label>
+      </div>
+      <div class="row">
+        <label class="note"><input type="checkbox" id="wsPrivacy"> Filming privacy blur</label>
+        <label class="note"><input type="checkbox" id="wsHostnames"> Mask hostnames</label>
+        <label class="note"><input type="checkbox" id="wsMotion"> Reduced motion</label>
+        <label class="note"><input type="checkbox" id="wsClock"> Clock</label>
+      </div>
+      <div class="row">
+        <button class="act" id="wsSave" type="button">SAVE SETTINGS</button>
+        <a class="act" href="/api/backup/export">EXPORT CONFIG</a>
+        <label class="act" style="cursor:pointer">IMPORT CONFIG
+          <input id="wsImport" type="file" accept=".zip" style="display:none"></label>
+        <a class="act" href="/api/diagnostics/export">DIAGNOSTICS ZIP</a>
+      </div>
+      <p class="note" id="wsResult"></p>
     </section>
     <section class="panel">
       <h2>Sub-GHz import</h2>
@@ -3002,6 +3215,85 @@ if (document.getElementById('nrTestWdg')) {
     'click', () => nrTestKey('wdgwars'));
 }
 
+const wsAuto = document.getElementById('wsAutoUpload');
+const wsRetention = document.getElementById('wsRetention');
+const wsCap = document.getElementById('wsCap');
+const wsPrivacy = document.getElementById('wsPrivacy');
+const wsHostnames = document.getElementById('wsHostnames');
+const wsMotion = document.getElementById('wsMotion');
+const wsClock = document.getElementById('wsClock');
+const wsResult = document.getElementById('wsResult');
+
+async function loadWebSettings(){
+  try {
+    const response = await fetch('/api/settings', {cache:'no-store',
+      credentials:'same-origin'});
+    if (!response.ok) return;
+    const s = await response.json();
+    if (wsAuto) wsAuto.checked = !!s.wardrive_auto_upload;
+    if (wsRetention) wsRetention.value = Number(s.wardrive_retention_days || 0);
+    if (wsCap) wsCap.value = Number(s.wardrive_storage_cap_mb || 0);
+    if (wsPrivacy) wsPrivacy.checked = !!s.privacy_blur;
+    if (wsHostnames) wsHostnames.checked = !!s.privacy_hostnames;
+    if (wsMotion) wsMotion.checked = !!s.reduced_motion;
+    if (wsClock) wsClock.checked = !!s.show_clock;
+  } catch (_) {}
+}
+
+async function saveWebSettings(){
+  if (!wsResult) return;
+  const payload = {
+    wardrive_auto_upload: wsAuto ? wsAuto.checked : false,
+    wardrive_retention_days: wsRetention ? Number(wsRetention.value || 0) : 0,
+    wardrive_storage_cap_mb: wsCap ? Number(wsCap.value || 0) : 0,
+    privacy_blur: wsPrivacy ? wsPrivacy.checked : false,
+    privacy_hostnames: wsHostnames ? wsHostnames.checked : true,
+    reduced_motion: wsMotion ? wsMotion.checked : false,
+    show_clock: wsClock ? wsClock.checked : true
+  };
+  try {
+    const response = await post('/api/settings', payload);
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      wsResult.textContent = data.error || data.message || 'save failed';
+      flash(wsResult.textContent, true); return;
+    }
+    wsResult.textContent = data.message || 'settings saved';
+    flash(wsResult.textContent);
+    nrRefresh();
+  } catch (_) { flash('link down', true); }
+}
+if (document.getElementById('wsSave')) {
+  document.getElementById('wsSave').addEventListener('click', saveWebSettings);
+}
+const wsImport = document.getElementById('wsImport');
+if (wsImport) {
+  wsImport.addEventListener('change', async () => {
+    const file = wsImport.files && wsImport.files[0];
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const response = await fetch('/api/backup/import', {method:'POST',
+        credentials:'same-origin', headers:{'Content-Type':'application/octet-stream'},
+        body: buf});
+      const data = await response.json().catch(() => ({}));
+      if (wsResult) wsResult.textContent = data.message || data.error || 'import done';
+      flash(data.message || data.error || 'import done', !response.ok);
+      loadWebSettings(); nrRefresh();
+    } catch (_) { flash('link down', true); }
+    wsImport.value = '';
+  });
+}
+if (window.EventSource) {
+  try {
+    const events = new EventSource('/api/events');
+    events.addEventListener('status', () => { nrRefresh(); mcRefresh(); });
+  } catch (_) {}
+}
+if (navigator.serviceWorker) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
 const mcSummary = document.getElementById('mcSummary');
 const mcGps = document.getElementById('mcGps');
 const mcAdapters = document.getElementById('mcAdapters');

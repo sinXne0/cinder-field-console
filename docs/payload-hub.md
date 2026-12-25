@@ -155,6 +155,29 @@ openssl rsa -in ~/.config/cinder/hub-signing-key.pem \
 
 Commit only the public key. Never commit, log or paste the private key.
 
+## Hub 2.0: preflight, changelog and uninstall (0.80)
+
+The Hub list shows the installed version next to the offered version (for
+example `v1.0.0 → v1.2.0 · update available`) and preserves the existing states
+(new/update/older/installed). Each payload detail screen now includes:
+
+- **Requirements** — `requires` entries from the signed catalog are checked
+  before install. Bare names are treated as system tools (`tool` lookup) or
+  payload IDs when already installed; `tool:name` and `payload:id` prefixes
+  are also accepted. Missing requirements block installation with a clear
+  dialog instead of failing partway through a download.
+- **Changelog** — optional `changelog` / `release_notes` from the signed
+  catalog entry, with a clear fallback when the publisher supplied none.
+- **Install review** — the confirmation shows risk, scopes, file count,
+  requirement status and the first lines of the changelog before anything is
+  fetched.
+- **Uninstall** — removes a Hub-installed payload directory and revokes its
+  stored scope grant in `hub-grants.json`; local (non-Hub) payloads cannot be
+  removed through this action.
+
+`hub.uninstall()` rejects unsafe IDs/paths and refuses directories without a
+`hub-meta.json` marker; uninstall leaves payload data untouched.
+
 ## Safety
 
 Hub installs are still payload installs: the normal risk labels, dry-run and

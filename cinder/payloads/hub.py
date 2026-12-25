@@ -168,6 +168,14 @@ def validate_entry(entry: dict) -> list[str]:
     problems = []
     if not ID_RE.match(str(entry.get("id", ""))):
         problems.append("entry id is invalid")
+    requires = entry.get("requires")
+    if requires is not None and (
+            not isinstance(requires, list)
+            or any(not isinstance(value, str) for value in requires)):
+        problems.append("entry requires must be a list of strings")
+    changelog = entry.get("changelog")
+    if changelog is not None and not isinstance(changelog, (str, list)):
+        problems.append("entry changelog must be text or a list")
     for key in ("name", "version"):
         if not isinstance(entry.get(key), str) or not entry.get(key):
             problems.append(f"entry {key} is required")
@@ -313,6 +321,79 @@ def state_for(entry: dict, metas: dict[str, dict]) -> str:
     return "update" if _version_tuple(offered) > _version_tuple(current) else "older"
 
 
+def uninstall(paths, entry_id: str) -> tuple[bool, str]:
+    """Remove a Hub-installed payload and revoke its stored scope grant."""
+    eid = str(entry_id or "")
+    if not ID_RE.match(eid):
+        return False, "invalid payload id"
+    root = Path(paths.payloads_user)
+    dest = (root / eid).resolve()
+    try:
+        if dest.parent != root.resolve():
+            return False, "unsafe payload path"
+    except OSError:
+        return False, "unsafe payload path"
+    if not dest.is_dir():
+        return False, f"{eid} is not installed"
+    try:
+        meta = json.loads((dest / META_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        meta = {}
+    if not isinstance(meta, dict) or not meta.get("hub"):
+        return False, "not a Hub-installed payload"
+    try:
+        shutil.rmtree(dest)
+    except OSError as exc:
+        return False, f"uninstall failed: {exc}"
+    try:
+        from .store import revoke_grant
+        revoke_grant(paths, eid)
+    except Exception:  # noqa: BLE001 - removal already succeeded
+        pass
+    return True, f"uninstalled {eid}"
+
+
+def preflight(paths, entry: dict) -> dict:
+    """Check declared requirements before downloading a Hub payload."""
+    from ..hardware.capability import tool
+
+    rows: list[dict] = []
+    installed_rows = installed(paths)
+    builtin = Path(paths.payloads_builtin)
+    user = Path(paths.payloads_user)
+    for raw in entry.get("requires") or []:
+        text = str(raw or "").strip()
+        if not text:
+            continue
+        kind = "tool"
+        name = text
+        if text.startswith("payload:"):
+            kind, name = "payload", text.split(":", 1)[1].strip()
+        elif text.startswith("tool:"):
+            kind, name = "tool", text.split(":", 1)[1].strip()
+        elif (text in installed_rows or (builtin / text).is_dir()
+              or (user / text).is_dir()):
+            kind = "payload"
+        if kind == "payload":
+            ok = ((user / name).is_dir() or (builtin / name).is_dir())
+            detail = "installed payload" if ok else "install payload " + name
+        else:
+            path = tool(name)
+            ok = path is not None
+            detail = path or "missing tool " + name
+        rows.append({"kind": kind, "name": name, "ok": bool(ok),
+                     "detail": detail})
+    missing = [row["name"] for row in rows if not row["ok"]]
+    return {"ok": not missing, "requirements": rows, "missing": missing}
+
+
+def changelog_lines(entry: dict) -> list[str]:
+    raw = entry.get("changelog") or entry.get("release_notes") or ""
+    if isinstance(raw, list):
+        return [str(line) for line in raw]
+    return str(raw).splitlines()
+
+
 def _stage(paths) -> Path:
     root = Path(paths.data) / ".hub-staging"
     root.mkdir(parents=True, exist_ok=True)
@@ -362,6 +443,11 @@ def install(paths, entry: dict, digest: str, fetch=None, job=None) -> tuple[bool
     problems = validate_entry(entry)
     if problems:
         return False, "; ".join(problems)
+    requirements = preflight(paths, entry)
+    if not requirements["ok"]:
+        message = "missing requirements: " + ", ".join(requirements["missing"])
+        _log(job, "!" + message)
+        return False, message
     reader = fetch or fetch_bytes
     stage = _stage(paths)
     entry_id = str(entry["id"])

@@ -30,6 +30,17 @@ updates run while Cinder is idle.
 
 ![CINDER dashboard with static ember background](docs/screenshots/34-home-static.png)
 
+> **Current release: 0.80.0** — the field-flow, doctor/setup, web-parity,
+> design-system, ecosystem and reliability polish release. Highlights:
+> workspace profiles, **Mission & Report** with redacted evidence ZIPs, a global
+> **Jobs centre** (`Ctrl+J`), **Cinder Doctor / Setup wizard / Caps / Config
+> backups / Encrypted vault / Licenses & SBOM**, web settings/SSE/PWA/backup
+> APIs, the **Cinder Daylight** theme and UI component kit, **Payload Hub 2.0**
+> (preflight, changelog, uninstall), OTA release channels/release notes/
+> opt-in apply-on-charge/rollback version details, Toolchain self-tests and
+> source-build helper, crash reports with recovery notices, and
+> `tools/check-release.py`. See [CHANGELOG.md](CHANGELOG.md).
+
 ## What it is
 
 - A 320×170 framebuffer UI written in Python. No X, no Wayland, no desktop.
@@ -153,6 +164,47 @@ updates run while Cinder is idle.
   read values, write hex payloads, subscribe to notifications and save local
   profiles under `loot/gatt`. Writes and subscriptions are confirmed and
   `bluetoothd` is restored on disconnect. See [docs/gatt.md](docs/gatt.md).
+- **Field Flow 0.80**: **Settings → Workspace profile** switches between
+  Field, Lab, Passive and Travel presets (privacy, monitor wardrive, auto-upload
+  and motion). **Mission & Report** (Field) starts a named mission/case, keeps
+  timestamped redacted notes and exports a report ZIP (Markdown, HTML, manifest,
+  timeline and hashed loot index) under `loot/reports`. **Jobs centre**
+  (`Ctrl+J`, or System) lists active/recent jobs with progress, cancel and
+  output. See [docs/workflows.md](docs/workflows.md).
+- **Cinder Doctor / Setup / Caps 0.80**: consolidated self-checks across
+  display/input, storage/thermal/battery, radios, toolchain, upload queue,
+  API keys, web UI, OTA health and recent errors, each with an action. The
+  **Setup wizard** walks hardware, Wi-Fi, GPS, keys, toolchain, theme, web UI
+  and diagnostics. **Caps / HATs** shows cap/radio detection and power rails.
+  **Config backups** export/restore settings, scope, baselines, themes and
+  mission metadata without secrets (restore validates ZIP paths and size).
+  **Encrypted vault** locks loot files with OpenSSL AES-256-CBC + PBKDF2.
+  **Licenses / SBOM** lists components and notices.
+- **Payload Hub 2.0**: installed/update version badges, changelog and
+  requirements views, preflight checks that block installs with missing tools
+  or payloads, install confirmation showing scopes/requirements/notes, and
+  uninstall with scope-grant revocation.
+- **OTA 0.80**: stable/beta channel selection (`version.json` /
+  `version-beta.json`), release-notes view from the signed manifest, explicit
+  opt-in **Apply on charger** (rate-limited, verified, auto-rollback on failed
+  verification), rollback showing the backup version, and
+  `tools/check-release.py` for release metadata validation.
+- **Toolchain 0.80**: per-tool self-tests (`s`) and a confirmed source-build
+  helper (`b`, plus Source-build helper screen) for hashcat, hcxdumptool,
+  hcxtools, rtl_433 and bettercap.
+- **Web parity 0.80**: web UI settings panel (`GET/POST /api/settings`),
+  server-sent status events (`/api/events`), installable PWA manifest and
+  service worker, config backup export/import and diagnostics ZIP exports,
+  plus the existing full mirror/keypad/file manager. See
+  [docs/webui.md](docs/webui.md).
+- **Design system 0.80**: shared badge/meter/key-value/section primitives in
+  `cinder/ui/components.py` and the built-in **Cinder Daylight** theme. See
+  [docs/themes.md](docs/themes.md) and [docs/performance.md](docs/performance.md)
+  for the performance budgets.
+- **Crash recovery 0.80**: the top-level handler writes a redacted
+  `logs/crash/crash-*.txt` report, attempts a diagnostics bundle, records a
+  recovery notice for the next start, and error Output screens offer `d` to
+  generate diagnostics. See [docs/diagnostics.md](docs/diagnostics.md).
 - **Auto-upload / retention** (Settings): optionally queue finished recordings
   on stop and upload when on Wi-Fi + charger; delete uploaded CSVs older than
   N days or keep total CSV storage under a MiB cap.

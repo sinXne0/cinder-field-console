@@ -105,7 +105,7 @@ def _entry(directory: Path, base: str) -> dict | None:
             "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
         })
-    return {
+    entry = {
         "id": payload_id,
         "name": str(manifest.get("name", payload_id)),
         "version": str(manifest.get("version", "0.0.0")),
@@ -120,6 +120,10 @@ def _entry(directory: Path, base: str) -> dict | None:
         "scopes": _scopes(manifest, source),
         "files": files,
     }
+    changelog = manifest.get("changelog")
+    if isinstance(changelog, (str, list)):
+        entry["changelog"] = changelog
+    return entry
 
 
 def build(base: str) -> dict:

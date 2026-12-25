@@ -1,0 +1,72 @@
+{
+  "screen_name": "dashboard",
+  "status_bar": "default",
+  "background": {
+    "layers": [
+      {
+        "rect": [
+          0,
+          0,
+          320,
+          170
+        ],
+        "fill_palette": "bg"
+      },
+      {
+        "line": [
+          7,
+          35,
+          313,
+          35
+        ],
+        "fill_palette": "line_soft"
+      }
+    ]
+  },
+  "home": {
+    "header": {
+      "category": {
+        "x": 7,
+        "y": 23,
+        "size": "small",
+        "bold": true,
+        "anchor": "la"
+      },
+      "index": {
+        "y": 23,
+        "size": "small",
+        "color": "text_faint",
+        "gap": 6,
+        "anchor": "la"
+      },
+      "scope": {
+        "x": 313,
+        "y": 23,
+        "size": "small",
+        "anchor": "ra",
+        "color_on": "acid",
+        "color_off": "amber"
+      },
+      "rule": {
+        "visible": false
+      }
+    },
+    "carousel": {
+      "center_width": 164,
+      "center_height": 86,
+      "side_width": 58,
+      "side_height": 64,
+      "center_x": 160,
+      "center_y": 82,
+      "spacing": 123,
+      "indicator_y": 130,
+      "indicator_gap": 2,
+      "indicator_height": 4,
+      "name_size": 16,
+      "sub_size": 10,
+      "status_size": 9,
+      "side_name_size": 9,
+      "side_status_size": 8
+    }
+  }
+}

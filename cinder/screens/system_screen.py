@@ -30,10 +30,26 @@ class SystemScreen(ListScreen):
             MenuItem("Power / thermal", "battery + temp", status="available", icon="power"),
             MenuItem("Health & storage", self.app.storage_text(), status="available",
                      icon="shield"),
+            MenuItem("Cinder Doctor", "self-check: radios, caps, tools, uploads",
+                     status="available", icon="shield"),
+            MenuItem("Setup wizard", "guided first-run configuration",
+                     status="available", icon="code"),
+            MenuItem("Caps / HATs", "cap detection, power rails, guidance",
+                     status="available", icon="wifi"),
+            MenuItem("Mission & Report", "named session + redacted evidence ZIP",
+                     status="available", icon="logs"),
+            MenuItem("Jobs centre", "active and recent background jobs",
+                     status="available", icon="power"),
             MenuItem("Toolchain health", "tool versions + apt updates",
                      status="available", icon="code"),
             MenuItem("Diagnostics bundle", "redacted logs + status zip",
                      status="available", icon="logs"),
+            MenuItem("Config backups", "export / restore settings (no secrets)",
+                     status="available", icon="logs"),
+            MenuItem("Encrypted vault", "AES-256 lock for loot files",
+                     status="available", icon="shield"),
+            MenuItem("Licenses / SBOM", "components, licenses and notices",
+                     status="available", icon="help"),
             MenuItem("Network addresses", "ip addr", status="available", icon="net"),
             MenuItem("Updates", "image-based", status="available", icon="code"),
             MenuItem("Stop all radio", "panic stop + restore adapters",
@@ -68,11 +84,34 @@ class SystemScreen(ListScreen):
         elif item.label == "Health & storage":
             from .health import HealthScreen
             self.app.push(HealthScreen(self.app))
+        elif item.label == "Cinder Doctor":
+            from .doctor import DoctorScreen
+            self.app.push(DoctorScreen(self.app))
+        elif item.label == "Setup wizard":
+            from .doctor import SetupWizardScreen
+            self.app.push(SetupWizardScreen(self.app))
+        elif item.label == "Caps / HATs":
+            from .doctor import CapsScreen
+            self.app.push(CapsScreen(self.app))
+        elif item.label == "Mission & Report":
+            from .mission_report import MissionReportScreen
+            self.app.push(MissionReportScreen(self.app))
+        elif item.label == "Jobs centre":
+            self.app.open_jobs()
         elif item.label == "Toolchain health":
             from .toolchain import ToolchainScreen
             self.app.push(ToolchainScreen(self.app))
         elif item.label == "Diagnostics bundle":
             self._diagnostics_bundle()
+        elif item.label == "Config backups":
+            from .backup import BackupScreen
+            self.app.push(BackupScreen(self.app))
+        elif item.label == "Encrypted vault":
+            from .vault import VaultScreen
+            self.app.push(VaultScreen(self.app))
+        elif item.label == "Licenses / SBOM":
+            from . import licenses
+            self.app.push(licenses.screen(self.app))
         elif item.label == "Loot":
             from .loot import LootScreen
             self.app.push(LootScreen(self.app))
@@ -138,27 +177,46 @@ class UpdatesScreen(ListScreen):
 
     def _build(self) -> None:
         url = self.app.settings.update_url
+        channel = getattr(self.app.settings, "ota_channel", "stable")
+        auto_apply = bool(getattr(self.app.settings, "ota_apply_on_charge", False))
         items = [
             MenuItem("Current version", __version__, status="available", icon="settings"),
             MenuItem("Update feed", url or "not configured", status="available", icon="net"),
+            MenuItem("Release channel",
+                     f"{channel} · {update.manifest_filename(channel)}",
+                     status="available", icon="settings"),
+            MenuItem("Apply on charger",
+                     "on · auto-applies verified updates" if auto_apply else "off",
+                     status="available" if not auto_apply else "unverified",
+                     icon="power"),
         ]
         if self.latest:
             version = self.latest.get("version", "?")
+            notes = self.latest.get("notes") or ""
+            if isinstance(notes, list):
+                notes = " · ".join(str(row) for row in notes[:2])
+            notes = str(notes).splitlines()[0] if str(notes).strip() else ""
             items.append(MenuItem(f"Apply {version}",
-                                  self.latest.get("notes", "") or "download + install",
-                                  status="available", icon="code", meta={"active": True}))
+                                  notes[:56] or "download + install",
+                                  status="available", icon="code",
+                                  meta={"active": True}))
+            items.append(MenuItem("Release notes",
+                                  f"what changed in {version}",
+                                  status="available", icon="help"))
         backup = update.latest_backup(Path("/opt/cinder"))
         if backup is not None:
+            info = update.backup_info(backup)
+            version = info.get("version") or "?"
             items.append(MenuItem("Rollback last update",
-                                  f"restore {backup.name}",
+                                  f"restore v{version} · {backup.name}",
                                   status="available", icon="power",
                                   meta={"active": True}))
-        items.append(MenuItem("Check for updates", "network fetch",
+        items.append(MenuItem("Check for updates", f"network fetch ({channel})",
                               status="available" if url else "unavailable",
                               enabled=bool(url), reason="set the Update URL first",
                               icon="net", meta={"active": True}))
-        items.append(MenuItem("How updates work", "policy + rollback", status="available",
-                              icon="shield"))
+        items.append(MenuItem("How updates work", "channel, policy + rollback",
+                              status="available", icon="shield"))
         self.set_items(items, keep=True)
 
     def refresh(self) -> None:
@@ -168,6 +226,20 @@ class UpdatesScreen(ListScreen):
     def on_activate(self, item: MenuItem) -> None:
         if item.label == "Check for updates":
             self._check()
+        elif item.label == "Apply on charger":
+            if getattr(self.app.settings, "ota_apply_on_charge", False):
+                self.app.settings.ota_apply_on_charge = False
+                save_settings(self.app.paths, self.app.settings)
+                self._build()
+                self.app.toast("apply on charger off")
+            else:
+                self.app.confirm(
+                    "Apply updates on charger",
+                    "When charging and online, Cinder will check the selected "
+                    "release channel and automatically apply a newer verified "
+                    "signed update, then wait for a restart. The current "
+                    "install is backed up and restored if verification fails.",
+                    "Enable", self._enable_auto_apply, danger=True)
         elif item.label.startswith("Apply "):
             self._apply()
         elif item.label == "Rollback last update":
@@ -175,6 +247,19 @@ class UpdatesScreen(ListScreen):
         elif item.label == "Update feed":
             self.app.prompt("Update URL", "HTTPS base URL of the release feed",
                             self.app.settings.update_url, self._set_url, max_len=200)
+        elif item.label == "Release channel":
+            current = getattr(self.app.settings, "ota_channel", "stable")
+            new_channel = "beta" if current != "beta" else "stable"
+            self.app.settings.ota_channel = new_channel
+            save_settings(self.app.paths, self.app.settings)
+            self.latest = None
+            self._build()
+            self.app.toast(f"update channel: {new_channel}")
+        elif item.label == "Release notes":
+            lines = (update.release_notes_lines(self.latest) if self.latest
+                     else ["# Release notes", "", "Check for updates first."])
+            self.app.push(TextScreen(self.app, "Release notes", lines,
+                                     "Settings / System / Updates"))
         elif item.label == "How updates work":
             self.app.push(TextScreen(self.app, "Updates / How", _update_policy_lines(),
                                      "Settings / System / Updates"))
@@ -189,17 +274,25 @@ class UpdatesScreen(ListScreen):
         self._build()
         self.app.toast("update feed set")
 
+    def _enable_auto_apply(self) -> None:
+        self.app.settings.ota_apply_on_charge = True
+        save_settings(self.app.paths, self.app.settings)
+        self._build()
+        self.app.toast("auto-apply on charger enabled")
+
     def _check(self) -> None:
         base = self.app.settings.update_url
 
         def work(job):
             from ..hardware import update
-            job.log(f"$ check {update.manifest_url(base)}")
+            channel = getattr(self.app.settings, "ota_channel", "stable")
+            job.log(f"$ check {update.manifest_url(base, channel)}")
             try:
-                manifest = update.check(base)
+                manifest = update.check(base, channel=channel)
             except Exception as exc:  # network / JSON / validation
                 job.log("!" + str(exc))
                 raise
+            job.log(f"channel  {manifest.get('channel', channel)}")
             job.log(f"version  {manifest['version']}")
             job.log(f"artifact {manifest['artifact']}")
             if update.newer(manifest["version"]):
@@ -358,8 +451,13 @@ def _update_policy_lines() -> list[str]:
         "/var/lib and /var/log/cinder are untouched.",
         "",
         "The feed is the operator's own URL, set in",
-        "Settings -> Update URL. No automatic",
-        "updates, no background checks, no upload.",
+        "Settings -> Update URL. Stable and beta",
+        "channels read version.json and",
+        "version-beta.json from the same signed",
+        "feed. Release notes come from the signed",
+        "manifest. Automatic updates are off by",
+        "default; 'Apply on charger' is an explicit",
+        "opt-in limited to one check every 6 hours.",
     ]
 
 
