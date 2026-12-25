@@ -107,6 +107,13 @@ class Settings:
     wardrive_wait_fix: bool = True
     # Prefer passive monitor-mode capture when a monitor adapter is present.
     wardrive_monitor: bool = True
+    # Optional: auto-queue completed recordings on stop and upload immediately
+    # when on Wi-Fi and charging.
+    wardrive_auto_upload: bool = False
+    # Delete uploaded CSVs older than N days (0 = off).
+    wardrive_retention_days: int = 0
+    # Keep total wardrive CSV storage under this many MiB (0 = off).
+    wardrive_storage_cap_mb: int = 0
     webui_autostart: bool = False
     webui_port: int = 8081
     # Open access is the default: no login is needed for the web UI or Store.
@@ -155,6 +162,8 @@ def _coerce(value, default):
             "payload_timeout_default": (1, 600),
             "payload_memory_mb": (32, 2048),
             "log_retention_days": (1, 365),
+            "wardrive_retention_days": (0, 3650),
+            "wardrive_storage_cap_mb": (0, 1048576),
         }
         for key, (low, high) in limits.items():
             if default == getattr(Settings, key, object()):

@@ -99,10 +99,20 @@ class WardriveScreen(ListScreen):
                     "local WiGLE CSV while Recon runs, and never uploads without "
                     "a separate confirmation.", self._start)
         elif item.label == "Stop wardriving":
+            file_name = ""
             if session is not None:
+                try:
+                    file_name = str(session.status().get("file") or "")
+                except Exception:  # noqa: BLE001 - stop must still work
+                    file_name = ""
                 session.stop()
             self.app.wardrive_session = None
-            self.app.toast("wardriving stopped")
+            auto = upload_queue.auto_queue_on_stop(
+                self.app.paths, file_name, self.app.settings, self.app.log)
+            message = "wardriving stopped"
+            if auto != "disabled":
+                message += " · auto-upload " + auto
+            self.app.toast(message[:64])
             self._build()
         elif item.label == "Phone GPS QR":
             if session and session.web:

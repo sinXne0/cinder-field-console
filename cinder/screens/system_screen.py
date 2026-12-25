@@ -9,7 +9,7 @@ from ..hardware import loot, power, system, update
 from ..ui.widgets import MenuItem
 from ..version import __version__
 from .base import ListScreen, TextScreen
-from .run import run_output
+from .run import run_job_output, run_output
 
 
 class SystemScreen(ListScreen):
@@ -32,6 +32,8 @@ class SystemScreen(ListScreen):
                      icon="shield"),
             MenuItem("Toolchain health", "tool versions + apt updates",
                      status="available", icon="code"),
+            MenuItem("Diagnostics bundle", "redacted logs + status zip",
+                     status="available", icon="logs"),
             MenuItem("Network addresses", "ip addr", status="available", icon="net"),
             MenuItem("Updates", "image-based", status="available", icon="code"),
             MenuItem("Stop all radio", "panic stop + restore adapters",
@@ -69,6 +71,8 @@ class SystemScreen(ListScreen):
         elif item.label == "Toolchain health":
             from .toolchain import ToolchainScreen
             self.app.push(ToolchainScreen(self.app))
+        elif item.label == "Diagnostics bundle":
+            self._diagnostics_bundle()
         elif item.label == "Loot":
             from .loot import LootScreen
             self.app.push(LootScreen(self.app))
@@ -89,6 +93,29 @@ class SystemScreen(ListScreen):
             self.app.system_action("reboot")
         elif item.label == "Power off":
             self.app.system_action("poweroff")
+
+    def _diagnostics_bundle(self) -> None:
+        from ..hardware import diagnostics
+
+        def work(job):
+            job.log("# collecting redacted diagnostics bundle")
+            target = diagnostics.collect(self.app.paths, app=self.app,
+                                         log=self.app.log)
+            job.log("+ saved " + str(target))
+            job.progress(1.0, "done")
+            return target
+
+        def done(job):
+            if job.error:
+                self.app.toast("diagnostics failed: " + job.error[:40])
+                return
+            target = job.result
+            self.app.toast(f"saved {getattr(target, 'name', 'diagnostics zip')}"[:64])
+            self.app.invalidate()
+
+        run_job_output(self.app, "Diagnostics bundle", work,
+                       "Settings / System / Diagnostics", timeout=20,
+                       on_done=done)
 
     def _loot_detail(self) -> str:
         info = loot.summary(self.app.paths)

@@ -551,7 +551,7 @@ class WebHandler(BaseHTTPRequestHandler):
         content_type = self.headers.get("Content-Type", "")
         if path in ("/api/login", "/api/key", "/api/terminal/input",
                     "/api/nightrider/keys", "/api/nightrider/gps",
-                    "/api/nightrider/delete", "/api/loot/clear",
+                    "/api/nightrider/delete", "/api/nightrider/test-keys", "/api/loot/clear",
                     "/api/upload-queue/remove") and                 "application/json" not in content_type.lower():
             self._discard(length)
             return self._json(415, {"ok": False, "error": "json content-type required"})
@@ -605,10 +605,25 @@ class WebHandler(BaseHTTPRequestHandler):
                         raise ValueError("body must be an object")
                 except (ValueError, TypeError, UnicodeDecodeError) as exc:
                     return self._json(400, {"ok": False, "error": str(exc)})
-            ok, message = self.server.ui.start_nightrider_upload(
-                payload.get("file"))
+            files = payload.get("files")
+            if isinstance(files, list):
+                ok, message = self.server.ui.start_nightrider_uploads(files)
+            else:
+                ok, message = self.server.ui.start_nightrider_upload(
+                    payload.get("file"))
             return self._json(200 if ok else 409,
                               {"ok": ok, "message": message})
+        if path == "/api/nightrider/test-keys":
+            payload = {}
+            if length:
+                try:
+                    payload = json.loads(self.rfile.read(length).decode("utf-8"))
+                    if not isinstance(payload, dict):
+                        raise ValueError("body must be an object")
+                except (ValueError, TypeError, UnicodeDecodeError) as exc:
+                    return self._json(400, {"ok": False, "error": str(exc)})
+            ok, message = self.server.ui.test_nightrider_keys(payload)
+            return self._json(200, {"ok": ok, "message": message})
         if path == "/api/nightrider/delete":
             if length <= 0 or length > MAX_BODY:
                 self.close_connection = True
@@ -619,8 +634,12 @@ class WebHandler(BaseHTTPRequestHandler):
                     raise ValueError("body must be an object")
             except (ValueError, TypeError, UnicodeDecodeError) as exc:
                 return self._json(400, {"ok": False, "error": str(exc)})
-            ok, message = self.server.ui.delete_nightrider_file(
-                payload.get("file"))
+            files = payload.get("files")
+            if isinstance(files, list):
+                ok, message = self.server.ui.delete_nightrider_files(files)
+            else:
+                ok, message = self.server.ui.delete_nightrider_file(
+                    payload.get("file"))
             return self._json(200 if ok else 400,
                               {"ok": ok, "message": message})
         if path == "/api/nightrider/gps":
@@ -890,7 +909,8 @@ class VirtualWebUI:
         self._login_locked: dict[str, float] = {}
         self._nr_lock = threading.Lock()
         self._nr_upload = {"running": False, "ok": None, "message": "",
-                           "at": 0.0}
+                           "file": "", "files": [], "total": 0,
+                           "completed": 0, "current": "", "at": 0.0}
         self._mission_gps = None
         self._mission_gps_lock = threading.Lock()
         self._mission_adapters: list[dict] = []
@@ -1285,52 +1305,138 @@ class VirtualWebUI:
         return loot.clear(self.paths)
 
     def start_nightrider_upload(self, file_name=None) -> tuple[bool, str]:
+        if file_name:
+            return self.start_nightrider_uploads([file_name])
+        return self.start_nightrider_uploads(None)
+
+    def start_nightrider_uploads(self, file_names=None) -> tuple[bool, str]:
         from .hardware import wardrive
-        target = (wardrive.find_file(self.paths, file_name)
-                  if file_name else wardrive.latest_file(self.paths))
-        if target is None:
-            return False, ("no wardrive CSV selected" if file_name
-                           else "no wardrive CSV to upload")
+        if file_names is None:
+            latest = wardrive.latest_file(self.paths)
+            targets = [latest] if latest is not None else []
+        else:
+            if isinstance(file_names, str):
+                file_names = [file_names]
+            targets = []
+            seen = set()
+            for raw in file_names or []:
+                target = wardrive.find_file(self.paths, str(raw or ""))
+                if target is None or target.name in seen:
+                    continue
+                seen.add(target.name)
+                targets.append(target)
+        if not targets:
+            return False, (("no wardrive CSV selected" if file_names
+                            else "no wardrive CSV to upload")
+                           if not targets else "no wardrive CSV selected")
         session = getattr(self.app, "nightrider_session", None)
         if session is not None and session.running:
             active = str(session.status().get("file") or "")
-            if target.name == active:
-                return False, "stop Nightrider before uploading the active file"
+            for target in targets:
+                if target.name == active:
+                    return False, ("stop Nightrider before uploading the "
+                                   "active file")
+        names = [target.name for target in targets]
         with self._nr_lock:
             if self._nr_upload.get("running"):
                 return False, "upload already running"
-            self._nr_upload = {"running": True, "ok": None, "message": "",
-                               "file": target.name, "at": time.time()}
+            self._nr_upload = {
+                "running": True, "ok": None, "message": "",
+                "file": names[0] if len(names) == 1 else f"{len(names)} files",
+                "files": names, "total": len(names), "completed": 0,
+                "current": names[0], "at": time.time(),
+            }
 
         def work():
             from .hardware import upload_queue
-            try:
-                ok, message = wardrive.upload_both(self.paths, target)
-            except Exception as exc:  # a broken network must not kill the UI
-                ok, message = False, str(exc)
-            if upload_queue.record_upload(self.paths, target, ok, message):
-                message = str(message) + "\nQueued for retry when online."
+            results = []
+            for index, target in enumerate(targets):
+                with self._nr_lock:
+                    self._nr_upload["current"] = target.name
+                    self._nr_upload["completed"] = index
+                try:
+                    ok, message = wardrive.upload_both(self.paths, target)
+                except Exception as exc:  # a broken network must not kill UI
+                    ok, message = False, str(exc)
+                if upload_queue.record_upload(self.paths, target, ok, message):
+                    message = str(message) + "\nQueued for retry when online."
+                results.append((target, bool(ok), str(message)))
+                with self._nr_lock:
+                    self._nr_upload["completed"] = index + 1
+            if len(results) == 1:
+                message = results[0][2]
+                ok_all = results[0][1]
+                file_label = results[0][0].name
+            else:
+                message = "\n\n".join(
+                    f"{target.name}\n{msg}"
+                    for target, _ok, msg in results)
+                ok_all = all(ok for _target, ok, _msg in results)
+                file_label = f"{len(results)} files"
             with self._nr_lock:
-                self._nr_upload = {"running": False, "ok": bool(ok),
-                                   "message": str(message),
-                                   "file": target.name, "at": time.time()}
+                self._nr_upload = {
+                    "running": False, "ok": bool(ok_all),
+                    "message": message, "file": file_label,
+                    "files": names, "total": len(names),
+                    "completed": len(results), "current": "",
+                    "at": time.time(),
+                }
 
         threading.Thread(target=work, name="cinder-nightrider-upload",
                          daemon=True).start()
-        return True, f"upload started: {target.name}"
+        if len(targets) == 1:
+            return True, f"upload started: {targets[0].name}"
+        return True, f"upload started: {len(targets)} files"
 
     def delete_nightrider_file(self, file_name) -> tuple[bool, str]:
+        return self.delete_nightrider_files([file_name])
+
+    def delete_nightrider_files(self, file_names) -> tuple[bool, str]:
         from .hardware import wardrive
-        target = wardrive.find_file(self.paths, file_name)
-        if target is None:
+        if isinstance(file_names, str):
+            file_names = [file_names]
+        targets = []
+        seen = set()
+        for raw in file_names or []:
+            target = wardrive.find_file(self.paths, str(raw or ""))
+            if target is None or target.name in seen:
+                continue
+            seen.add(target.name)
+            targets.append(target)
+        if not targets:
             return False, "select a valid wardrive CSV"
         session = getattr(self.app, "nightrider_session", None)
         if session is not None and session.running:
             active = str(session.status().get("file") or "")
-            if target.name == active:
-                return False, "stop Nightrider before deleting the active file"
-        ok, message = wardrive.delete_file(self.paths, target.name)
-        return ok, message
+            for target in targets:
+                if target.name == active:
+                    return False, "stop Nightrider before deleting the active file"
+        deleted = []
+        errors = []
+        for target in targets:
+            ok, message = wardrive.delete_file(self.paths, target.name)
+            if ok:
+                deleted.append(target.name)
+            else:
+                errors.append(message)
+        if not deleted:
+            return False, errors[0] if errors else "delete failed"
+        if len(deleted) == 1 and not errors:
+            return True, f"deleted {deleted[0]}"
+        message = f"deleted {len(deleted)} file" + (
+            "" if len(deleted) == 1 else "s")
+        if errors:
+            message += f" · {len(errors)} failed"
+        return True, message
+
+    def test_nightrider_keys(self, payload: dict | None = None) -> tuple[bool, str]:
+        from .hardware import wardrive
+        service = str((payload or {}).get("service") or "").strip().lower()
+        if service == "wigle":
+            return wardrive.validate_wigle_key(self.paths)
+        if service in ("wdgwars", "wdg"):
+            return wardrive.validate_wdgwars_key(self.paths)
+        return wardrive.test_keys(self.paths)
 
     def stop(self) -> None:
         self.running = False
@@ -1794,6 +1900,8 @@ main{
 .fileitem .actions{display:flex;gap:3px;flex:0 0 auto}
 .fileitem button{padding:2px 5px;min-height:20px;font-size:8.5px;margin:0}
 #nrFiles{max-height:190px;overflow:auto;margin-top:4px}
+.fileitem input.filesel{flex:0 0 auto;width:14px;height:14px;
+  accent-color:var(--accent);margin:0}
 #flash{
   position:fixed;left:50%;bottom:20px;transform:translateX(-50%) translateY(10px);
   background:#0d1719;border:1px solid var(--accent-dim);color:var(--accent);
@@ -1956,11 +2064,21 @@ main{
         <button class="act" id="nrUpload" type="button">UPLOAD BOTH</button>
       </div>
       <div class="row">
+        <button class="act" id="nrTestWigle" type="button">TEST WiGLE</button>
+        <button class="act" id="nrTestWdg" type="button">TEST WDGWARS</button>
+      </div>
+      <p class="note" id="nrTestResult"></p>
+      <div class="row">
         <button class="act" id="nrGpsSave" type="button">SAVE GPS</button>
         <button class="act" id="nrGpsStart" type="button">START GPS</button>
       </div>
       <p class="note" id="nrGpsStatus"></p>
       <p class="note" id="nrFileTitle">Wardrive files</p>
+      <div class="row">
+        <button class="act" id="nrSelAll" type="button">SELECT ALL</button>
+        <button class="act" id="nrUploadSel" type="button">UPLOAD SELECTED</button>
+        <button class="act danger" id="nrDeleteSel" type="button">DELETE SELECTED</button>
+      </div>
       <div id="nrFiles"></div>
       <p class="note" id="nrResult"></p>
       <p class="note" id="nrLink"></p>
@@ -2540,6 +2658,34 @@ const nrLink = document.getElementById('nrLink');
 const nrGpsSource = document.getElementById('nrGpsSource');
 const nrGpsStatus = document.getElementById('nrGpsStatus');
 const nrFiles = document.getElementById('nrFiles');
+const nrTestResult = document.getElementById('nrTestResult');
+const nrSelAll = document.getElementById('nrSelAll');
+const nrUploadSel = document.getElementById('nrUploadSel');
+const nrDeleteSel = document.getElementById('nrDeleteSel');
+const nrSelected = new Set();
+let nrFilesCache = [];
+
+function nrUpdateSelButtons(){
+  const selectable = nrFilesCache.filter(file => !file.active)
+    .map(file => file.name);
+  nrSelected.forEach(name => {
+    if (!selectable.includes(name)) nrSelected.delete(name);
+  });
+  const count = nrSelected.size;
+  if (nrUploadSel) {
+    nrUploadSel.textContent = 'UPLOAD SELECTED (' + count + ')';
+    nrUploadSel.disabled = count === 0;
+  }
+  if (nrDeleteSel) {
+    nrDeleteSel.textContent = 'DELETE SELECTED (' + count + ')';
+    nrDeleteSel.disabled = count === 0;
+  }
+  if (nrSelAll) {
+    const all = selectable.length > 0 && selectable.every(name => nrSelected.has(name));
+    nrSelAll.textContent = all ? 'CLEAR SELECTION' : 'SELECT ALL';
+    nrSelAll.disabled = selectable.length === 0;
+  }
+}
 
 async function nrRefresh(){
   try {
@@ -2583,9 +2729,13 @@ async function nrRefresh(){
     if (nrStatus) nrStatus.textContent = bits.join(' · ');
     renderFiles(data.files || []);
     if (nrResult) {
-      if (upload.running) nrResult.textContent =
-        'uploading ' + (upload.file || 'latest') + ' to WiGLE + WDGWars…';
-      else if (upload.message) nrResult.textContent = upload.message;
+      if (upload.running) {
+        let text = 'uploading ' + (upload.current || upload.file || 'latest');
+        if (upload.total > 1) {
+          text += ' (' + (upload.completed || 0) + '/' + upload.total + ')';
+        }
+        nrResult.textContent = text + ' to WiGLE + WDGWars…';
+      } else if (upload.message) nrResult.textContent = upload.message;
     }
     if (nrLink) {
       nrLink.replaceChildren();
@@ -2643,17 +2793,30 @@ function nrSize(bytes){
 
 function renderFiles(files){
   if (!nrFiles) return;
+  nrFilesCache = Array.isArray(files) ? files.slice() : [];
+  nrUpdateSelButtons();
   nrFiles.replaceChildren();
-  if (!files || !files.length) {
+  if (!nrFilesCache.length) {
     const p = document.createElement('p');
     p.className = 'note';
     p.textContent = 'No wardrive CSV files yet.';
     nrFiles.appendChild(p);
     return;
   }
-  for (const file of files) {
+  for (const file of nrFilesCache) {
     const item = document.createElement('div');
     item.className = 'fileitem';
+    const sel = document.createElement('input');
+    sel.type = 'checkbox';
+    sel.className = 'filesel';
+    sel.checked = nrSelected.has(file.name);
+    sel.disabled = !!file.active;
+    sel.title = file.active ? 'Stop Nightrider first' : 'Select for batch action';
+    sel.addEventListener('change', () => {
+      if (sel.checked) nrSelected.add(file.name);
+      else nrSelected.delete(file.name);
+      nrUpdateSelButtons();
+    });
     const name = document.createElement('div');
     name.className = 'name';
     name.textContent = file.name + (file.active ? ' (recording)' : '');
@@ -2664,6 +2827,7 @@ function renderFiles(files){
     bits.push('WiGLE ' + (upState.wigle_ok ? 'OK' : upState.wigle_attempted ? 'FAIL' : '-'));
     bits.push('WDGWars ' + (upState.wdg_ok ? 'OK' : upState.wdg_attempted ? 'FAIL' : '-'));
     if (upState.queued) bits.push('queued');
+    if (upState.complete) bits.push('uploaded');
     meta.textContent = bits.join(' · ');
     const actions = document.createElement('div');
     actions.className = 'actions';
@@ -2678,9 +2842,11 @@ function renderFiles(files){
     del.title = file.active ? 'Stop Nightrider first' : 'Delete this wardrive';
     del.addEventListener('click', () => nrDeleteFile(file.name));
     actions.appendChild(up); actions.appendChild(del);
-    item.appendChild(name); item.appendChild(meta); item.appendChild(actions);
+    item.appendChild(sel); item.appendChild(name); item.appendChild(meta);
+    item.appendChild(actions);
     nrFiles.appendChild(item);
   }
+  nrUpdateSelButtons();
 }
 
 async function nrUploadFile(fileName){
@@ -2709,6 +2875,66 @@ async function nrDeleteFile(fileName){
     flash('deleted ' + fileName);
     nrRefresh();
   } catch (_) { flash('link down', true); }
+}
+
+async function nrUploadSelected(){
+  const names = [...nrSelected];
+  if (!names.length) { flash('select files first', true); return; }
+  if (!confirm('Upload ' + names.length + ' selected wardrive file' +
+               (names.length === 1 ? '' : 's') + ' to WiGLE and WDGWars?')) return;
+  try {
+    const response = await post('/api/nightrider/upload', {files: names});
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      flash(data.error || data.message || 'upload failed', true); return;
+    }
+    flash(data.message || ('upload started: ' + names.length + ' files'));
+    nrRefresh();
+  } catch (_) { flash('link down', true); }
+}
+
+async function nrDeleteSelected(){
+  const names = [...nrSelected];
+  if (!names.length) { flash('select files first', true); return; }
+  if (!confirm('Delete ' + names.length + ' selected wardrive file' +
+               (names.length === 1 ? '' : 's') +
+               '? This cannot be undone.')) return;
+  try {
+    const response = await post('/api/nightrider/delete', {files: names});
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.ok) {
+      flash(data.error || data.message || 'delete failed', true); return;
+    }
+    names.forEach(name => nrSelected.delete(name));
+    flash(data.message || 'deleted selected');
+    nrRefresh();
+  } catch (_) { flash('link down', true); }
+}
+
+function nrToggleSelectAll(){
+  const selectable = nrFilesCache.filter(file => !file.active).map(file => file.name);
+  const all = selectable.length > 0 && selectable.every(name => nrSelected.has(name));
+  nrSelected.clear();
+  if (!all) selectable.forEach(name => nrSelected.add(name));
+  renderFiles(nrFilesCache);
+}
+
+async function nrTestKey(service){
+  if (nrTestResult) nrTestResult.textContent = 'testing ' + service + ' key…';
+  try {
+    const response = await post('/api/nightrider/test-keys', {service: service});
+    if (!response) return;
+    const data = await response.json().catch(() => ({}));
+    const ok = response.ok && data.ok;
+    const message = data.message || (ok ? 'key valid' : 'key check failed');
+    if (nrTestResult) nrTestResult.textContent = message;
+    flash(message, !ok);
+  } catch (_) {
+    if (nrTestResult) nrTestResult.textContent = 'link down';
+    flash('link down', true);
+  }
 }
 
 async function nrGpsSave(){
@@ -2763,6 +2989,17 @@ if (document.getElementById('nrGpsSave')) {
 }
 if (document.getElementById('nrGpsStart')) {
   document.getElementById('nrGpsStart').addEventListener('click', nrGpsStart);
+}
+if (nrUploadSel) nrUploadSel.addEventListener('click', nrUploadSelected);
+if (nrDeleteSel) nrDeleteSel.addEventListener('click', nrDeleteSelected);
+if (nrSelAll) nrSelAll.addEventListener('click', nrToggleSelectAll);
+if (document.getElementById('nrTestWigle')) {
+  document.getElementById('nrTestWigle').addEventListener(
+    'click', () => nrTestKey('wigle'));
+}
+if (document.getElementById('nrTestWdg')) {
+  document.getElementById('nrTestWdg').addEventListener(
+    'click', () => nrTestKey('wdgwars'));
 }
 
 const mcSummary = document.getElementById('mcSummary');

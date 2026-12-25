@@ -51,6 +51,7 @@ TITLES = {
     "toolchain": "Toolchain",
     "iot": "IoT Discovery",
     "rfsensors": "RF Sensors",
+    "diagnostics": "Diagnostics",
 }
 
 # Messages that are worth surfacing.  Filter/refresh noise stays in the log.

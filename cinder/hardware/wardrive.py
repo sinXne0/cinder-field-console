@@ -1038,6 +1038,137 @@ def delete_file(paths, name: str) -> tuple[bool, str]:
     return True, f"deleted {target.name}"
 
 
+def charger_connected() -> bool:
+    """True when a battery reports Charging/Full or a supply reports online."""
+    root = Path("/sys/class/power_supply")
+    try:
+        entries = list(root.glob("*"))
+    except OSError:
+        return False
+    for base in entries:
+        try:
+            status = (base / "status").read_text().strip().lower()
+        except OSError:
+            status = ""
+        if status in ("charging", "full"):
+            return True
+        for key in ("online", "ac"):
+            try:
+                value = int((base / key).read_text().strip())
+            except (OSError, ValueError):
+                continue
+            if value:
+                return True
+    return False
+
+
+def auto_upload_ready(settings) -> tuple[bool, str]:
+    """Whether auto-upload may run now: enabled + Wi-Fi + charger."""
+    if not getattr(settings, "wardrive_auto_upload", False):
+        return False, "auto-upload off"
+    try:
+        from . import wifi
+        link = wifi.current_connection()
+    except Exception:  # noqa: BLE001 - radio state probe must not raise
+        link = ""
+    if not link:
+        return False, "no Wi-Fi link"
+    if not charger_connected():
+        return False, "not charging"
+    return True, f"Wi-Fi {link} + charger"
+
+
+def _uploaded_for_keys(state: dict, keys: dict) -> bool:
+    services = []
+    if keys.get("wigle"):
+        services.append(bool(state.get("wigle_ok")))
+    if keys.get("wdgwars") and keys.get("wdgwars_valid"):
+        services.append(bool(state.get("wdg_ok")))
+    return bool(services) and all(services)
+
+
+def apply_retention(paths, settings, log=None, active_name: str = "") -> dict:
+    """Delete old uploaded CSVs and enforce the optional storage cap.
+
+    Only files whose configured services all recorded success are removed.
+    Active recordings and un-uploaded files are never touched.
+    """
+    days = int(getattr(settings, "wardrive_retention_days", 0) or 0)
+    cap_mb = int(getattr(settings, "wardrive_storage_cap_mb", 0) or 0)
+    result = {"deleted": [], "freed": 0, "remaining": 0, "skipped": 0,
+              "reason": ""}
+    if days <= 0 and cap_mb <= 0:
+        result["reason"] = "off"
+        return result
+    paths_list = files(paths)
+    ledger = load_upload_ledger(paths)
+    try:
+        from . import upload_queue
+        queue_map = {str(row.get("file")): row
+                     for row in upload_queue.load(paths)}
+    except Exception:  # noqa: BLE001 - queue copy is best effort
+        queue_map = {}
+    keys = upload_key_status(paths)
+    active = str(active_name or "")
+    entries = []
+    for path in paths_list:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        state = upload_state(paths, path.name,
+                             queue_row=queue_map.get(path.name),
+                             ledger=ledger)
+        entries.append({
+            "path": path, "name": path.name, "size": stat.st_size,
+            "mtime": stat.st_mtime,
+            "uploaded": _uploaded_for_keys(state, keys),
+        })
+    now = time.time()
+    cutoff = (now - days * 86400) if days > 0 else 0.0
+    remaining = list(entries)
+    if cutoff > 0:
+        for row in sorted(entries, key=lambda item: item["mtime"]):
+            if row["name"] == active:
+                result["skipped"] += 1
+                continue
+            if not row["uploaded"] or row["mtime"] > cutoff:
+                continue
+            ok, _message = delete_file(paths, row["name"])
+            if ok:
+                result["deleted"].append(row["name"])
+                result["freed"] += row["size"]
+                remaining = [item for item in remaining
+                             if item["name"] != row["name"]]
+    if cap_mb > 0:
+        limit = cap_mb * 1024 * 1024
+        total = sum(row["size"] for row in remaining)
+        for row in sorted(remaining, key=lambda item: item["mtime"]):
+            if total <= limit:
+                break
+            if row["name"] == active:
+                result["skipped"] += 1
+                continue
+            if not row["uploaded"]:
+                continue
+            ok, _message = delete_file(paths, row["name"])
+            if ok:
+                result["deleted"].append(row["name"])
+                result["freed"] += row["size"]
+                total -= row["size"]
+                remaining = [item for item in remaining
+                             if item["name"] != row["name"]]
+        result["remaining"] = max(0, total)
+    else:
+        result["remaining"] = sum(row["size"] for row in remaining)
+    if log is not None and result["deleted"]:
+        log.event("wardrive", "clean", ok=True,
+                  detail=(f"retention removed {len(result['deleted'])} file"
+                          f"{'' if len(result['deleted']) == 1 else 's'} "
+                          f"({result['freed'] / (1024 * 1024):.1f} MB)"))
+    return result
+
+
 def files(paths) -> list[Path]:
     root = wardrive_dir(paths)
     try:
@@ -1407,15 +1538,19 @@ class _StageJob:
     def log(self, line: str) -> None:
         self._job.log(line)
 
-    def progress(self, fraction: float, text: str = "") -> None:
+    def progress(self, fraction: float, text: str = "",
+                 detail: str = "") -> None:
         mapped = self._base + self._span * max(0.0, min(1.0, float(fraction)))
         label = str(text or "").strip() or self._label
         label = re.sub(r"\s*\d{1,3}%$", "", label).strip() or self._label
         if isinstance(self._job, _StageJob):
-            self._job.progress(mapped, label)
+            self._job.progress(mapped, label, detail)
             return
         pct = round(mapped * 100)
-        self._job.progress(mapped, f"{label} {pct}%" if label else f"{pct}%")
+        suffix = f" · {detail}" if detail else ""
+        text_out = (f"{label} {pct}%{suffix}" if label
+                    else f"{pct}%{suffix}")
+        self._job.progress(mapped, text_out)
 
     @property
     def cancel_event(self):
@@ -1425,17 +1560,95 @@ class _StageJob:
         return getattr(self._job, name)
 
 
-def _emit_progress(job, fraction: float, label: str = "") -> None:
+def _emit_progress(job, fraction: float, label: str = "",
+                   detail: str = "") -> None:
     fraction = max(0.0, min(1.0, float(fraction)))
     if isinstance(job, _StageJob):
-        job.progress(fraction, label)
+        job.progress(fraction, label, detail)
         return
     pct = round(fraction * 100)
-    job.progress(fraction, f"{label} {pct}%" if label else f"{pct}%")
+    suffix = f" · {detail}" if detail else ""
+    job.progress(fraction, (f"{label} {pct}%{suffix}" if label
+                            else f"{pct}%{suffix}"))
+
+
+def _format_speed(bytes_per_sec: float) -> str:
+    value = max(0.0, float(bytes_per_sec or 0.0))
+    if value >= 1024 * 1024:
+        return f"{value / (1024 * 1024):.1f} MB/s"
+    if value >= 1024:
+        return f"{value / 1024:.0f} KB/s"
+    return f"{value:.0f} B/s"
+
+
+def _format_eta(seconds: float) -> str:
+    total = max(0, round(float(seconds or 0.0)))
+    hours, rem = divmod(total, 3600)
+    minutes, secs = divmod(rem, 60)
+    if hours:
+        return f"{hours}h{minutes:02d}m"
+    return f"{minutes}:{secs:02d}"
+
+
+UPLOAD_STATS_KEYS = {
+    "imported", "captured", "updated", "duplicates", "duplicate", "no_gps",
+    "bad_rows", "total", "added", "new", "skipped", "accepted", "rejected",
+    "rows", "networks", "observations", "files", "processed", "invalid",
+}
+QUOTA_HINTS = ("quota", "limit", "remaining", "left", "today", "daily",
+               "resets", "reset")
+
+
+def upload_stats(data) -> str:
+    """Summarise numeric upload counters/quota fields from a JSON response."""
+    if not isinstance(data, dict):
+        return ""
+    parts: list[str] = []
+
+    def visit(mapping: dict, prefix: str = "", depth: int = 0) -> None:
+        for raw_key, value in mapping.items():
+            key = str(raw_key)
+            lower = key.lower()
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, (int, float)):
+                is_quota = any(token in lower for token in QUOTA_HINTS)
+                is_stat = (lower in UPLOAD_STATS_KEYS or any(
+                    token in lower for token in
+                    ("import", "duplicate", "bad_row", "no_gps",
+                     "captured", "updated", "accepted", "rejected",
+                     "skipped", "added")))
+                if is_quota or is_stat:
+                    number = (int(value) if float(value).is_integer()
+                              else round(float(value), 2))
+                    parts.append(f"{prefix}{key} {number}")
+            elif (isinstance(value, dict) and depth < 1 and any(
+                    token in lower for token in
+                    ("stat", "result", "summary", "quota", "upload"))):
+                visit(value, prefix=f"{key}.", depth=depth + 1)
+
+    visit(data)
+    # De-duplicate while preserving order and keep the toast/storage concise.
+    seen: set[str] = set()
+    out = []
+    for part in parts:
+        if part in seen:
+            continue
+        seen.add(part)
+        out.append(part)
+    return " · ".join(out[:12])
+
+
+def with_upload_stats(message: str, data) -> str:
+    base = str(message or "").strip()
+    stats = upload_stats(data)
+    if not stats:
+        return base
+    return f"{base} · {stats}" if base else stats
 
 
 def _run_upload_argv(argv: list[str], job, label: str,
-                     timeout: float) -> tuple[int, str]:
+                     timeout: float, total_bytes: int = 0) -> tuple[int, str]:
     """Run curl, streaming its progress bar into job.progress when present."""
     timeout = max(0.1, float(timeout))
     if job is None:
@@ -1455,6 +1668,11 @@ def _run_upload_argv(argv: list[str], job, label: str,
 
     state = {"pct": -1.0, "milestone": 25, "stdout": bytearray(),
              "stderr": bytearray()}
+    started = time.monotonic()
+    try:
+        size_hint = max(0, int(total_bytes))
+    except (TypeError, ValueError):
+        size_hint = 0
 
     def read_stdout() -> None:
         try:
@@ -1490,9 +1708,19 @@ def _run_upload_argv(argv: list[str], job, label: str,
                 if abs(pct - state["pct"]) >= 0.5 or (
                         pct >= 100.0 and state["pct"] < 100.0):
                     state["pct"] = pct
-                    _emit_progress(job, pct / 100.0, label)
+                    detail = ""
+                    if size_hint > 0:
+                        elapsed = max(0.05, time.monotonic() - started)
+                        sent = size_hint * (pct / 100.0)
+                        speed = sent / elapsed
+                        detail = _format_speed(speed)
+                        if pct < 100.0 and speed > 0:
+                            detail += " · ETA " + _format_eta(
+                                (size_hint - sent) / speed)
+                    _emit_progress(job, pct / 100.0, label, detail)
                     if pct >= state["milestone"]:
-                        job.log(f"+ {label} upload {int(pct)}%")
+                        job.log(f"+ {label} upload {int(pct)}%"
+                                + (f" · {detail}" if detail else ""))
                         state["milestone"] += 25
         except (OSError, ValueError):
             pass
@@ -1504,7 +1732,6 @@ def _run_upload_argv(argv: list[str], job, label: str,
     out_thread.start()
     err_thread.start()
     reason = ""
-    started = time.monotonic()
     try:
         while proc.poll() is None:
             if job.cancel_event.is_set():
@@ -1586,7 +1813,8 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
                     "-F", f"file=@{part};type=text/csv",
                     "-F", "donate=" + ("on" if creds.get("donate") else "off"),
                     WIGLE_URL]
-            rc, text = _run_upload_argv(argv, stage_job, label, max_time + 10)
+            rc, text = _run_upload_argv(argv, stage_job, label, max_time + 10,
+                                        total_bytes=part_size)
             text = (text or "").strip()
             if job and text:
                 job.log(text[:4000])
@@ -1601,7 +1829,8 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
                 return False, (f"part {index + 1}/{count}: {message}"
                                if count > 1 else message)
             if data.get("success"):
-                messages.append(str(data.get("message") or "upload accepted"))
+                messages.append(with_upload_stats(
+                    str(data.get("message") or "upload accepted"), data))
                 continue
             message = str(data.get("message") or data)
             if is_duplicate_response(message):
@@ -1797,7 +2026,8 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
                     "-H", f"X-API-Key: {key}",
                     "-F", f"file=@{part};type=text/csv",
                     WDGWARS_URL]
-            rc, text = _run_upload_argv(argv, stage_job, label, max_time + 10)
+            rc, text = _run_upload_argv(argv, stage_job, label, max_time + 10,
+                                        total_bytes=part_size)
             text = (text or "").strip()
             if job and text:
                 job.log(text[:4000])
@@ -1812,7 +2042,8 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
                 return False, (f"part {index + 1}/{count}: {message}"
                                if count > 1 else message)
             if data.get("ok") is True:
-                messages.append(str(data.get("message") or "upload accepted"))
+                messages.append(with_upload_stats(
+                    str(data.get("message") or "upload accepted"), data))
                 continue
             message = str(data.get("message") or data.get("error") or data)
             if is_duplicate_response(message):
@@ -1827,6 +2058,146 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
                 temp.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+def _curl_http_json(argv: list[str], timeout: float = 20.0
+                    ) -> tuple[int, str, str]:
+    """Run curl with a trailing HTTP-code line; return (status, body, error)."""
+    argv = [*argv, "-w", "\n__HTTP__%{http_code}"]
+    _rc, out, err = run(argv, timeout=timeout)
+    text = (out or "").strip()
+    status = 0
+    if "__HTTP__" in text:
+        body, tail = text.rsplit("__HTTP__", 1)
+        body = body.rstrip("\n")
+        try:
+            status = int(tail.strip().splitlines()[0])
+        except (ValueError, IndexError):
+            status = 0
+    else:
+        body = text
+    return status, body, (err or "").strip()
+
+
+def validate_wigle_key(paths, job=None) -> tuple[bool, str]:
+    creds = load_credentials(paths)
+    name = str(creds.get("name") or "").strip()
+    token = str(creds.get("token") or "").strip()
+    if not name or not token:
+        message = "WiGLE API name/token not set"
+        if job:
+            job.log("! " + message)
+        return False, message
+    if tool("curl") is None:
+        return False, "curl is not installed"
+    if job:
+        job.log("$ test WiGLE key (GET /api/v2/profile/user)")
+    argv = ["curl", "-sS", "--connect-timeout", "8", "--max-time", "20",
+            "-u", f"{name}:{token}",
+            "https://api.wigle.net/api/v2/profile/user"]
+    status, body, error = _curl_http_json(argv)
+    detail = ""
+    try:
+        data = json.loads(body) if body else {}
+    except ValueError:
+        data = {}
+    if isinstance(data, dict):
+        user = data.get("user") if isinstance(data.get("user"), dict) else {}
+        detail = str(user.get("displayName") or user.get("nickName")
+                     or user.get("name") or data.get("message") or "").strip()
+    if status == 200:
+        message = "WiGLE key valid" + (f" ({detail[:40]})" if detail else "")
+        if job:
+            job.log("+ " + message)
+        return True, message
+    if status in (401, 403):
+        message = f"WiGLE key invalid or unauthorized (HTTP {status})"
+    elif status:
+        message = (f"WiGLE key check failed (HTTP {status})"
+                   + (f": {detail[:60]}" if detail else ""))
+    else:
+        message = "WiGLE key check failed" + (f": {(error or body)[:80]}"
+                                               if (error or body) else "")
+        if job:
+            job.log("!" + message)
+        return False, message
+    if job:
+        job.log("!" + message)
+    return False, message
+
+
+def validate_wdgwars_key(paths, job=None) -> tuple[bool, str]:
+    key = load_wdgwars_key(paths)
+    if not key:
+        message = "WDGWars API key not set"
+        if job:
+            job.log("! " + message)
+        return False, message
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", key):
+        message = "WDGWars key must be 64 hex characters"
+        if job:
+            job.log("! " + message)
+        return False, message
+    if tool("curl") is None:
+        return False, "curl is not installed"
+    if job:
+        job.log("$ test WDGWars key (GET /api/me)")
+    argv = ["curl", "-sS", "--connect-timeout", "8", "--max-time", "20",
+            "-H", f"X-API-Key: {key}", "https://wdgwars.pl/api/me"]
+    status, body, error = _curl_http_json(argv)
+    detail = ""
+    try:
+        data = json.loads(body) if body else {}
+    except ValueError:
+        data = {}
+    if isinstance(data, dict):
+        user = data.get("user") if isinstance(data.get("user"), dict) else {}
+        detail = str(data.get("message") or data.get("error")
+                     or user.get("username") or user.get("name") or "").strip()
+    if status == 200:
+        message = "WDGWars key valid" + (f" ({detail[:40]})" if detail else "")
+        if job:
+            job.log("+ " + message)
+        return True, message
+    if status in (401, 403):
+        message = ("WDGWars key invalid"
+                   + (f": {detail[:60]}" if detail else f" (HTTP {status})"))
+    elif status:
+        message = (f"WDGWars key check failed (HTTP {status})"
+                   + (f": {detail[:60]}" if detail else ""))
+    else:
+        message = "WDGWars key check failed" + (f": {(error or body)[:80]}"
+                                                 if (error or body) else "")
+        if job:
+            job.log("!" + message)
+        return False, message
+    if job:
+        job.log("!" + message)
+    return False, message
+
+
+def test_keys(paths, job=None) -> tuple[bool, str]:
+    """Validate configured WiGLE/WDGWars keys without uploading a CSV."""
+    keys = upload_key_status(paths)
+    results: list[tuple[str, bool, str]] = []
+    if keys["wigle"] or not keys["wdgwars"]:
+        try:
+            ok, message = validate_wigle_key(paths, job)
+        except Exception as exc:  # noqa: BLE001 - network/JSON boundary
+            ok, message = False, str(exc)
+        results.append(("WiGLE", ok, message))
+    if keys["wdgwars"] or not keys["wigle"]:
+        try:
+            ok, message = validate_wdgwars_key(paths, job)
+        except Exception as exc:  # noqa: BLE001 - network/JSON boundary
+            ok, message = False, str(exc)
+        results.append(("WDGWars", ok, message))
+    if not results:
+        return False, "no API keys configured"
+    summary = "\n".join(
+        f"{name}: {'OK' if ok else 'FAIL'} — {message}"
+        for name, ok, message in results)
+    return any(ok for _n, ok, _m in results), summary
 
 
 def upload_key_status(paths) -> dict:

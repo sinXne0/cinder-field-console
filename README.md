@@ -153,6 +153,16 @@ updates run while Cinder is idle.
   read values, write hex payloads, subscribe to notifications and save local
   profiles under `loot/gatt`. Writes and subscriptions are confirmed and
   `bluetoothd` is restored on disconnect. See [docs/gatt.md](docs/gatt.md).
+- **Auto-upload / retention** (Settings): optionally queue finished recordings
+  on stop and upload when on Wi-Fi + charger; delete uploaded CSVs older than
+  N days or keep total CSV storage under a MiB cap.
+- **Wardrive CSV tools** (Wardrive files → `C`): streaming summary/export,
+  merge sessions with dedupe, compact/dedupe files, strip BLE rows into
+  Wi-Fi-only copies, remove BLE-only files, and apply retention.
+- **Diagnostics bundle** (System): one-button redacted ZIP containing versions,
+  toolchain status, capabilities, radio state, upload ledger/queue summary,
+  settings, activity and session log tails for troubleshooting. See
+  [docs/diagnostics.md](docs/diagnostics.md).
 - **Toolchain Health** (System): audits versions of the external tools Cinder
   drives (hcxtools/hcxdumptool 8.x, hashcat 8.x, BlueZ, nmap, tshark, rtl_433,
   and more), flags missing/outdated packages, and runs confirmed apt install or
@@ -782,7 +792,10 @@ cap). **Wardrive files** (from Wardrive, Nightrider `f` or the command
 palette) manages recordings with checkboxes, per-service WiGLE/WDGWars
 uploaded/failed/queued/recording badges, batch upload of selected files, file
 details, and confirmed delete that also clears upload history and retry-queue
-entries. See [docs/wardrive-files.md](docs/wardrive-files.md). The
+entries. The web UI mirrors this with per-file checkboxes, select-all,
+upload/delete-selected batch actions and status badges. Uploads show speed,
+ETA and server counters/quota stats; **TEST WiGLE / TEST WDGWARS** checks keys
+before uploading. See [docs/wardrive-files.md](docs/wardrive-files.md). The
 internal brcmfmac radio cannot monitor but does support the managed Recon
 fallback; USB Realtek 8812AU/8821AU and ALFA AWUS036ACS (RTL8811AU) adapters
 are supported by the image's `rtl88XXau` driver for full monitor capture.

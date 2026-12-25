@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.75.0 — 2026-12-25
+
+### Upload workflow quick wins
+
+- **Web UI wardrive multi-select**: the Cinder web UI file manager now has
+  per-file checkboxes plus SELECT ALL, UPLOAD SELECTED (N) and DELETE
+  SELECTED (N) buttons. The backend uploads a selected batch sequentially and
+  reports `current (done/total)` progress in `/api/nightrider`; delete handles
+  batches and still blocks the active recording. Files show `WiGLE OK/FAIL/-`,
+  `WDGWars OK/FAIL/-`, `queued` and `uploaded` badges.
+- **Upload speed/ETA and server stats**: curl upload progress now includes
+  speed and ETA in the Output screen/labels (`1.8 MB/s · ETA 0:45`) using the
+  actual part size, while progress percentages remain mapped to the overall
+  bar. WiGLE/WDGWars JSON responses are summarised with numeric counters and
+  quota fields (`imported`, `duplicates`, `bad_rows`, `no_gps`, `quota_*`, …)
+  in the log, ledger message and details view.
+- **Key validator**: added **TEST WiGLE** (GET `/api/v2/profile/user`) and
+  **TEST WDGWARS** (GET `/api/me`) buttons to the web UI keys panel, a new
+  `/api/nightrider/test-keys` endpoint, `Wardrive files → T` on-device key
+  testing, and `wardrive.validate_wigle_key` / `validate_wdgwars_key` /
+  `test_keys` helpers. Invalid/missing keys are reported without uploading a
+  CSV; the keys themselves are never echoed back.
+- **Auto-upload and retention settings**: new Settings → **Auto-upload
+  wardrives** (default off), **Wardrive retention** days and **Wardrive
+  storage cap** MiB. When auto-upload is enabled, stopping Wardrive/Nightrider
+  queues the finished CSV; if on Wi-Fi and charging it starts a background
+  upload immediately, otherwise it stays queued with the reason. Retention
+  deletes only files uploaded to all configured services, respects the active
+  recording, enforces the storage cap oldest-first, and runs from the
+  background upload worker and CSV tools.
+- **Wardrive CSV tools** (Wardrive files → `C`, command palette): streaming
+  summary (rows/WiFi/BLE/BLE-only/upload status), export summary text to
+  `loot/wardrive/summary-*.txt`, merge selected/all into a new deduplicated
+  CSV, compact/dedupe files atomically (clearing upload ledger/queue for
+  changed files), strip BLE rows into new `-wifi.csv` copies, remove BLE-only
+  files, and apply retention on demand.
+- **Redacted diagnostics bundle**: System → **Diagnostics bundle** writes
+  `loot/diagnostics/cinder-diagnostics-*.zip` (0600) with manifest, system
+  health, toolchain status, capabilities, radio/Bluetooth state, upload
+  keys/ledger/queue summary (booleans only), settings (password hash
+  redacted), recent activity and redacted session log tails. API tokens/keys,
+  passwords, 64-hex secrets, Authorization values and URL credentials are
+  scrubbed; credential files are never included.
+
+Added 16 tests covering upload progress/stats/keys, batch web UI upload/delete
+and key checks, auto-queue conditions and worker, retention/cap cleanup,
+CSV merge/compact/strip/delete/summary, diagnostics redaction and screens; the
+suite is 920 passed, 1 skipped.
+
 ## 0.74.0 — 2026-12-25
 
 ### Fixed: progress label vs bar, and WDGWars prep/retry

@@ -218,11 +218,72 @@ def process_pending(paths, job=None, log=None, log_results: bool = False,
     return results
 
 
+def _auto_upload_item(paths, file_name: str, log=None) -> None:
+    items = load(paths)
+    item = next((row for row in items if row.get("file") == file_name), None)
+    if item is None:
+        return
+    try:
+        state, ok, message = process_item(paths, item, force=True)
+    except Exception as exc:  # noqa: BLE001 - background worker boundary
+        state, ok, message = "pending", False, str(exc)
+    if state == "done":
+        remove(paths, file_name)
+    else:
+        current = load(paths)
+        for row in current:
+            if row.get("file") == file_name:
+                row.update(item)
+                break
+        save(paths, current)
+    if log is not None:
+        log.event("wardrive", "upload", file=file_name, ok=ok,
+                  detail=str(message)[:160])
+
+
+def auto_queue_on_stop(paths, file_name: str, settings, log=None) -> str:
+    """Queue a completed recording on stop and auto-upload if ready."""
+    if not getattr(settings, "wardrive_auto_upload", False):
+        return "disabled"
+    target = wardrive.find_file(paths, str(file_name or ""))
+    if target is None:
+        return "missing"
+    keys = wardrive.upload_key_status(paths)
+    if not keys["wigle"] and not (keys["wdgwars"] and keys["wdgwars_valid"]):
+        return "no keys"
+    if enqueue(paths, target.name) is None:
+        return "missing"
+    ready, reason = wardrive.auto_upload_ready(settings)
+    if not ready:
+        if log is not None:
+            log.event("wardrive", "queued", file=target.name, detail=reason)
+        return f"queued ({reason})"
+    threading.Thread(
+        target=_auto_upload_item, args=(paths, target.name, log),
+        name="cinder-auto-upload", daemon=True).start()
+    return "started"
+
+
+def run_retention_if_configured(paths, log=None):
+    try:
+        from ..config import load_settings
+        if not hasattr(paths, "settings"):
+            return None
+        settings = load_settings(paths)
+        if not (getattr(settings, "wardrive_retention_days", 0)
+                or getattr(settings, "wardrive_storage_cap_mb", 0)):
+            return None
+        return wardrive.apply_retention(paths, settings, log=log)
+    except Exception:  # noqa: BLE001 - background maintenance
+        return None
+
+
 def worker_loop(paths, log=None, stop_event: threading.Event | None = None,
                 interval: float = 30.0) -> None:
     stop = stop_event or threading.Event()
     while not stop.wait(interval):
         try:
+            run_retention_if_configured(paths, log)
             if not load(paths):
                 continue
             if not online():

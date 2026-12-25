@@ -48,6 +48,17 @@ class SettingsScreen(ListScreen):
             MenuItem("Monitor-mode wardrive",
                      _onoff(getattr(s, "wardrive_monitor", True)),
                      status="available", icon="wifi"),
+            MenuItem("Auto-upload wardrives",
+                     _onoff(getattr(s, "wardrive_auto_upload", False)),
+                     status="available", icon="net"),
+            MenuItem("Wardrive retention",
+                     (f"{int(getattr(s, 'wardrive_retention_days', 0) or 0)} days"
+                      if getattr(s, "wardrive_retention_days", 0) else "off"),
+                     status="available", icon="logs"),
+            MenuItem("Wardrive storage cap",
+                     (f"{int(getattr(s, 'wardrive_storage_cap_mb', 0) or 0)} MiB"
+                      if getattr(s, "wardrive_storage_cap_mb", 0) else "off"),
+                     status="available", icon="logs"),
             MenuItem("Accent colour", accent_detail, status="available", icon="settings"),
             MenuItem("Clock in status bar", _onoff(s.show_clock), status="available", icon="clock"),
             MenuItem("Reduced motion", _onoff(s.reduced_motion), status="available", icon="settings"),
@@ -120,6 +131,26 @@ class SettingsScreen(ListScreen):
             s.wardrive_monitor = not getattr(s, "wardrive_monitor", True)
             self._apply()
             self.app.toast("Monitor wardrive " + _onoff(s.wardrive_monitor))
+        elif item.label == "Auto-upload wardrives":
+            s.wardrive_auto_upload = not getattr(
+                s, "wardrive_auto_upload", False)
+            self._apply()
+            self.app.toast("Auto-upload " + _onoff(s.wardrive_auto_upload)
+                           + " · Wi-Fi + charger")
+        elif item.label == "Wardrive retention":
+            self.app.prompt(
+                "Wardrive retention",
+                "Delete uploaded CSVs older than N days (0 = off, max 3650)",
+                str(getattr(s, "wardrive_retention_days", 0)),
+                lambda text: self._set_int(
+                    text, 0, 3650, "wardrive_retention_days"), max_len=5)
+        elif item.label == "Wardrive storage cap":
+            self.app.prompt(
+                "Wardrive storage cap",
+                "Keep uploaded wardrive CSVs under N MiB (0 = off)",
+                str(getattr(s, "wardrive_storage_cap_mb", 0)),
+                lambda text: self._set_int(
+                    text, 0, 1048576, "wardrive_storage_cap_mb"), max_len=7)
         elif item.label == "Accent colour":
             if s.theme != "cinder-default":
                 self.app.toast("this theme controls its own accent")

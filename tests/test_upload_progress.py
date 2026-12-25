@@ -376,7 +376,7 @@ def test_upload_both_labels_match_progress_and_runs_wdgwars(
     # Every percentage label agrees with the overall bar fraction.
     import re as _re
     for value, text in samples:
-        match = _re.search(r"(\d{1,3})%$", text)
+        match = _re.search(r"(\d{1,3})%", text)
         if match:
             assert int(match.group(1)) == round(value * 100), (value, text)
     joined = "\n".join(job.lines)
@@ -425,3 +425,115 @@ def test_wdgwars_large_mixed_csv_filters_ble_and_splits_streaming(
     assert wifi_rows == 8
     assert list((tmp_path / "wardrive").glob("upload-part-*.csv")) == []
     assert not list((tmp_path / "wardrive").glob("wdgwars-*.csv"))
+
+
+def test_speed_eta_formatting_and_progress_text(monkeypatch, tmp_path):
+    assert wardrive._format_speed(512) == "512 B/s"
+    assert wardrive._format_speed(2048) == "2 KB/s"
+    assert wardrive._format_speed(2.5 * 1024 * 1024) == "2.5 MB/s"
+    assert wardrive._format_eta(65) == "1:05"
+    assert wardrive._format_eta(3660) == "1h01m"
+    paths, target = _setup_upload(monkeypatch, tmp_path)
+    target.write_text(target.read_text() + "x" * 2048, encoding="utf-8")
+
+    def fake_popen(argv, **kwargs):
+        return FakeProgressProc(
+            [json.dumps({"success": True, "message": "ok"}).encode()],
+            [b"\r########## 50.0%", b"\r#################### 100.0%"],
+            lifetime=0.08)
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", fake_popen)
+    job = DummyJob()
+    ok, _message = wardrive.upload(paths, target, job)
+    assert ok
+    assert any("ETA" in text and ("/s" in text) for text in job.progress_texts)
+    assert any("upload 50%" in line and "/s" in line for line in job.lines)
+
+
+def test_upload_stats_summarises_counts_and_quota():
+    data = {"ok": True, "message": "imported",
+            "imported": 701, "captured": 1, "updated": 0,
+            "duplicates": 56673, "no_gps": 0, "bad_rows": 3,
+            "quota_remaining": 4, "quota_limit": 10, "total": 48421278}
+    stats = wardrive.upload_stats(data)
+    assert "imported 701" in stats
+    assert "duplicates 56673" in stats
+    assert "bad_rows 3" in stats
+    assert "quota_remaining 4" in stats
+    assert "quota_limit 10" in stats
+    combined = wardrive.with_upload_stats("upload accepted", data)
+    assert combined.startswith("upload accepted · ")
+    assert wardrive.with_upload_stats("upload accepted", {}) == "upload accepted"
+    nested = wardrive.upload_stats({"ok": True, "result": {"rows": 12},
+                                    "quota": {"remaining": 2}})
+    assert "result.rows 12" in nested
+    assert "quota.remaining 2" in nested
+
+
+def test_wdgwars_success_includes_server_stats(monkeypatch, tmp_path):
+    paths, target = _setup_upload(monkeypatch, tmp_path)
+
+    def fake_popen(argv, **kwargs):
+        return FakeProgressProc(
+            [json.dumps({"ok": True, "message": "imported",
+                         "imported": 12, "duplicates": 5,
+                         "bad_rows": 1}).encode()],
+            [b"\r#################### 100.0%"], lifetime=0.06)
+
+    monkeypatch.setattr(wardrive.subprocess, "Popen", fake_popen)
+    job = DummyJob()
+    ok, message = wardrive.upload_wdgwars(paths, target, job)
+    assert ok
+    assert "imported" in message and "imported 12" in message
+    assert "duplicates 5" in message and "bad_rows 1" in message
+
+
+def test_key_validators(monkeypatch, tmp_path):
+    paths = _paths(tmp_path)
+    monkeypatch.setattr(wardrive, "tool", lambda name: "/usr/bin/curl")
+    calls = []
+
+    def fake_run(argv, timeout=8.0, input_text=None):
+        calls.append(argv)
+        url = argv[-3] if "--write-out" in argv else argv[-1]
+        if "profile/user" in " ".join(argv):
+            valid = any("real-name:real-token" in part for part in argv)
+            if valid:
+                return 0, ('{"user": {"displayName": "Tester"}}\n'
+                           "__HTTP__200"), ""
+            return 0, '{"message": "no"}\n__HTTP__401', ""
+        if "wdgwars.pl/api/me" in " ".join(argv):
+            valid = any("a" * 64 in part for part in argv)
+            if valid:
+                return 0, '{"user": {"username": "Operator"}}\n__HTTP__200', ""
+            return 0, '{"ok": false, "error": "Invalid API key"}\n__HTTP__401', ""
+        return 1, "", "unexpected"
+
+    monkeypatch.setattr(wardrive, "run", fake_run)
+    assert wardrive.validate_wigle_key(paths)[0] is False
+    assert "not set" in wardrive.validate_wigle_key(paths)[1]
+    wardrive.save_credentials(paths, "real-name", "real-token")
+    ok, msg = wardrive.validate_wigle_key(paths)
+    assert ok and "valid" in msg and "Tester" in msg
+    assert "real-token" not in msg
+    wardrive.save_credentials(paths, "bad", "bad")
+    ok, msg = wardrive.validate_wigle_key(paths)
+    assert not ok and "invalid" in msg.lower()
+    assert "bad" not in msg.replace("bad ", "")
+    wardrive.save_wdgwars_key(paths, "a" * 64)
+    ok, msg = wardrive.validate_wdgwars_key(paths)
+    assert ok and "valid" in msg and "Operator" in msg
+    wardrive.save_wdgwars_key(paths, "b" * 64)
+    ok, msg = wardrive.validate_wdgwars_key(paths)
+    assert not ok and "invalid" in msg.lower()
+    wardrive.save_wdgwars_key(paths, "abc")
+    ok, msg = wardrive.validate_wdgwars_key(paths)
+    assert not ok and "64 hex" in msg
+    # test_keys runs both configured checks and logs results.
+    wardrive.save_credentials(paths, "real-name", "real-token")
+    wardrive.save_wdgwars_key(paths, "a" * 64)
+    job = DummyJob()
+    ok, summary = wardrive.test_keys(paths, job)
+    assert ok and "WiGLE: OK" in summary and "WDGWars: OK" in summary
+    assert any("test WiGLE key" in line for line in job.lines)
+    assert any("test WDGWars key" in line for line in job.lines)

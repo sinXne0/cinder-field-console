@@ -231,13 +231,16 @@ class NightriderScreen(Screen):
                 path, duration=elapsed, stats=stats, source=source,
                 started_at=stopped_wall - elapsed, stopped_at=stopped_wall)
             nightrider.save_summary(path, summary)
-            queued = any(item.get("file") == file_name
-                         for item in upload_queue.load(self.app.paths))
+            auto = upload_queue.auto_queue_on_stop(
+                self.app.paths, file_name, self.app.settings, self.app.log)
+            queued = (auto != "disabled") or any(
+                item.get("file") == file_name
+                for item in upload_queue.load(self.app.paths))
             self.app.log.event(
                 "nightrider", "stop", ok=True,
                 detail=file_name or "waiting for GPS fix")
             job.progress(1.0, "stopped")
-            return summary, queued
+            return summary, queued, auto
 
         def done(job):
             self._stopping = False
@@ -246,15 +249,19 @@ class NightriderScreen(Screen):
                 self.app.toast("stop failed: " + job.error[:44])
                 self.app.invalidate()
                 return
-            summary, queued = (job.result if isinstance(job.result, tuple)
-                               else ({}, False))
+            result = job.result if isinstance(job.result, tuple) else ()
+            summary = result[0] if len(result) > 0 else {}
+            queued = bool(result[1]) if len(result) > 1 else False
+            auto = str(result[2]) if len(result) > 2 else "disabled"
             self.app.toast("Nightrider stopped")
             if summary.get("file"):
                 from .base import TextScreen
+                lines = nightrider.summary_lines(summary, queued)
+                if auto != "disabled":
+                    lines += ["", f"auto-upload: {auto}"]
                 self.app.push(TextScreen(
                     self.app, "Wardrive summary",
-                    nightrider.summary_lines(summary, queued),
-                    "Field / Nightrider / Summary"))
+                    lines, "Field / Nightrider / Summary"))
             else:
                 self.app.toast("stopped before GPS fix; no CSV created")
             self.app.invalidate()

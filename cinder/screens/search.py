@@ -81,6 +81,12 @@ class SearchScreen(ListScreen):
         add("Wardrive files", "select, upload or delete wardrive CSVs",
             "logs", "wardrive files upload delete wigle wdgwars",
             self._push_wardrive_files, "Action")
+        add("Wardrive CSV tools", "summary, merge, dedupe, strip BLE, retention",
+            "logs", "wardrive csv merge dedupe compact strip ble summary retention",
+            self._push_wardrive_tools, "Action")
+        add("Diagnostics bundle", "redacted logs, versions and status ZIP",
+            "logs", "diagnostics bundle zip logs support debug",
+            self._push_diagnostics, "Action")
         add("Loot", "captures, handshakes and payload output",
             "logs", "loot files pcap handshake", self._push_loot, "Action")
         add("Logs", "session history and current log",
@@ -204,6 +210,18 @@ class SearchScreen(ListScreen):
     def _push_wardrive_files(self) -> None:
         from .wardrive_files import WardriveFilesScreen
         self.app.push(WardriveFilesScreen(self.app))
+
+    def _push_wardrive_tools(self) -> None:
+        from .wardrive_tools import WardriveToolsScreen
+        self.app.push(WardriveToolsScreen(self.app))
+
+    def _push_diagnostics(self) -> None:
+        from .system_screen import SystemScreen
+        screen = SystemScreen(self.app)
+        self.app.push(screen)
+        method = getattr(screen, "_diagnostics_bundle", None)
+        if method is not None:
+            method()
 
     def _push_updates(self) -> None:
         from .system_screen import UpdatesScreen

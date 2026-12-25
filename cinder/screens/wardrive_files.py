@@ -39,6 +39,8 @@ _HELP = [
     "U      upload selected (or current file)",
     "D      delete selected (or current file)",
     "Enter  file details and messages",
+    "C      CSV tools (merge, dedupe, summary)",
+    "T      test saved WiGLE/WDGWars keys",
     "R      refresh    ?  help    Esc  back",
     "",
     "# Notes",
@@ -238,6 +240,14 @@ class WardriveFilesScreen(ListScreen):
             self.app.push(TextScreen(self.app, "Wardrive files help", _HELP,
                                      self.breadcrumb + " / Help"))
             return True
+        if event.key == "c":
+            from .wardrive_tools import WardriveToolsScreen
+            self.app.push(WardriveToolsScreen(
+                self.app, selected=sorted(self.selected)))
+            return True
+        if event.key == "t":
+            self._test_keys()
+            return True
         if event.key == "r":
             self.refresh()
             self.app.invalidate()
@@ -322,6 +332,36 @@ class WardriveFilesScreen(ListScreen):
         self.app.require_active("", body,
                                 lambda: self._do_upload_many(paths),
                                 confirm_label="Upload")
+
+    def _test_keys(self) -> None:
+        if self.app.radio_sim:
+            self.app.toast("simulator: key test skipped")
+            return
+        keys = wardrive.upload_key_status(self.app.paths)
+        if not keys["wigle"] and not keys["wdgwars"]:
+            self.app.toast("no API keys configured")
+            return
+
+        def work(job):
+            job.log("# testing saved API keys (no upload)")
+            ok, message = wardrive.test_keys(self.app.paths, job)
+            job.log(("+ " if ok else "! ") + "key check finished")
+            job.progress(1.0, "done" if ok else "failed")
+            return ok, message
+
+        def done(job):
+            if job.error:
+                self.app.toast("key test failed: " + job.error[:44])
+                return
+            ok = False
+            if isinstance(job.result, tuple) and job.result:
+                ok = bool(job.result[0])
+            self.app.toast("API keys valid" if ok
+                           else "API key check failed · see output")
+
+        run_job_output(self.app, "Test API keys", work,
+                       self.breadcrumb + " / Keys", timeout=50,
+                       on_done=done)
 
     def _do_upload_many(self, paths: list[Path]) -> None:
         keys = wardrive.upload_key_status(self.app.paths)
