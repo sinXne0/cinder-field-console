@@ -44,6 +44,38 @@ if [ ! -f "$KEY" ]; then
     exit 1
 fi
 
+# Release notes come from the matching CHANGELOG section so the Updates
+# screen can show what changed before applying an update.
+NOTES=$(python3 - "$VERSION" <<'PY'
+import json
+import re
+import sys
+from pathlib import Path
+
+version = sys.argv[1]
+try:
+    text = Path("CHANGELOG.md").read_text(encoding="utf-8")
+except OSError:
+    text = ""
+match = re.search(rf"^##\s+{re.escape(version)}[^\n]*\n(.*?)(?=^##\s|\Z)",
+                  text, re.S | re.M)
+lines = []
+if match:
+    for line in match.group(1).splitlines():
+        if line.startswith("### "):
+            lines.append(line[4:].strip())
+        else:
+            lines.append(line.rstrip())
+    while lines and not lines[0].strip():
+        lines.pop(0)
+    while lines and not lines[-1].strip():
+        lines.pop()
+    lines = lines[:40]
+notes = "\n".join(lines)[:2800].strip() or f"CINDER {version}"
+print(json.dumps(notes))
+PY
+)
+
 cat > "$OUT/version.json" <<EOF
 {
   "product": "cinder",
@@ -52,7 +84,7 @@ cat > "$OUT/version.json" <<EOF
   "channel": "stable",
   "artifact": "$TARBALL",
   "sha256": "$SHA256",
-  "notes": "CINDER $VERSION"
+  "notes": $NOTES
 }
 EOF
 
