@@ -20,7 +20,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import radio, scalpel
+from . import hctools, radio, scalpel
 from .capability import run, tool
 
 BSSID_RE = re.compile(r"^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$")
@@ -278,11 +278,13 @@ def pmkid(paths, target: scalpel.Target, timeout: int, job) -> Path | None:
             bpf = None
     else:
         bpf = None
-    argv = ["hcxdumptool", "-i", iface, "-c", channel, "-w", str(pcap),
-            "--rds=1"]
-    if bpf is not None:
-        argv += ["--bpf", str(bpf)]
+    argv = hctools.capture_argv(iface, channel, str(pcap),
+                                str(bpf) if bpf is not None else None)
+    job.log("# tools " + hctools.version_banner())
     job.log(f"# PMKID target {target.ssid or '<hidden>'} {target.bssid} ch{target.channel}")
+    compat = hctools.compatibility()
+    for warning in compat["warnings"][:3]:
+        job.log("! " + warning)
     try:
         _run_live(argv, job, timeout=max(20, min(300, int(timeout))))
     finally:
@@ -297,7 +299,11 @@ def pmkid(paths, target: scalpel.Target, timeout: int, job) -> Path | None:
         if line.strip():
             job.log(line.rstrip())
     if hash_path.exists() and hash_path.stat().st_size:
-        job.log(f"+ hashcat 22000: {hash_path}")
+        info = hctools.inspect_hash_file(hash_path)
+        job.log(f"+ hashcat 22000: {hash_path} "
+                f"({hctools.format_summary(info)})")
+        if info.get("needs_hashcat8"):
+            job.log("! WPA*03/WPA*04 FT-PSK hashes require hashcat 8+")
     job.log(f"+ capture: {pcap}")
     return pcap
 

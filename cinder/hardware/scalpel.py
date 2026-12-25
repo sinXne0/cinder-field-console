@@ -24,7 +24,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import radio, wifi
+from . import hctools, radio, wifi
 from .capability import run, tool
 
 ACTIVE_TIMEOUT = 120
@@ -248,8 +248,16 @@ def export_handshake(capture: Path, job) -> list[Path]:
             if line.strip():
                 job.log(line.rstrip())
         if rc == 0 and out.exists() and out.stat().st_size:
+            info = hctools.inspect_hash_file(out)
+            job.log(f"+ hashcat 22000 {out} ({hctools.format_summary(info)})")
+            if info.get("needs_hashcat8"):
+                version, _line, _error = hctools.parse_tool_version("hashcat")
+                if version and not hctools.hashcat_supports_ft(version):
+                    job.log(f"! WPA*03/WPA*04 need hashcat 8+ "
+                            f"(found {hctools.version_text(version)})")
+                else:
+                    job.log("! FT-PSK hashes (WPA*03/WPA*04) require hashcat 8+")
             exports.append(out)
-            job.log(f"+ hashcat 22000 {out}")
     john = _tool_path("wpapcap2john", "/usr/sbin/wpapcap2john", "/usr/bin/wpapcap2john")
     if john:
         rc, stdout, stderr = run([john, str(capture)], timeout=30)

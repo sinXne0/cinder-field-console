@@ -30,6 +30,8 @@ class SystemScreen(ListScreen):
             MenuItem("Power / thermal", "battery + temp", status="available", icon="power"),
             MenuItem("Health & storage", self.app.storage_text(), status="available",
                      icon="shield"),
+            MenuItem("Toolchain health", "tool versions + apt updates",
+                     status="available", icon="code"),
             MenuItem("Network addresses", "ip addr", status="available", icon="net"),
             MenuItem("Updates", "image-based", status="available", icon="code"),
             MenuItem("Stop all radio", "panic stop + restore adapters",
@@ -64,6 +66,9 @@ class SystemScreen(ListScreen):
         elif item.label == "Health & storage":
             from .health import HealthScreen
             self.app.push(HealthScreen(self.app))
+        elif item.label == "Toolchain health":
+            from .toolchain import ToolchainScreen
+            self.app.push(ToolchainScreen(self.app))
         elif item.label == "Loot":
             from .loot import LootScreen
             self.app.push(LootScreen(self.app))

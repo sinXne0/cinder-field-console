@@ -45,6 +45,8 @@ class WifiScreen(ListScreen):
                      else "none saved yet",
                      status="available", icon="logs"),
             MenuItem("Cached scan list", "text view", status="available", icon="logs"),
+            MenuItem("AP posture audit", "WPA3 / PMF / WPS / Wi-Fi 7",
+                     status="available", icon="shield"),
             MenuItem("Quick rescan", "one-shot", status="available", icon="ir",
                      meta={"active": True}),
             MenuItem("Wi-Fi Attack Lab", "deauth / PMKID / rogue AP",
@@ -85,6 +87,9 @@ class WifiScreen(ListScreen):
         elif item.label == "Cached scan list":
             run_output(self.app, "Cached scan", lambda job: self._text_job(job, self._cached_text()),
                        "Wi-Fi")
+        elif item.label == "AP posture audit":
+            from .posture import PostureScreen
+            self.app.push(PostureScreen(self.app))
         elif item.label == "Quick rescan":
             self.app.require_active("", "Request a one-shot Wi-Fi rescan (transmits probe "
                                     "requests).", self._rescan)

@@ -143,6 +143,22 @@ updates run while Cinder is idle.
   action asks for confirmation; profiles stay in `loot/nfc` (0600). MIFARE
   Classic dumps remain available through the stock RFID app shortcut (`o`).
   See [docs/nfc.md](docs/nfc.md).
+- **Wi-Fi Posture Audit** (Field / Wi-Fi) grades each AP from cached scan IEs:
+  WPA3/SAE, WPA2/WPA3 transition mode, PMF required/optional/off, WPS, legacy
+  WPA/TKIP/WEP, 802.11r/k/v hints and Wi-Fi 6/7 (HE/EHT/MLO). Passive cached
+  refresh or a confirmed active scan, exportable to `loot/posture`. See
+  [docs/posture.md](docs/posture.md).
+- **BLE GATT Lab** (Tools / Bluetooth): scan for BLE devices, connect through
+  the bundled Bumble stack, enumerate services/characteristics/descriptors,
+  read values, write hex payloads, subscribe to notifications and save local
+  profiles under `loot/gatt`. Writes and subscriptions are confirmed and
+  `bluetoothd` is restored on disconnect. See [docs/gatt.md](docs/gatt.md).
+- **Toolchain Health** (System): audits versions of the external tools Cinder
+  drives (hcxtools/hcxdumptool 8.x, hashcat 8.x, BlueZ, nmap, tshark, rtl_433,
+  and more), flags missing/outdated packages, and runs confirmed apt install or
+  upgrade with live output. hcxtools 8 `WPA*03`/`WPA*04` FT-PSK hash lines are
+  detected before cracking and require hashcat 8+. See
+  [docs/toolchain.md](docs/toolchain.md).
 - **Store** module: launches the original CardputerZero AppStore natively on
   the device framebuffer, the same app the stock firmware opens. Store tools
   (QR sign-in, permissions, package repair, background installs and service)

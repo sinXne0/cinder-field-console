@@ -127,6 +127,7 @@ class App:
         self.aftermath_session = None
         self.nfc_session = None
         self.nfc_card = None
+        self.gatt_session = None
         self.tracker_monitor = None
         self.rfsurvey_session = None
         self.jobs: list = []
@@ -202,6 +203,9 @@ class App:
             "trackers": self._tracker_cap(),
             "rfsurvey": self._survey_cap(),
             "attacklab": self._attack_cap(),
+            "posture": self._posture_cap(),
+            "gatt": self._gatt_cap(),
+            "toolchain": self._toolchain_cap(),
             "ktox": self._ktox_cap(),
             "plug": self._plug_cap(),
             "bluekey": self._bluekey_cap(),
@@ -288,6 +292,40 @@ class App:
         except Exception as exc:
             return Capability("attacklab", "Wi-Fi Attack Lab", "unavailable",
                               str(exc), ["airmon-ng", "aireplay-ng"])
+
+    def _posture_cap(self) -> Capability:
+        if self.radio_sim:
+            return Capability("posture", "Wi-Fi Posture", "unverified",
+                              "simulator; cached iw/NetworkManager scan fixture",
+                              ["iw", "nmcli"])
+        status = "ready" if (tool("iw") or tool("nmcli")) else "unavailable"
+        detail = ("parses cached scan data; no monitor adapter needed"
+                  if status == "ready" else "iw and nmcli are missing")
+        return Capability("posture", "Wi-Fi Posture", status, detail, ["iw", "nmcli"])
+
+    def _gatt_cap(self) -> Capability:
+        if self.radio_sim:
+            return Capability("gatt", "BLE GATT", "unverified",
+                              "simulator; BLE GATT fixture",
+                              ["bluetoothctl", "systemctl"])
+        try:
+            from .hardware import gatt as gatt_hw
+            status, detail = gatt_hw.capability()
+            return Capability("gatt", "BLE GATT", status, detail,
+                              ["bluetoothctl", "systemctl"])
+        except Exception as exc:
+            return Capability("gatt", "BLE GATT", "unavailable", str(exc),
+                              ["bluetoothctl", "systemctl"])
+
+    def _toolchain_cap(self) -> Capability:
+        if self.radio_sim:
+            return Capability("toolchain", "Toolchain Health", "unverified",
+                              "simulator; package versions fixture", ["apt-get"])
+        present = tool("apt-get") is not None
+        return Capability(
+            "toolchain", "Toolchain Health", "ready" if present else "degraded",
+            "version audit + confirmed apt install/upgrade" if present
+            else "version audit only; apt-get is missing", ["apt-get"])
 
     def _ktox_cap(self) -> Capability:
         if self.sim:
@@ -737,6 +775,14 @@ class App:
         self.spectrum_session = None
         self.pwnagotchi = None
         self.recon_scanner = None
+        try:
+            session = getattr(self, "gatt_session", None)
+            if session is not None:
+                from .hardware import gatt as gatt_hw
+                gatt_hw.disconnect(session)
+                self.gatt_session = None
+        except Exception:
+            pass
         try:
             from .hardware import mitm
             if mitm.running():
@@ -1296,6 +1342,14 @@ class App:
             except Exception:
                 pass
             self.rfsurvey_session = None
+        gatt_session = getattr(self, "gatt_session", None)
+        if gatt_session is not None:
+            try:
+                from .hardware import gatt as gatt_hw
+                gatt_hw.disconnect(gatt_session)
+            except Exception:
+                pass
+            self.gatt_session = None
         for attr in ("spectrum_session", "people_radar", "wifi_finder",
                      "subghz", "nightrider_session", "pwnagotchi",
                      "onslaught_session", "aftermath_session", "nfc_session"):

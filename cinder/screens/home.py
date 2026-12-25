@@ -39,6 +39,7 @@ MODULES = [
     ("wifi", "Wi-Fi", "wifi", "passive scan", "field"),
     ("bluetooth", "Bluetooth", "bt", "recon", "field"),
     ("recon", "Recon", "net", "APs + clients", "field"),
+    ("posture", "Wi-Fi Posture", "shield", "WPA3 / PMF audit", "field"),
     ("pwnagotchi", "Pwnagotchi", "wifi", "auto handshakes", "field"),
     ("nightrider", "Nightrider", "wifi", "WiFi + BLE wardrive", "field"),
     ("gps", "GPS", "net", "receiver + satellites", "field"),
@@ -68,6 +69,7 @@ MODULES = [
     ("payloads", "Payloads", "code", "python", "tools"),
     ("ir", "Infrared", "ir", "LIRC", "tools"),
     ("bluekey", "BlueKey", "bt", "BLE HID", "tools"),
+    ("gatt", "BLE GATT", "bt", "services + read/write", "tools"),
     ("usb", "USB", "usb", "serial", "tools"),
     ("adapters", "Adapters", "wifi", "Wi-Fi + BT + USB serial", "tools"),
     ("gpio", "GPIO", "gpio", "read-only", "tools"),
@@ -75,6 +77,7 @@ MODULES = [
     # System
     ("logs", "Logs", "logs", "session", "system"),
     ("loot", "Loot", "logs", "browse + clear", "system"),
+    ("toolchain", "Toolchain", "settings", "versions + updates", "system"),
     ("settings", "Settings", "settings", "policy", "system"),
     ("help", "Help", "help", "recovery", "system"),
 ]
@@ -623,6 +626,14 @@ class HomeScreen(Screen):
         if key == "bluekey":
             from ..hardware import bluekey
             return bluekey.short_status()
+        if key == "gatt":
+            session = getattr(self.app, "gatt_session", None)
+            if session is not None and getattr(session, "state", "") == "connected":
+                return f"{len(session.services)} services"
+            return "read/write/notify"
+        if key == "toolchain":
+            from ..hardware import toolchain
+            return toolchain.short_status()
         if key == "zerodesk":
             from ..hardware import zerodesk
             if self.app.sim:
@@ -712,6 +723,9 @@ def _make_screen(app, key: str):
     if key == "bluetooth":
         from .bluetooth import BluetoothScreen
         return BluetoothScreen(app)
+    if key == "posture":
+        from .posture import PostureScreen
+        return PostureScreen(app)
     if key == "recon":
         from .recon import ReconScreen
         return ReconScreen(app)
@@ -802,6 +816,9 @@ def _make_screen(app, key: str):
     if key == "bluekey":
         from .bluekey import BlueKeyScreen
         return BlueKeyScreen(app)
+    if key == "gatt":
+        from .gatt import GattScreen
+        return GattScreen(app)
     if key == "usb":
         from .usb import USBScreen
         return USBScreen(app)
@@ -824,6 +841,9 @@ def _make_screen(app, key: str):
     if key == "settings":
         from .settings import SettingsScreen
         return SettingsScreen(app)
+    if key == "toolchain":
+        from .toolchain import ToolchainScreen
+        return ToolchainScreen(app)
     if key == "help":
         from .recovery import RecoveryScreen
         return RecoveryScreen(app)

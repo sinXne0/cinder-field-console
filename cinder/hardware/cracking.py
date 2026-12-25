@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import attacklab, scalpel
+from . import attacklab, hctools, scalpel
 from .capability import run, tool
 
 CAPTURE_SUFFIXES = {".pcap", ".pcapng", ".cap", ".22000", ".hccapx"}
@@ -217,6 +217,10 @@ def _convert_to_22000(capture: Path, job) -> Path | None:
         if line.strip():
             job.log(line.rstrip())
     if target.exists() and target.stat().st_size:
+        info = hctools.inspect_hash_file(target)
+        job.log("# converted " + hctools.format_summary(info))
+        if info.get("needs_hashcat8"):
+            job.log("! FT-PSK hash lines (WPA*03/WPA*04) require hashcat 8+")
         return target
     return None
 
@@ -251,6 +255,11 @@ def crack(paths, capture: Path, wordlist: Path, job,
             if target is None:
                 job.log("!could not convert capture to 22000")
                 return CrackResult(error="conversion failed")
+        version, _line, _error = hctools.parse_tool_version("hashcat")
+        job.log(f"# hashcat {hctools.version_text(version)}")
+        compatible, detail = hctools.check_hashcat_file(target, job.log)
+        if not compatible:
+            return CrackResult(error=detail, tool="hashcat")
         out_file = cracked_dir(paths) / f"{capture.stem}.hashcat.txt"
         out_file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         argv = ["hashcat", "-m", "22000", "--force", "--status",

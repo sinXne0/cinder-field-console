@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.70.0 — 2026-12-24
+
+### AP posture audit (Field)
+
+- Added **Field → Wi-Fi Posture** and a **Wi-Fi → AP posture audit** entry. It
+  parses cached `iw scan dump` blocks and NetworkManager scan rows into a
+  per-BSSID security grade (A–F) with findings, without needing a monitor
+  adapter or new probe requests.
+- Detects WPA3-SAE / SAE-H2E, OWE, WPA2/WPA3 transition mode, PMF
+  required/optional/off (RSN capabilities), WPS enabled/locked, legacy
+  WPA/TKIP/WEP, 802.11r/k/v hints, and Wi-Fi 6/7 (HE, EHT, MLO) indicators.
+- Grades and sorts APs with findings and a summary strip; active fresh scans
+  are scope-gated and confirmed, cached refresh is passive. Exports JSON under
+  `loot/posture/audit-*.json` (directory 0700, file 0600).
+
+### hcxtools 8.x / hashcat 8 compatibility
+
+- Added a shared `hctools` helper that parses installed versions, inspects
+  converted hash files and detects `WPA*03` / `WPA*04` WPA-FT-PSK lines.
+  Older hashcat builds reject those lines, so Attack Lab, Cracking and SCALPEL
+  now log exact versions and fail early with an actionable message when
+  hashcat 8+ is required. hcxdumptool 7/8 capture arguments are centralised and
+  kept compatible (band-suffixed channels, `--bpf`, `--rds`).
+- Toolchain Health flags hcxdumptool/hcxtools older than 8.1 and hashcat older
+  than 8.0, and warns when hcxdumptool and hcxpcapngtool are from mismatched
+  releases.
+
+### BLE GATT Lab (Tools)
+
+- Added **Tools → BLE GATT Lab** (also reachable from Bluetooth): scan BLE
+  devices, connect through the bundled Bumble HCI stack, enumerate services,
+  characteristics and descriptors, read values, write hex payloads, subscribe
+  to notifications, inspect UUID/handle/property details and save profiles under
+  `loot/gatt/` (0600). `bluetoothd` is paused while connected and restored on
+  disconnect, panic stop or exit. Writes, subscriptions and connections require
+  scope + confirmation; an in-memory simulator provides a full offline fixture
+  for host tests and screenshots.
+
+### System toolchain health
+
+- Added **System → Toolchain health**: audits the versions of 18 external tools
+  Cinder drives (hcxdumptool, hcxtools, hashcat, aircrack-ng, reaver, hostapd,
+  dnsmasq, bettercap, nmap, tshark, tcpdump, Responder, NetExec, arp-scan,
+  rtl_433, rtl_power, BlueZ tools) with grouped status, missing/outdated
+  summaries, a full text report, and confirmed **Install missing** /
+  **Upgrade outdated** actions that run `apt-get update` + `apt-get install`
+  with live output. No packages are removed or configured.
+
+Added 17 tests covering parsing, grading, exports, version/hash compatibility,
+cracking rejection, toolchain detection/apt planning, GATT models/session,
+screen flows and panic cleanup; the suite is 861 passed, 1 skipped.
+
 ## 0.69.0 — 2026-12-22
 
 ### AFTERMATH authenticated surface map (Network)

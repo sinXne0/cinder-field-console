@@ -36,6 +36,8 @@ class BluetoothScreen(ListScreen):
                      meta={"active": True}),
             MenuItem("Save baseline", "replace known set", status="available", icon="logs",
                      meta={"active": True}),
+            MenuItem("BLE GATT Lab", "services, read/write/notify", status="available",
+                     icon="bt", meta={"active": True}),
             MenuItem("Adapter capability", cap.status, status=cap.status, icon="settings"),
         ]
         if not cap.ok:
@@ -71,6 +73,9 @@ class BluetoothScreen(ListScreen):
         elif item.label == "Save baseline":
             self.app.require_active("", "Scan for 8 seconds and replace the local defensive "
                                     "Bluetooth baseline.", self._save_baseline)
+        elif item.label == "BLE GATT Lab":
+            from .gatt import GattScreen
+            self.app.push(GattScreen(self.app))
         elif item.label == "Adapter capability":
             self.app.push(TextScreen(self.app, "BT capability",
                                      [self.app.caps["bluetooth"].as_text(), ""] +
