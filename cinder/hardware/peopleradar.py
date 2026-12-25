@@ -226,7 +226,8 @@ class PeopleRadar:
             return
         self.status = "starting"
         self.error = ""
-        self._stop.clear()
+        stop = threading.Event()
+        self._stop = stop
         self._started = time.monotonic()
         self.dashboard = RadarDashboard(self)
         try:
@@ -236,15 +237,17 @@ class PeopleRadar:
             self.dashboard = None
         if not self.sim:
             self.csi.start()
-        self._thread = threading.Thread(target=self._loop, name="cinder-radar",
-                                        daemon=True)
+        self._thread = threading.Thread(target=self._loop, args=(stop,),
+                                        name="cinder-radar", daemon=True)
         self._thread.start()
         if not self.sim:
             self._ble_thread = threading.Thread(target=self._ble_loop,
+                                                args=(stop,),
                                                 name="cinder-radar-ble",
                                                 daemon=True)
             self._ble_thread.start()
             self._room_thread = threading.Thread(target=self._room_loop,
+                                                 args=(stop,),
                                                  name="cinder-radar-room",
                                                  daemon=True)
             self._room_thread.start()
@@ -253,20 +256,19 @@ class PeopleRadar:
                          "common_aps": 4, "aps": [], "profiles": ["Simulated Lab"]}
 
     def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=4)
-            self._thread = None
-        if self._ble_thread is not None:
-            self._ble_thread.join(timeout=4)
-            self._ble_thread = None
+        stop = self._stop
+        stop.set()
+        for name, timeout in (("_thread", 4.0), ("_ble_thread", 8.0),
+                              ("_room_thread", 3.0)):
+            thread = getattr(self, name)
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(timeout=timeout)
+            if thread is None or not thread.is_alive():
+                setattr(self, name, None)
         if self.dashboard is not None:
             self.dashboard.stop()
             self.dashboard = None
         self.csi.stop()
-        if self._room_thread is not None:
-            self._room_thread.join(timeout=3)
-            self._room_thread = None
         self.status = "idle"
         self.presence = False
         self.motion = 0.0
@@ -368,33 +370,33 @@ class PeopleRadar:
         }
 
     # ------------------------------------------------------------------
-    def _loop(self) -> None:
+    def _loop(self, stop: threading.Event) -> None:
         self.status = "running"
         if self.sim:
-            self._sim_loop()
+            self._sim_loop(stop)
             return
         if not self.iface:
             self.error = "no managed Wi-Fi interface; connect to an AP"
             self.status = "error"
             return
-        while not self._stop.is_set():
+        while not stop.is_set():
             self._sample()
-            self._stop.wait(0.2)
+            stop.wait(0.2)
         self.status = "idle"
 
-    def _ble_loop(self) -> None:
-        while not self._stop.is_set():
+    def _ble_loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             self.last_ble = time.monotonic()
             self._scan()
-            self._stop.wait(0.2)
+            stop.wait(0.2)
 
-    def _room_loop(self) -> None:
-        while not self._stop.is_set():
+    def _room_loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             rows = self.rooms.aps()
             snapshot = self.rooms.snapshot(rows)
             with self._lock:
                 self.room = snapshot
-            self._stop.wait(8.0)
+            stop.wait(8.0)
 
     def _sample(self) -> None:
         rssi = _read_rssi(self.iface)
@@ -494,9 +496,9 @@ class PeopleRadar:
                     target.distance = None
                     target.uncertainty = None
 
-    def _sim_loop(self) -> None:
+    def _sim_loop(self, stop: threading.Event) -> None:
         phase = 0.0
-        while not self._stop.is_set():
+        while not stop.is_set():
             phase += 0.2
             now = time.monotonic()
             rssi = int(-52 - 4 * math.sin(phase / 2))
@@ -527,7 +529,7 @@ class PeopleRadar:
                 target.history.append(target.distance)
                 if not self.selected:
                     self.selected = target.address
-            self._stop.wait(0.2)
+            stop.wait(0.2)
 
 
 class RadarDashboard:

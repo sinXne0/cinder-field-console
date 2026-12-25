@@ -38,7 +38,6 @@ def _ramp(value: float) -> tuple[int, int, int]:
 
 #: One pre-computed RGB triple per level keeps a 320-pixel row cheap.
 _LUT = [bytes(_ramp(index / 255.0)) for index in range(256)]
-_BG = bytes(theme.BG)
 
 
 def waterfall_image(rows, width: int, height: int) -> Image.Image:
@@ -58,13 +57,15 @@ def waterfall_image(rows, width: int, height: int) -> Image.Image:
             high = min(low + 1, count - 1)
             amount = position - low
             value = bins[low] * (1.0 - amount) + bins[high] * amount
-            body += _LUT[int(value * 255)]
+            level = max(0, min(255, int(value * 255)))
+            body += _LUT[level]
     padding = height - len(selected)
-    data = _BG * width * max(0, padding) + bytes(body)
+    data = bytes(theme.BG) * width * max(0, padding) + bytes(body)
     return Image.frombytes("RGB", (width, height), data)
 
 
 class SpectrumScreen(Screen):
+    arrow_aliases = "zxc"  # keep f = Freeze
     title = "Wi-Fi Spectrum"
     breadcrumb = "Field / Wi-Fi"
 
@@ -260,8 +261,8 @@ class SpectrumScreen(Screen):
                 self.app.toast(job.error[:70])
             else:
                 result = job.result if isinstance(job.result, tuple) else (False, "")
-                ok, why = result
-                self.app.toast(why[:70] if not ok else why[:70])
+                _ok, why = result
+                self.app.toast(str(why)[:70])
             self._sync_subtitle()
             self.app.invalidate()
             return True

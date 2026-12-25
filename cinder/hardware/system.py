@@ -104,9 +104,10 @@ def summary_lines() -> list[str]:
         "",
         "# addresses",
     ]
-    for iface, addr in addresses():
+    rows = addresses()
+    for iface, addr in rows:
         lines.append(f"{iface:<14} {addr}")
-    if not addresses():
+    if not rows:
         lines.append("no global addresses")
     lines += ["", "# interfaces", ]
     rc, out, _ = run(["ip", "-br", "link"], timeout=2)

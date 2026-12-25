@@ -409,6 +409,7 @@ class OutputScreen(TextScreen):
                            on_done=done)
 
     def on_tick(self, now: float) -> bool:
+        self.app.drain_ui()
         if self.job is not None:
             changed = False
             new = self.job.lines

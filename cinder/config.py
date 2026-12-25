@@ -145,7 +145,17 @@ class Settings:
     first_run: bool = True
 
 
-def _coerce(value, default):
+_INT_LIMITS = {
+    "webui_port": (1024, 65535),
+    "payload_timeout_default": (1, 600),
+    "payload_memory_mb": (32, 2048),
+    "log_retention_days": (1, 365),
+    "wardrive_retention_days": (0, 3650),
+    "wardrive_storage_cap_mb": (0, 1048576),
+}
+
+
+def _coerce(value, default, key: str = ""):
     if isinstance(default, bool):
         if isinstance(value, bool):
             return value
@@ -163,17 +173,9 @@ def _coerce(value, default):
             number = int(value)
         except (TypeError, ValueError):
             return default
-        limits = {
-            "webui_port": (1024, 65535),
-            "payload_timeout_default": (1, 600),
-            "payload_memory_mb": (32, 2048),
-            "log_retention_days": (1, 365),
-            "wardrive_retention_days": (0, 3650),
-            "wardrive_storage_cap_mb": (0, 1048576),
-        }
-        for key, (low, high) in limits.items():
-            if default == getattr(Settings, key, object()):
-                return max(low, min(high, number))
+        limit = _INT_LIMITS.get(key)
+        if limit is not None:
+            return max(limit[0], min(limit[1], number))
         return number
     if isinstance(default, float):
         try:
@@ -207,7 +209,7 @@ def load_settings(paths: Paths) -> Settings:
         raw["home_background"] = raw["arasa_background"]
     values = {}
     for key, default in asdict(defaults).items():
-        values[key] = _coerce(raw.get(key, default), default)
+        values[key] = _coerce(raw.get(key, default), default, key)
     if values.get("start_screen") not in ("home", "wifi"):
         values["start_screen"] = "home"
     if values.get("gps_source") not in ("auto", "phone", "dongle", "cap"):

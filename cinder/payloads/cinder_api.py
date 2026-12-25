@@ -173,31 +173,41 @@ def _scope() -> tuple[bool, list[str]]:
     return bool(raw.get("enabled", True)), [str(a) for a in raw.get("allow", [])]
 
 
+def _ip_in_scope(ip, allow) -> bool:
+    for entry in allow:
+        try:
+            net = ipaddress.ip_network(entry, strict=False)
+        except ValueError:
+            continue
+        if ip.version == net.version and ip in net:
+            return True
+    return False
+
+
 def scope_check(target: str) -> bool:
     enabled, allow = _scope()
     if not enabled:
         return True
     try:
-        ip = ipaddress.ip_address(target)
+        ip = ipaddress.ip_address(str(target).strip("[]"))
     except ValueError:
         ip = None
     if ip is not None:
-        for entry in allow:
-            try:
-                if ip.version == ipaddress.ip_network(entry, strict=False).version and \
-                        ip in ipaddress.ip_network(entry, strict=False):
-                    return True
-            except ValueError:
-                continue
-        return False
+        return _ip_in_scope(ip, allow)
     try:
         infos = socket.getaddrinfo(target, None, proto=socket.IPPROTO_TCP)
     except OSError:
         return False
+    addresses = []
     for info in infos:
-        if scope_check(info[4][0]):
-            return True
-    return False
+        try:
+            address = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            continue
+        if address not in addresses:
+            addresses.append(address)
+    return bool(addresses) and all(_ip_in_scope(address, allow)
+                                   for address in addresses)
 
 
 def require_scope(target: str) -> None:
@@ -214,21 +224,85 @@ def require_active(target: str | None = None) -> None:
         require_scope(target)
 
 
+_NET_COMMANDS = {
+    "curl", "wget", "nmap", "ncat", "nc", "ssh", "sshpass", "ping", "ping6",
+    "traceroute", "tcpdump", "tshark", "arp-scan", "nxc", "responder",
+    "bettercap", "zillascan", "sqlmap", "nikto", "masscan", "dig", "nslookup",
+}
+_RADIO_COMMANDS = {
+    "iw", "nmcli", "bluetoothctl", "btmgmt", "hcxdumptool", "hcxpcapngtool",
+    "hashcat", "aircrack-ng", "airmon-ng", "airodump-ng", "aireplay-ng",
+    "wash", "reaver", "bully", "hostapd", "dnsmasq", "rtl_433", "rtl_power",
+    "mode2", "irsend", "irrecord", "gpioinfo", "gpioget", "gpiomon",
+    "i2cdetect", "vcgencmd", "rfkill",
+}
+
+
+def _command_scope(argv: list[str]) -> str:
+    candidates = [str(arg) for arg in argv[:4] if arg]
+    for arg in candidates:
+        name = Path(arg).name.lower()
+        if name in _NET_COMMANDS:
+            return "net"
+        if name in _RADIO_COMMANDS:
+            return "radio"
+    return "fs"
+
+
+def _resolve_checked_host(host: str, port: int) -> str:
+    host = str(host or "").strip().strip("[]")
+    if not host:
+        raise ScopeError("no target host")
+    try:
+        ip = ipaddress.ip_address(host)
+        require_scope(str(ip))
+        return str(ip)
+    except ValueError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError as exc:
+        raise ScopeError(f"cannot resolve {host}: {exc}") from exc
+    addresses = []
+    for info in infos:
+        address = str(info[4][0])
+        if address not in addresses:
+            addresses.append(address)
+    if not addresses:
+        raise ScopeError(f"{host} has no usable address")
+    if any(not scope_check(address) for address in addresses):
+        raise ScopeError(f"{host} resolves outside the configured scope")
+    return addresses[0]
+
+
+class _ScopedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlparse(newurl)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ScopeError("redirect target is invalid")
+        require_scope(parsed.hostname)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def run(argv: list[str], timeout: float = 10.0, active: bool = False,
         target: str | None = None, check: bool = False,
         scope: str | None = None) -> CommandResult:
     """Run a local command without a shell.
 
     ``active=True`` treats the command as transmitting and applies the same
-    dry-run and confirmation policy as the network helpers.  Hub payloads can
-    declare ``scope`` (radio, net or fs) so a command is checked against the
-    signed grant.
+    dry-run and confirmation policy as the network helpers.  Hub payloads must
+    stay inside their signed scopes; when ``scope`` is omitted it is inferred
+    from the command being executed (network, radio or filesystem).
     """
     if _stop:
         raise ActiveDenied("payload stop requested")
+    if hub_managed() and scope is None:
+        scope = _command_scope(argv)
     if scope is not None:
         require_scope_kind(scope)
     if active:
+        if hub_managed() and not target:
+            raise ScopeError("active Hub command needs an explicit target")
         require_active(target)
         log("$ " + " ".join(argv))
     else:
@@ -252,10 +326,20 @@ def run(argv: list[str], timeout: float = 10.0, active: bool = False,
 def http_get(url: str, timeout: float = 10.0, max_bytes: int = 65536,
              headers: dict[str, str] | None = None) -> tuple[int, str]:
     require_scope_kind("net")
-    host = urllib.parse.urlparse(url).hostname or ""
+    parsed = urllib.parse.urlparse(str(url or ""))
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ScopeError("http_get needs an http(s) URL")
+    host = parsed.hostname
     require_active(host)
+    _resolve_checked_host(host, parsed.port or (443 if parsed.scheme == "https"
+                                                 else 80))
     req = urllib.request.Request(url, headers=headers or {"User-Agent": "CINDER/0.1"})
-    with urllib.request.urlopen(req, timeout=timeout) as response:  # noqa: S310 - scoped
+    opener = urllib.request.build_opener(_ScopedRedirectHandler())
+    with opener.open(req, timeout=timeout) as response:  # noqa: S310 - scoped
+        final = urllib.parse.urlparse(response.geturl())
+        if final.scheme not in ("http", "https") or not final.hostname:
+            raise ScopeError("response URL is invalid")
+        require_scope(final.hostname)
         body = response.read(max_bytes)
         return response.status, body.decode("utf-8", "replace")
 
@@ -264,8 +348,11 @@ def tcp_connect(host: str, port: int, timeout: float = 4.0) -> tuple[bool, str]:
     require_scope_kind("net")
     require_active(host)
     try:
-        with socket.create_connection((host, port), timeout=timeout):
+        address = _resolve_checked_host(host, int(port))
+        with socket.create_connection((address, int(port)), timeout=timeout):
             return True, f"{host}:{port} connected"
+    except ScopeError:
+        raise
     except OSError as exc:
         return False, str(exc)
 
@@ -274,12 +361,14 @@ def tls_expiry(host: str, port: int = 443, timeout: float = 8.0) -> dict:
     require_scope_kind("net")
     require_active(host)
     context = ssl.create_default_context()
-    with socket.create_connection((host, port), timeout=timeout) as sock:
+    address = _resolve_checked_host(host, int(port))
+    with socket.create_connection((address, int(port)), timeout=timeout) as sock:
         with context.wrap_socket(sock, server_hostname=host) as tls:
             cert = tls.getpeercert()
     not_after = cert.get("notAfter", "")
     expires = _dt.datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z")
-    days = (expires - _dt.datetime.utcnow()).days
+    now_utc = _dt.datetime.now(_dt.timezone.utc).replace(tzinfo=None)
+    days = (expires - now_utc).days
     return {"host": host, "not_after": not_after, "days": days,
             "subject": dict(x[0] for x in cert.get("subject", []))}
 

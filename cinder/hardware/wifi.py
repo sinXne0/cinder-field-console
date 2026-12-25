@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
+import subprocess
 import threading
 import time
 from dataclasses import dataclass
@@ -18,6 +20,8 @@ from pathlib import Path
 
 from .. import privacy
 from .capability import run, tool
+
+_BASE_RUN = run
 
 
 @dataclass
@@ -265,7 +269,56 @@ def cached_networks(iface: str | None = None) -> list[WifiNetwork]:
     return rows
 
 
-def scan_networks(iface: str | None = None) -> list[WifiNetwork]:
+def _run_stop(argv: list[str], timeout: float, stop=None) -> tuple[int, str, str]:
+    """Run a command, killing it promptly when ``stop`` is set or it times out."""
+    if stop is None or run is not _BASE_RUN:
+        return run(argv, timeout=timeout)
+    try:
+        proc = subprocess.Popen(
+            argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, errors="replace",
+            start_new_session=True)
+    except FileNotFoundError:
+        return 127, "", f"{argv[0]}: not found"
+    except OSError as exc:
+        return 126, "", str(exc)
+    deadline = time.monotonic() + float(timeout)
+    stopped = False
+    timed_out = False
+    try:
+        while True:
+            try:
+                out, err = proc.communicate(timeout=0.15)
+                return proc.returncode, out or "", err or ""
+            except subprocess.TimeoutExpired:
+                if stop.is_set():
+                    stopped = True
+                elif time.monotonic() > deadline:
+                    timed_out = True
+                if stopped or timed_out:
+                    try:
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                    except OSError:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                    out, err = proc.communicate()
+                    code = 143 if stopped else 124
+                    return code, out or "", err or f"{argv[0]}: interrupted"
+    finally:
+        if proc.poll() is None:
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass
+
+
+def scan_networks(iface: str | None = None, stop=None) -> list[WifiNetwork]:
     """Ask NetworkManager for a fresh scan and return the visible APs.
 
     This is the managed-mode fallback for the internal brcmfmac radio, which
@@ -278,7 +331,7 @@ def scan_networks(iface: str | None = None) -> list[WifiNetwork]:
             "dev", "wifi", "list", "--rescan", "yes"]
     if iface:
         argv += ["ifname", iface]
-    rc, out, _err = run(argv, timeout=18)
+    rc, out, _err = _run_stop(argv, timeout=18, stop=stop)
     if rc != 0:
         return []
     return _parse_nmcli_networks(out)
@@ -853,17 +906,23 @@ class WifiScanner:
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
-        self._stop.clear()
+        self._stop = threading.Event()
         self.started_at = time.monotonic()
-        self._thread = threading.Thread(target=self._loop, daemon=True,
+        self._thread = threading.Thread(target=self._loop,
+                                        args=(self._stop,), daemon=True,
                                         name="cinder-wifiscan")
         self._thread.start()
 
     def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=6.0)
-        self._thread = None
+        stop = self._stop
+        stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=4.0)
+            if not thread.is_alive():
+                self._thread = None
+        if stop is self._stop and (thread is None or not thread.is_alive()):
+            self._thread = None
         self._persist(force=True)
 
     @property
@@ -887,20 +946,28 @@ class WifiScanner:
             ]
         _persist_live(self.iface, nets, force=force)
 
-    def _loop(self) -> None:
-        while not self._stop.is_set():
+    def _loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             if tool("iw") is None:
                 self.last_error = "iw missing"
-                self._stop.wait(1.0)
+                stop.wait(1.0)
                 continue
-            rc, out, err = run(["iw", "dev", self.iface, "scan"], timeout=self.scan_timeout)
+            rc, out, err = _run_stop(["iw", "dev", self.iface, "scan"],
+                                     timeout=self.scan_timeout, stop=stop)
+            if stop.is_set():
+                break
             now = time.monotonic()
             entries = parse_iw_scan(out) if rc == 0 else []
             if (rc != 0 or not entries) and now - self._fallback_at >= 10.0:
                 # brcmfmac often returns EBUSY for iw scan on a managed,
                 # connected interface. NetworkManager can still list APs.
                 self._fallback_at = now
-                fallback = scan_networks(self.iface)
+                try:
+                    fallback = scan_networks(self.iface, stop=stop)
+                except TypeError:
+                    fallback = scan_networks(self.iface)
+                if stop.is_set():
+                    break
                 entries = [
                     ScanEntry(
                         bssid=net.bssid,
@@ -913,6 +980,8 @@ class WifiScanner:
                 ]
                 if entries:
                     self.last_error = ""
+            if stop.is_set():
+                break
             if rc == 0 or entries:
                 with self._lock:
                     for e in entries:
@@ -943,7 +1012,7 @@ class WifiScanner:
                 self.last_error = ""
             else:
                 self.last_error = (err or out).strip()[:160] or f"exit {rc}"
-            self._stop.wait(self.dwell)
+            stop.wait(self.dwell)
 
 
 def sim_scan_entries() -> list[ScanEntry]:

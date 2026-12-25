@@ -113,7 +113,9 @@ def test_apply_preferences_maps_privacy_defaults(setup, monkeypatch):
     assert captured["privacy_hostnames"] is False
     assert captured["privacy_auto_webui"] is True
     assert captured["webui_autostart"] is True
-    assert "webui_password_hash" not in captured
+    # Blank password keeps the default admin protection on first boot.
+    assert captured["webui_passwordless"] is False
+    assert captured["webui_password_hash"] == ""
     assert "saved" in details
     assert "restarted" in details
 

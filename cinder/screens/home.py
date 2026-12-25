@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 from .. import theme
 from ..ui.canvas import Canvas
 from ..ui.static_bg import StaticBackground
@@ -167,6 +169,7 @@ class HomeScreen(Screen):
         self.visual_index = 0.0
         self.index = self.current_deck()[0]
         self.right_hint = f"{len(self.current_deck())} modules"
+        self._status_cache: dict[str, tuple[float, str]] = {}
         background = getattr(app, "home_background", None)
         if background is None:
             background = StaticBackground(app.paths)
@@ -514,7 +517,25 @@ class HomeScreen(Screen):
                         self.indicator_y + self.indicator_height),
                        fill=theme.LINE_SOFT)
 
+    _STATUS_TTL = {
+        "zerodesk": 10.0, "lanops": 5.0, "netpoison": 5.0, "loot": 5.0,
+        "vault": 5.0, "missionreport": 3.0, "apps": 5.0, "planes": 5.0,
+        "toolchain": 5.0, "store": 5.0,
+    }
+
     def _module_status(self, key: str, fallback: str) -> str:
+        ttl = self._STATUS_TTL.get(key)
+        if ttl:
+            now = time.monotonic()
+            cached = self._status_cache.get(key)
+            if cached is not None and now - cached[0] < ttl:
+                return cached[1]
+            value = self._module_status_live(key, fallback)
+            self._status_cache[key] = (now, value)
+            return value
+        return self._module_status_live(key, fallback)
+
+    def _module_status_live(self, key: str, fallback: str) -> str:
         if key == "missionreport":
             from ..hardware import mission_report
             data = mission_report.load(self.app.paths)

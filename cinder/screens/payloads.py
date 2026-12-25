@@ -269,8 +269,17 @@ class PayloadDetailScreen(ListScreen):
         if payload.risk == "active" and not dry_run:
             target = ""
             for name in ("host", "target", "address", "url"):
-                if values.get(name):
-                    target = str(values[name])
+                value = str(values.get(name) or "").strip()
+                if not value:
+                    continue
+                if name == "url" or "://" in value:
+                    from urllib.parse import urlparse
+                    target = urlparse(value if "://" in value else "//" + value).hostname or ""
+                elif value.count(":") == 1:
+                    target = value.rsplit(":", 1)[0]
+                else:
+                    target = value.strip("[]")
+                if target:
                     break
             purpose = f"Run active payload '{payload.name}'."
             if target:

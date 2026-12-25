@@ -86,13 +86,8 @@ class WifiSource:
         self.scanner.start()
 
     def stop(self) -> None:
-        # Do not block the UI for the full iw scan timeout.
         try:
-            self.scanner._stop.set()
-            thread = self.scanner._thread
-            if thread is not None:
-                thread.join(timeout=1.5)
-            self.scanner._thread = None
+            self.scanner.stop()
         except Exception:
             pass
 
@@ -270,26 +265,32 @@ class BleSource:
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
-        self._stop.clear()
+        self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop,
+                                        args=(self._stop,),
                                         name="cinder-nightrider-ble",
                                         daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
+        stop = self._stop
+        stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=self.duration + 4.0)
+        if self._thread is thread and (thread is None or not thread.is_alive()):
             self._thread = None
 
     @property
     def running(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def _loop(self) -> None:
-        while not self._stop.is_set():
+    def _loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             try:
                 rows = bluetooth.scan(self.duration)
+                if stop.is_set():
+                    break
                 now = time.time()
                 with self._lock:
                     for device in rows:
@@ -320,7 +321,7 @@ class BleSource:
                 self.error = ""
             except Exception as exc:  # adapter busy / BlueZ unavailable
                 self.error = str(exc)[:120]
-            self._stop.wait(self.interval)
+            stop.wait(self.interval)
 
     def snapshot(self) -> list[BleObservation]:
         with self._lock:
@@ -381,36 +382,40 @@ class NightriderRecorder:
     def _create_file(self) -> None:
         if self.file is not None:
             return
-        root = wardrive.wardrive_dir(self.paths)
-        root.mkdir(parents=True, exist_ok=True)
-        stamp = _stamp_name()
-        self.file = root / f"wardrive-{stamp}.csv"
-        self.file.write_text(
+        header = (
             "WigleWifi-1.6,appRelease=" + APP_RELEASE +
             ",model=CardputerZero,release=Kali,device=cinder,display=320x170,"
             "board=CM0,brand=M5Stack,star=Sol,body=3,subBody=0\n" +
-            wardrive.CSV_HEADER + "\n", encoding="utf-8")
+            wardrive.CSV_HEADER + "\n")
+        self.file = wardrive.create_recording_csv(
+            self.paths, header, _stamp_name())
 
     def start(self, wait_for_fix: bool = False) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
         self._wait_for_fix = bool(wait_for_fix)
         self.file = None
         if not self._wait_for_fix:
             self._create_file()
-        self._stop.clear()
+        self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop,
+                                        args=(self._stop,),
                                         name="cinder-nightrider",
                                         daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
+        stop = self._stop
+        stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=4.0)
+        if self._thread is thread and (thread is None or not thread.is_alive()):
             self._thread = None
 
-    def _loop(self) -> None:
+    def _loop(self, stop: threading.Event) -> None:
         if self.file is None:
-            while not self._stop.wait(1.0):
+            while not stop.wait(1.0):
                 fix = self.gps.fix()
                 self.error = self.gps.last_error if fix is None else ""
                 for ap in self.wifi_source.snapshot():
@@ -424,7 +429,7 @@ class NightriderRecorder:
                 return
         with self.file.open("a", encoding="utf-8", newline="") as handle:
             writer = csv.writer(handle, lineterminator="\n")
-            while not self._stop.wait(2.0):
+            while not stop.wait(2.0):
                 fix = self.gps.fix()
                 if fix is None:
                     self.error = self.gps.last_error
@@ -465,7 +470,14 @@ class NightriderRecorder:
     @staticmethod
     def _wifi_fresh(ap) -> bool:
         seen = getattr(ap, "last_seen", 0.0) or 0.0
-        return not seen or (time.monotonic() - float(seen)) <= WIFI_FRESH_S
+        if not seen:
+            return True
+        seen = float(seen)
+        # WifiScanner stamps monotonic time; recon.AP stamps wall-clock time.
+        # Accept a fresh observation from either source.
+        age = min(abs(time.time() - seen),
+                  abs(time.monotonic() - seen))
+        return age <= WIFI_FRESH_S
 
     @staticmethod
     def _ble_fresh(device) -> bool:

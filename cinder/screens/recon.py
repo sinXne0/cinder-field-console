@@ -143,6 +143,7 @@ def _draw_graph(c: Canvas, snap: dict, metric: str, top: int, bottom: int,
 
 
 class ReconScreen(Screen):
+    arrow_aliases = "zxf"  # keep c = Cached
     title = "Recon"
     breadcrumb = "Recon"
 

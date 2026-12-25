@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 import tempfile
 import urllib.parse
@@ -93,6 +94,9 @@ def _validate(pack: dict) -> dict:
         freq = float(pack.get("freq", 433.92) or 433.92)
         count = int(pack.get("count", 0) or 0)
     except (TypeError, ValueError):
+        raise PackError(f"pack {name}: rate/freq/count is invalid")
+    if (not math.isfinite(rate) or not math.isfinite(freq)
+            or rate <= 0 or freq <= 0 or count < 0):
         raise PackError(f"pack {name}: rate/freq/count is invalid")
     pack_format = str(pack.get("format", "zip") or "zip").lower()
     if pack_format not in ("zip", "jsonl"):
@@ -200,7 +204,8 @@ def install_pack(pack: dict, paths, job=None) -> dict:
             header = json.loads(data.split(b"\n", 1)[0].decode("utf-8"))
         except (ValueError, UnicodeDecodeError) as exc:
             raise PackError(f"not a JSONL pack: {exc}") from exc
-        if header.get("type") != "cinder-subghz-pack":
+        if (not isinstance(header, dict)
+                or header.get("type") != "cinder-subghz-pack"):
             raise PackError("JSONL pack header is invalid")
         _path, imported, duplicate = subghz.CaptureStore(paths).save_bundle_bytes(
             data, pack.get("name", "pack"), pack["sha256"])

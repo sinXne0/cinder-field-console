@@ -30,16 +30,14 @@ updates run while Cinder is idle.
 
 ![CINDER dashboard with static ember background](docs/screenshots/34-home-static.png)
 
-> **Current release: 0.80.0** — the field-flow, doctor/setup, web-parity,
-> design-system, ecosystem and reliability polish release. Highlights:
-> workspace profiles, **Mission & Report** with redacted evidence ZIPs, a global
-> **Jobs centre** (`Ctrl+J`), **Cinder Doctor / Setup wizard / Caps / Config
-> backups / Encrypted vault / Licenses & SBOM**, web settings/SSE/PWA/backup
-> APIs, the **Cinder Daylight** theme and UI component kit, **Payload Hub 2.0**
-> (preflight, changelog, uninstall), OTA release channels/release notes/
-> opt-in apply-on-charge/rollback version details, Toolchain self-tests and
-> source-build helper, crash reports with recovery notices, and
-> `tools/check-release.py`. See [CHANGELOG.md](CHANGELOG.md).
+> **Current release: 0.81.0** — the whole-device hardening and reliability
+> release. Fixes the dashboard POST helper, gates the web terminal behind
+> password-protected sessions, token-gates the BadUSB upload page, hardens
+> scanner/thread stop lifecycles, wardrive queue/ledger/retention, RF survey
+> restarts, GPS validation, spectrum bins, plug/LAN cleanup, scope checks,
+> payload entry containment, authenticated vault envelopes, staged backups,
+> OTA staging/re-verification and UI-thread job callbacks. See
+> [CHANGELOG.md](CHANGELOG.md).
 
 ## What it is
 
@@ -488,7 +486,9 @@ python3 -m cinder --webui --webui-port 8081
 
 The URL is `http://<device-ip>:8081/`. Open access is the default, so the
 Store and screen mirror work without a password; enable **Settings →
-Password protection** to require one (default **`admin`**). The page
+Password protection** to require one (default **`admin`**). The browser Kali
+terminal requires password protection to be enabled. The first-boot setup
+wizard keeps `admin` protection when its password field is left blank. The page
 has the full keypad, symbol and function layers, modifier latching and a
 computer-keyboard path. `Ctrl+Q` cannot quit Cinder from the browser. See
 [docs/webui.md](docs/webui.md).
@@ -1038,10 +1038,11 @@ CINDER is CPython on Linux; CircuitPython and `usb_hid` are not installed, so
 these are DuckyScript text files interpreted by CINDER, not CircuitPython
 programs. User scripts live under `/var/lib/cinder/badusb/scripts`; read-only
 examples ship under `assets/badusb/`. **Browser upload** starts a local page on
-`:8081`; open it on a phone/laptop on the same Wi-Fi and drag `.duck`/`.txt`
-files onto it. Choose **Windows / Linux / macOS / Prank / General** first; files
-are saved into that category folder. The page is reachable at
-`http://cinder.local:8081` on the LAN. The same page can store a Discord webhook
+`:8081` (or the next free port); open the tokenized URL shown on the Cinder
+screen from a phone/laptop on the same Wi-Fi and drag `.duck`/`.txt` files onto
+it. Choose **Windows / Linux / macOS / Prank / General** first; files are saved
+into that category folder. The page is reachable at `http://cinder.local:8081`
+with its session token on the LAN. The same page can store a Discord webhook
 **on the device only** (`/var/lib/cinder/badusb/webhook.txt`, mode 0600), send a
 test, preview a transcript and manually send one. Run transcripts are saved to
 `/var/lib/cinder/loot/ducky`; nothing is uploaded automatically.

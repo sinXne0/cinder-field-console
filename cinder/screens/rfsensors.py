@@ -39,6 +39,7 @@ _HELP = [
 
 
 class RfSensorsScreen(ListScreen):
+    arrow_aliases = False  # x/f are commands; use Fn+arrows for the menu
     title = "RF Sensors"
     breadcrumb = "Field / RF Sensors"
     subtitle = "rtl_433 passive decoding: weather, TPMS, remotes and meters."

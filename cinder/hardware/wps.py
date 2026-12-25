@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-import subprocess
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,44 +69,10 @@ def parse_result(lines: list[str]) -> WpsResult:
 
 
 def _run(argv: list[str], job, timeout: float) -> tuple[int, list[str]]:
-    job.log("$ " + " ".join(argv))
-    try:
-        proc = subprocess.Popen(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, text=True, bufsize=1, errors="replace",
-            start_new_session=True,
-        )
-    except OSError as exc:
-        job.log(f"!{argv[0]}: {exc}")
-        return 127, [str(exc)]
+    from ..jobs import stream_command
     lines: list[str] = []
-    deadline = time.monotonic() + max(20.0, timeout)
-    try:
-        if proc.stdout is not None:
-            for raw in proc.stdout:
-                line = raw.rstrip()
-                if line:
-                    lines.append(line)
-                    job.log(line)
-                if job.cancel_event.is_set():
-                    proc.terminate()
-                    job.log("!cancelled")
-                    break
-                if time.monotonic() > deadline:
-                    proc.terminate()
-                    job.log("!WPS timeout")
-                    break
-        try:
-            proc.wait(timeout=4)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        return proc.returncode if proc.returncode is not None else -1, lines
-    finally:
-        try:
-            if proc.stdout is not None:
-                proc.stdout.close()
-        except OSError:
-            pass
+    rc = stream_command(job, argv, timeout=max(20.0, timeout), collect=lines)
+    return rc, lines
 
 
 def scan(mon: str, job, timeout: float = 25) -> bool:

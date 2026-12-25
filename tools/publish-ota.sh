@@ -23,7 +23,13 @@ if ! python3 "$ROOT/tools/hub_catalog.py" --stale; then
     exit 1
 fi
 
-"$ROOT/tools/make-release.sh"
+CHANNEL=${CINDER_RELEASE_CHANNEL:-stable}
+case "$CHANNEL" in
+    beta) MANIFEST="version-beta.json" ;;
+    stable) MANIFEST="version.json" ;;
+    *) echo "publish-ota: channel must be stable or beta" >&2; exit 1 ;;
+esac
+CINDER_RELEASE_CHANNEL="$CHANNEL" "$ROOT/tools/make-release.sh"
 OUT="$ROOT/build/release"
 TARBALL="cinder-${VERSION}-source.tar.gz"
 
@@ -43,8 +49,8 @@ fi
 
 find "$TMP" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
 
-cp "$OUT/version.json" "$TMP/version.json"
-cp "$OUT/version.json.sig" "$TMP/version.json.sig"
+cp "$OUT/$MANIFEST" "$TMP/$MANIFEST"
+cp "$OUT/$MANIFEST.sig" "$TMP/$MANIFEST.sig"
 cp "$OUT/$TARBALL" "$TMP/$TARBALL"
 cp "$OUT/$TARBALL.sha256" "$TMP/$TARBALL.sha256"
 for hosted in darkseclabz.sh network-inventory.sh; do
@@ -60,8 +66,8 @@ cat >"$TMP/README.md" <<EOF
 
 This branch is the release feed for CINDER.
 
-- \`version.json\` — current version, artifact name and SHA-256
-- \`version.json.sig\` — detached signature made by the CINDER Hub key
+- \`$MANIFEST\` — $CHANNEL version, artifact name and SHA-256
+- \`$MANIFEST.sig\` — detached signature made by the CINDER Hub key
 - \`$TARBALL\` — source archive for CINDER $VERSION
 - \`$TARBALL.sha256\` — checksum
 
@@ -80,14 +86,5 @@ else
     git -C "$TMP" push origin HEAD:gh-pages
 fi
 
-echo "==> published OTA $VERSION"
-echo "    https://sinXne0.github.io/cinder-field-console/version.json"
-
-# Post the release to Discord from the publishing machine.  The GitHub
-# workflow only fires on master pushes, so a feed-only update (a new version
-# published to gh-pages) would otherwise be silent.  Best-effort: a missing
-# webhook or offline network must never fail the publish.
-if [ -f "$ROOT/tools/notify_release.py" ]; then
-    python3 "$ROOT/tools/notify_release.py" \
-        || echo "publish-ota: Discord notification skipped" >&2
-fi
+echo "==> published OTA $VERSION ($CHANNEL)"
+echo "    https://sinXne0.github.io/cinder-field-console/$MANIFEST"

@@ -168,6 +168,10 @@ def validate_entry(entry: dict) -> list[str]:
     problems = []
     if not ID_RE.match(str(entry.get("id", ""))):
         problems.append("entry id is invalid")
+    raw_entry = entry.get("entry", "main.py")
+    if (not isinstance(raw_entry, str) or not raw_entry or "\\" in raw_entry
+            or Path(raw_entry).is_absolute() or ".." in Path(raw_entry).parts):
+        problems.append("entry path is unsafe")
     requires = entry.get("requires")
     if requires is not None and (
             not isinstance(requires, list)
@@ -485,24 +489,43 @@ def install(paths, entry: dict, digest: str, fetch=None, job=None) -> tuple[bool
         _progress(job, 0.9, "installing")
         if backup.exists():
             shutil.rmtree(backup)
+        keep_backup = False
         moved = False
         if dest.exists():
             dest.replace(backup)
             moved = True
         try:
             tmp.replace(dest)
-        except OSError:
+        except OSError as exc:
             if moved and backup.exists():
-                backup.replace(dest)
+                try:
+                    backup.replace(dest)
+                    moved = False
+                except OSError as restore_exc:
+                    keep_backup = True
+                    _log(job, f"!restore failed; old payload kept at {backup}")
+                    raise HubError(
+                        f"install failed and restore failed: {restore_exc}") from exc
             raise
-        if backup.exists():
-            shutil.rmtree(backup)
         try:
             from .store import record_grant
             record_grant(paths, entry_id, entry.get("scopes") or [],
                          str(entry["version"]), digest)
         except Exception as exc:
             _log(job, "!could not record scope grant: " + str(exc))
+            shutil.rmtree(dest, ignore_errors=True)
+            if moved and backup.exists():
+                try:
+                    backup.replace(dest)
+                    moved = False
+                except OSError as restore_exc:
+                    keep_backup = True
+                    _log(job, f"!restore failed; old payload kept at {backup}")
+                    raise HubError(
+                        f"grant failed and restore failed: {restore_exc}") from exc
+            raise HubError(f"could not record scope grant: {exc}") from exc
+        if backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
         _progress(job, 1.0, "installed")
         _log(job, f"+ installed {entry_id} {entry['version']}")
         return True, f"installed {entry_id} {entry['version']}"
@@ -515,5 +538,5 @@ def install(paths, entry: dict, digest: str, fetch=None, job=None) -> tuple[bool
     finally:
         if tmp.exists():
             shutil.rmtree(tmp, ignore_errors=True)
-        if backup.exists():
+        if backup.exists() and not keep_backup:
             shutil.rmtree(backup, ignore_errors=True)

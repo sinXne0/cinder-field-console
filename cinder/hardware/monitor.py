@@ -269,9 +269,10 @@ class MonitorSource:
             restore_managed(self.iface, self._was_managed)
             return False
         self._sock = sock
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, name="cinder-monitor",
-                                        daemon=True)
+        stop = threading.Event()
+        self._stop = stop
+        self._thread = threading.Thread(target=self._loop, args=(stop,),
+                                        name="cinder-monitor", daemon=True)
         self._thread.start()
         return True
 
@@ -283,13 +284,15 @@ class MonitorSource:
             except OSError:
                 pass
             self._sock = None
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.5)
+        if self._thread is thread and (thread is None or not thread.is_alive()):
             self._thread = None
         restore_managed(self.iface, self._was_managed)
 
-    def _loop(self) -> None:
-        while not self._stop.is_set():
+    def _loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             sock = self._sock
             if sock is None:
                 break
@@ -298,7 +301,7 @@ class MonitorSource:
             except socket.timeout:
                 continue
             except OSError as exc:
-                if not self._stop.is_set():
+                if not stop.is_set():
                     self.error = str(exc)
                 break
             rssi = packet_rssi(data, self.bssid)

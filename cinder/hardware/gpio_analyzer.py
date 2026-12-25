@@ -96,9 +96,10 @@ def read_lines(chip: str, lines: list[int]) -> dict[int, int]:
 def auto_pin(samples: int = 6, interval: float = 0.1) -> tuple[PinInfo | None, str]:
     """Pick the readable pin with the most activity.
 
-    ``None`` means no pin changed state during the sample window; the caller
-    should show the demo rather than a flat line.  The check is read-only and
-    short enough to run when the screen opens.
+    If no pin changed state during the sample window, return the first
+    readable pin with a ``no activity`` note so the operator still gets a live
+    (flat) trace.  ``None`` means no readable pins were found at all.  The
+    check is read-only and short enough to run when the screen opens.
     """
     pins, error = list_pins()
     if not pins:
@@ -242,10 +243,11 @@ class PinMonitor:
                 self.error = str(value)
                 return False, self.error
             self.record(time.monotonic(), int(value))
-        self._stop.clear()
+        stop = threading.Event()
+        self._stop = stop
         self._started = time.monotonic()
-        target = self._loop
-        self._thread = threading.Thread(target=target, daemon=True,
+        self._thread = threading.Thread(target=self._loop, args=(stop,),
+                                        daemon=True,
                                         name="cinder-gpio-monitor")
         self._thread.start()
         return True, f"polling {self.chip} line {self.line}"
@@ -255,8 +257,10 @@ class PinMonitor:
 
     def stop(self) -> None:
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=2)
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.5)
+        if self._thread is thread and (thread is None or not thread.is_alive()):
             self._thread = None
         self._started = 0.0
 
@@ -266,17 +270,17 @@ class PinMonitor:
         self._last = None
         self.error = ""
 
-    def _loop(self) -> None:
-        while not self._stop.is_set():
+    def _loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             now = time.monotonic()
             try:
                 value = self._sim_value() if self.sim else int(self.reader())
             except (OSError, RuntimeError, ValueError) as exc:
                 self.error = str(exc)[:120]
-                self._stop.wait(max(0.5, self.interval * 4))
+                stop.wait(max(0.5, self.interval * 4))
                 continue
             self.record(now, value)
-            self._stop.wait(self.interval)
+            stop.wait(self.interval)
 
     def record(self, now: float, value: int) -> None:
         value = 1 if value else 0

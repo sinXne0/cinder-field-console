@@ -21,8 +21,14 @@ BUILD_DATE=$(sed -n 's/^BUILD_DATE = "\(.*\)"/\1/p' cinder/version.py)
 OUT="$ROOT/build/release"
 mkdir -p "$OUT"
 TARBALL="cinder-${VERSION}-source.tar.gz"
+CHANNEL=${CINDER_RELEASE_CHANNEL:-stable}
+case "$CHANNEL" in
+    beta) MANIFEST="version-beta.json" ;;
+    stable) MANIFEST="version.json" ;;
+    *) echo "make-release: channel must be stable or beta" >&2; exit 1 ;;
+esac
 
-echo "==> version  $VERSION"
+echo "==> version  $VERSION ($CHANNEL)"
 echo "==> packing  $TARBALL"
 
 tar -czf "$OUT/$TARBALL" \
@@ -76,12 +82,12 @@ print(json.dumps(notes))
 PY
 )
 
-cat > "$OUT/version.json" <<EOF
+cat > "$OUT/$MANIFEST" <<EOF
 {
   "product": "cinder",
   "version": "$VERSION",
   "build_date": "$BUILD_DATE",
-  "channel": "stable",
+  "channel": "$CHANNEL",
   "artifact": "$TARBALL",
   "sha256": "$SHA256",
   "notes": $NOTES
@@ -89,10 +95,10 @@ cat > "$OUT/version.json" <<EOF
 EOF
 
 printf '%s  %s\n' "$SHA256" "$TARBALL" > "$OUT/$TARBALL.sha256"
-openssl dgst -sha256 -sign "$KEY" -out "$OUT/version.json.sig" "$OUT/version.json"
+openssl dgst -sha256 -sign "$KEY" -out "$OUT/$MANIFEST.sig" "$OUT/$MANIFEST"
 
-echo "==> wrote    $OUT/version.json"
+echo "==> wrote    $OUT/$MANIFEST"
 echo "==> sha256   $SHA256"
 echo
-echo "Host $OUT/version.json and $OUT/$TARBALL over HTTPS, then set"
-echo "Settings -> Update URL to the directory URL that serves version.json."
+echo "Host $OUT/$MANIFEST and $OUT/$TARBALL over HTTPS, then set"
+echo "Settings -> Update URL to the directory URL that serves $MANIFEST."

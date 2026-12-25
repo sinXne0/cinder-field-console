@@ -381,6 +381,30 @@ def analyze(job, pcap, paths, timeout: float = 120.0) -> dict | None:
     reader.start()
     deadline = time.monotonic() + timeout
     code = None
+    watch_stop = threading.Event()
+    timed_out = {"value": False}
+
+    def _done() -> bool:
+        poll = getattr(proc, "poll", None)
+        if callable(poll):
+            return poll() is not None
+        return getattr(proc, "returncode", None) is not None
+
+    def watch() -> None:
+        while not watch_stop.wait(0.2):
+            if _done():
+                return
+            if job.cancel_event.is_set():
+                _kill(proc)
+                return
+            if time.monotonic() > deadline:
+                timed_out["value"] = True
+                _kill(proc)
+                return
+
+    watcher = threading.Thread(target=watch, daemon=True,
+                               name="cinder-tshark-watch")
+    watcher.start()
     try:
         assert proc.stdout is not None
         for raw in proc.stdout:
@@ -388,7 +412,7 @@ def analyze(job, pcap, paths, timeout: float = 120.0) -> dict | None:
                 _kill(proc)
                 job.log("!cancelled")
                 return None
-            if time.monotonic() > deadline:
+            if timed_out["value"] or time.monotonic() > deadline:
                 _kill(proc)
                 raise CaptureIntelError(
                     f"tshark timed out after {int(timeout)}s")
@@ -396,13 +420,23 @@ def analyze(job, pcap, paths, timeout: float = 120.0) -> dict | None:
                 job.log(f"# parsed {intel.packets} packets")
                 job.progress(0.5, f"{intel.packets} packets")
         code = proc.wait(timeout=5)
+        if timed_out["value"]:
+            raise CaptureIntelError(
+                f"tshark timed out after {int(timeout)}s")
+        if job.cancel_event.is_set():
+            job.log("!cancelled")
+            return None
     finally:
+        watch_stop.set()
+        watcher.join(timeout=1)
         try:
             if proc.stdout is not None:
                 proc.stdout.close()
         except OSError:
             pass
         reader.join(timeout=1)
+        if not _done():
+            _kill(proc)
 
     if code not in (0, None):
         detail = errors[-1] if errors else f"exit {code}"

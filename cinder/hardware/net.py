@@ -63,13 +63,33 @@ def parse_target_port(text: str, default_port: int = 443) -> tuple[str, int] | N
     text = text.strip()
     if not text:
         return None
-    if text.count(":") == 1 and not text.startswith("["):
-        host, port = text.rsplit(":", 1)
+    if text.startswith("["):
+        close = text.find("]")
+        if close < 0:
+            return None
+        host = text[1:close]
+        tail = text[close + 1:]
+        if not tail:
+            return host, default_port
+        if not tail.startswith(":"):
+            return None
         try:
-            return host, int(port)
+            port = int(tail[1:])
         except ValueError:
             return None
-    return text, default_port
+        if not 0 < port <= 65535:
+            return None
+        return host, port
+    if text.count(":") == 1:
+        host, port = text.rsplit(":", 1)
+        try:
+            port_num = int(port)
+        except ValueError:
+            return None
+        if not host or not 0 < port_num <= 65535:
+            return None
+        return host, port_num
+    return text.strip("[]"), default_port
 
 
 def ip_literal(text: str) -> bool:

@@ -828,6 +828,7 @@ class MitmRunScreen(TextScreen):
 
 
 class MitmTrafficScreen(TextScreen):
+    arrow_aliases = "x"  # keep f = Filter and c = Clear; Fn+Down/Up scroll
     """Scrolling summary of the packets crossing the poisoned pair."""
 
     def __init__(self, app):
@@ -919,6 +920,7 @@ class MitmTrafficScreen(TextScreen):
 
 
 class MitmHarvestScreen(TextScreen):
+    arrow_aliases = "xf"  # keep c = Clear
     """Cleartext credentials and HTTP URLs sniffed from the target."""
 
     def __init__(self, app):

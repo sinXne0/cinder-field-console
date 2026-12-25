@@ -337,7 +337,7 @@ def parse_iw_block(block: str) -> ApPosture | None:
     elif wpa_text:
         ap.security = "WPA"
     elif "WEP" in rest or re.search(r"capability:.*Privacy", rest):
-        ap.security = "WEP" if "WEP" in rest else "open"
+        ap.security = "WEP"
     else:
         ap.security = "open"
     if wpa_text:

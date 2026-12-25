@@ -87,19 +87,21 @@ class Geiger:
         if not self.available:
             raise GeigerError("aplay is not installed")
         self.error = ""
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="cinder-geiger",
-                                        daemon=True)
+        stop = threading.Event()
+        self._stop = stop
+        self._thread = threading.Thread(target=self._run, args=(stop,),
+                                        name="cinder-geiger", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         thread = self._thread
-        if thread is not None:
-            thread.join(timeout=2.0)
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.5)
+        if self._thread is thread and (thread is None or not thread.is_alive()):
             self._thread = None
 
-    def _run(self) -> None:
+    def _run(self, stop: threading.Event) -> None:
         argv = ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(RATE),
                 "-c", "1", "-"]
         if self.device and self.device != "default":
@@ -119,7 +121,7 @@ class Geiger:
         click_pairs = len(self._click) // 2
         next_at = time.monotonic()
         try:
-            while not self._stop.is_set():
+            while not stop.is_set():
                 interval = interval_for(self.rssi)
                 silence = max(0, int(RATE * interval) - click_pairs)
                 block = self._click + b"\x00\x00" * silence
@@ -128,7 +130,7 @@ class Geiger:
                 next_at += max(interval, CLICK_SECONDS)
                 delay = next_at - time.monotonic()
                 if delay > 0:
-                    self._stop.wait(delay)
+                    stop.wait(delay)
                 else:
                     # Fell behind; drop the backlog instead of racing ahead.
                     next_at = time.monotonic()
@@ -136,7 +138,7 @@ class Geiger:
                     self.error = "audio player exited"
                     break
         except (BrokenPipeError, OSError) as exc:
-            if not self._stop.is_set():
+            if not stop.is_set():
                 self.error = str(exc)
         finally:
             try:

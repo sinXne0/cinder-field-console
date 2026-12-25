@@ -230,16 +230,27 @@ def _handler_for(web: RfSurveyWeb):
             if parsed.path != "/gps/update":
                 self._send(404, "not found")
                 return
-            length = int(self.headers.get("Content-Length") or 0)
-            body = self.rfile.read(max(0, min(length, 16384)))
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except (TypeError, ValueError):
+                length = -1
+            if length < 0 or length > 16384:
+                self._send(400, '{"ok":false}', "application/json")
+                return
+            body = self.rfile.read(length)
             try:
                 data = json.loads(body.decode("utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("body must be an object")
+                if web.session.gps is None:
+                    raise RuntimeError("GPS unavailable")
                 web.session.gps.phone_update(
                     float(data["lat"]), float(data["lon"]),
                     float(data.get("accuracy") or 0),
                     float(data.get("altitude") or 0))
                 self._send(200, '{"ok":true}', "application/json")
-            except (ValueError, KeyError, TypeError, AttributeError):
+            except (ValueError, KeyError, TypeError, AttributeError,
+                    RuntimeError):
                 self._send(400, '{"ok":false}', "application/json")
 
     return Handler
@@ -353,6 +364,7 @@ class RfSurveySession:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._threads: list[threading.Thread] = []
+        self._generation = 0
         self._seen: dict[tuple[str, str], float] = {}
         self._lora_seen: set[tuple[float, str, str]] = set()
         self._fix_cache = (0.0, None)
@@ -381,25 +393,37 @@ class RfSurveySession:
         return fix
 
     def _add(self, source: str, key: str, label: str, rssi: float,
-             detail: str = "") -> None:
+             detail: str = "", stop=None, generation: int | None = None) -> None:
         if not key:
+            return
+        if stop is not None and stop.is_set():
             return
         now = time.time()
         bucket = (source, key)
-        if now - self._seen.get(bucket, 0.0) < 5.0:
-            return
-        self._seen[bucket] = now
+        with self._lock:
+            if generation is not None and generation != self._generation:
+                return
+            if now - self._seen.get(bucket, 0.0) < 5.0:
+                return
+            self._seen[bucket] = now
         fix = self._fix()
         sample = Sample(
             ts=now, source=source, key=key, label=label, rssi=float(rssi),
             lat=fix.lat if fix else None, lon=fix.lon if fix else None,
             detail=detail)
         with self._lock:
+            if generation is not None and generation != self._generation:
+                return
+            if stop is not None and stop.is_set():
+                return
             self.samples.append(sample)
             if self._fh is not None:
-                self._fh.write(json.dumps(asdict(sample), separators=(",", ":"))
-                               + "\n")
-                self._fh.flush()
+                try:
+                    self._fh.write(json.dumps(asdict(sample),
+                                              separators=(",", ":")) + "\n")
+                    self._fh.flush()
+                except (OSError, ValueError):
+                    pass
 
     def start(self) -> tuple[bool, str]:
         if self.running:
@@ -412,28 +436,50 @@ class RfSurveySession:
             self.error = str(exc)
             return False, self.error
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-        self.file = root / f"survey-{stamp}.jsonl"
-        try:
-            self._fh = self.file.open("a", encoding="utf-8")
-        except OSError as exc:
-            self.error = str(exc)
-            return False, self.error
+        file: Path | None = None
+        handle = None
+        suffix = 0
+        while True:
+            name = (f"survey-{stamp}.jsonl" if suffix == 0
+                    else f"survey-{stamp}-{suffix}.jsonl")
+            candidate = root / name
+            try:
+                handle = candidate.open("x", encoding="utf-8")
+                file = candidate
+                break
+            except FileExistsError:
+                suffix += 1
+                continue
+            except OSError as exc:
+                self.error = str(exc)
+                return False, self.error
+        with self._lock:
+            self._generation += 1
+            generation = self._generation
+            self.samples = []
+            self._seen = {}
+            self._lora_seen = set()
+            self._fix_cache = (0.0, None)
+            self.file = file
+            self._fh = handle
+            self.started = time.time()
         if self.gps is None and GpsReader is not None:
             self.gps = GpsReader()
-        self._stop.clear()
-        self.started = time.time()
+        stop = threading.Event()
+        self._stop = stop
         self.web = RfSurveyWeb(self, self.paths)
         if not self.web.start():
             self.error = self.web.error
         self._threads = [
-            threading.Thread(target=self._wifi_loop, name="cinder-survey-wifi",
-                             daemon=True),
-            threading.Thread(target=self._bt_loop, name="cinder-survey-bt",
-                             daemon=True),
+            threading.Thread(target=self._wifi_loop, args=(stop, generation),
+                             name="cinder-survey-wifi", daemon=True),
+            threading.Thread(target=self._bt_loop, args=(stop, generation),
+                             name="cinder-survey-bt", daemon=True),
         ]
         if self.lora is not None:
             self._threads.append(threading.Thread(
-                target=self._lora_loop, name="cinder-survey-lora", daemon=True))
+                target=self._lora_loop, args=(stop, generation),
+                name="cinder-survey-lora", daemon=True))
         for thread in self._threads:
             thread.start()
         return True, str(self.file)
@@ -443,10 +489,12 @@ class RfSurveySession:
             self.web.stop()
             self.web = None
         self._stop.set()
-        for thread in self._threads:
-            thread.join(timeout=6)
-        self._threads = []
+        threads, self._threads = self._threads, []
+        for thread in threads:
+            if thread is not threading.current_thread():
+                thread.join(timeout=6)
         with self._lock:
+            self._generation += 1
             if self._fh is not None:
                 try:
                     self._fh.close()
@@ -456,8 +504,8 @@ class RfSurveySession:
         if self.file is not None:
             self._write_summary()
 
-    def _wifi_loop(self) -> None:
-        while not self._stop.is_set():
+    def _wifi_loop(self, stop: threading.Event, generation: int) -> None:
+        while not stop.is_set():
             rows = []
             if self.recon is not None and getattr(self.recon, "running", False):
                 try:
@@ -473,6 +521,8 @@ class RfSurveySession:
                     self.error = str(exc)
                     rows = []
             for ap in rows:
+                if stop.is_set() or generation != self._generation:
+                    break
                 if not getattr(ap, "bssid", ""):
                     continue
                 dbm = getattr(ap, "dbm", None)
@@ -481,39 +531,46 @@ class RfSurveySession:
                 label = getattr(ap, "ssid", "") or getattr(ap, "bssid", "")
                 channel = getattr(ap, "channel", "")
                 self._add("wifi", ap.bssid, label, dbm,
-                          f"ch{channel} {getattr(ap, 'security', '') or 'open'}")
-            self._stop.wait(max(5.0, self.interval))
+                          f"ch{channel} {getattr(ap, 'security', '') or 'open'}",
+                          stop=stop, generation=generation)
+            stop.wait(max(5.0, self.interval))
 
-    def _bt_loop(self) -> None:
-        while not self._stop.is_set():
+    def _bt_loop(self, stop: threading.Event, generation: int) -> None:
+        while not stop.is_set():
             try:
                 rows = bluetooth.scan(5)
             except Exception as exc:
                 self.error = str(exc)
                 rows = []
             for row in rows:
+                if stop.is_set() or generation != self._generation:
+                    break
                 if row.rssi is None:
                     continue
                 self._add("bt", row.address, row.display or row.address,
-                          row.rssi, row.address_type)
-            self._stop.wait(max(10.0, self.interval * 4))
+                          row.rssi, row.address_type, stop=stop,
+                          generation=generation)
+            stop.wait(max(10.0, self.interval * 4))
 
-    def _lora_loop(self) -> None:
-        while not self._stop.is_set():
+    def _lora_loop(self, stop: threading.Event, generation: int) -> None:
+        while not stop.is_set():
             try:
                 messages = list(getattr(self.lora, "messages", []))
             except Exception:
                 messages = []
             for message in messages[-40:]:
+                if stop.is_set() or generation != self._generation:
+                    break
                 key = (message.ts, message.source, message.text[:20])
                 if key in self._lora_seen or not message.rssi:
                     continue
                 self._lora_seen.add(key)
                 self._add("lora", message.source, message.source,
-                          message.rssi, message.kind)
+                          message.rssi, message.kind, stop=stop,
+                          generation=generation)
             if len(self._lora_seen) > 400:
                 self._lora_seen = set(list(self._lora_seen)[-200:])
-            self._stop.wait(max(2.0, self.interval))
+            stop.wait(max(2.0, self.interval))
 
     def _write_summary(self) -> None:
         if self.file is None:

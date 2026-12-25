@@ -13,6 +13,7 @@ in the clear; no pairing, connection or injection is performed.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -338,7 +339,7 @@ class TrackerMonitor:
         self.scanning = False
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._load_state()
 
     @property
@@ -388,27 +389,32 @@ class TrackerMonitor:
             if rows:
                 self.error = ""
             self._append_sightings(rows, now)
-            self._save_state()
+            self._save_state_locked()
         return rows
 
     def start(self, job=None) -> None:
         if self.running:
             return
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._loop, name="cinder-trackers",
-                                        daemon=True)
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, args=(self._stop,),
+                                        name="cinder-trackers", daemon=True)
         self._thread.start()
 
-    def _loop(self) -> None:
-        while not self._stop.wait(1.0):
+    def _loop(self, stop: threading.Event) -> None:
+        while not stop.wait(1.0):
             if time.time() - self.last_scan < self.interval:
                 continue
             self.scan_once()
+            if stop.is_set():
+                break
 
     def stop(self) -> None:
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=3)
+        stop = self._stop
+        stop.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=min(float(self.seconds) + 6.0, 36.0))
+        if self._thread is thread and (thread is None or not thread.is_alive()):
             self._thread = None
         self._save_state()
 
@@ -435,20 +441,38 @@ class TrackerMonitor:
         for row in self.devices.values():
             row.known = row.address in self.known
 
-    def _save_state(self) -> None:
+    def _save_state_locked(self) -> None:
         if self.paths is None:
             return
+        tmp: str | None = None
         try:
             target = state_path(self.paths)
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            tmp = target.with_suffix(".tmp")
-            tmp.write_text(json.dumps({
-                "known": sorted(self.known),
-                "devices": [asdict(row) for row in self.devices.values()],
-            }, indent=2) + "\n", encoding="utf-8")
-            tmp.replace(target)
+            fd, tmp = tempfile.mkstemp(prefix=".tracker-state-", suffix=".tmp",
+                                       dir=str(target.parent))
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({
+                    "known": sorted(self.known),
+                    "devices": [asdict(row) for row in self.devices.values()],
+                }, indent=2) + "\n")
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, target)
+            tmp = None
         except OSError:
             pass
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
+    def _save_state(self) -> None:
+        with self._lock:
+            self._save_state_locked()
 
     def _append_sightings(self, rows: list[TrackerDevice], now: float) -> None:
         if self.paths is None or not rows:
@@ -472,16 +496,17 @@ class TrackerMonitor:
         address = address.upper()
         if not ADDR_RE.match(address):
             return
-        row = self.devices.get(address)
-        if known:
-            self.known.add(address)
-            if row is not None:
-                row.known = True
-        else:
-            self.known.discard(address)
-            if row is not None:
-                row.known = False
-        self._save_state()
+        with self._lock:
+            row = self.devices.get(address)
+            if known:
+                self.known.add(address)
+                if row is not None:
+                    row.known = True
+            else:
+                self.known.discard(address)
+                if row is not None:
+                    row.known = False
+            self._save_state_locked()
 
     def take_alerts(self) -> list[str]:
         with self._lock:

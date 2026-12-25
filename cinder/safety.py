@@ -20,6 +20,7 @@ from dataclasses import dataclass
 
 
 HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)([a-zA-Z0-9_](?:[a-zA-Z0-9_-]{0,61}[a-zA-Z0-9_])?\.)*[a-zA-Z0-9_](?:[a-zA-Z0-9_-]{0,61}[a-zA-Z0-9_])?\.?$")
+MAC_RE = re.compile(r"^[0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5}$")
 
 
 @dataclass
@@ -46,6 +47,13 @@ class ScopeGuard:
             return Decision(False, "no target given")
         if not self.enabled:
             return Decision(True, "scope enforcement is off; operator confirmation still required")
+        # Wi-Fi BSSID / MAC target rung.  Allow entries are matched either as
+        # exact MAC addresses or with the radio target added by the operator.
+        if MAC_RE.match(target):
+            bare_mac = target.lower()
+            if bare_mac in self._hosts:
+                return Decision(True, f"{bare_mac} is explicitly allowed")
+            return Decision(False, f"{bare_mac} is outside the allowed scope")
         # IP literal
         try:
             ip = ipaddress.ip_address(target)

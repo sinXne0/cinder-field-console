@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import tempfile
 import zipfile
 from dataclasses import asdict
 from pathlib import Path
@@ -26,8 +27,10 @@ def backups_dir(paths) -> Path:
 
 
 def _safe_name(name: str) -> bool:
-    path = Path(name)
-    return bool(name) and not path.is_absolute() and ".." not in path.parts
+    if not name or name.startswith("/") or "\\" in name or "//" in name:
+        return False
+    parts = name.split("/")
+    return all(part not in ("", ".", "..") for part in parts)
 
 
 def export_backup(paths, include_secrets: bool = False) -> tuple[Path, int]:
@@ -122,89 +125,127 @@ def import_backup(paths, source, app=None) -> tuple[bool, str]:
             total += info.file_size
             if total > MAX_BYTES:
                 return False, "backup expands beyond size limit"
-        if "manifest.json" not in archive.namelist():
+        names = set(info.filename for info in infos)
+        if "manifest.json" not in names:
             return False, "not a Cinder config backup (manifest missing)"
         try:
             manifest = json.loads(archive.read("manifest.json").decode())
         except (OSError, ValueError):
             return False, "invalid backup manifest"
-        if str(manifest.get("product") or "") != "cinder":
+        if not isinstance(manifest, dict) or str(
+                manifest.get("product") or "") != "cinder":
             return False, "not a Cinder config backup"
-        restored = 0
-        if "settings.json" in archive.namelist():
+
+        def read_member(name: str) -> bytes | None:
+            nonlocal total
             try:
-                raw = json.loads(archive.read("settings.json").decode())
+                data = archive.read(name)
+            except (OSError, KeyError, RuntimeError) as exc:
+                raise ValueError(f"cannot read {name}: {exc}") from exc
+            actual = getattr(read_member, "_actual", 0) + len(data)
+            read_member._actual = actual  # type: ignore[attr-defined]
+            if actual > MAX_BYTES:
+                raise ValueError("backup expands beyond size limit")
+            return data
+
+        try:
+            writes: list[tuple[Path, bytes]] = []
+            restored = 0
+            if "settings.json" in names:
+                raw = json.loads(read_member("settings.json").decode())
                 if not isinstance(raw, dict):
-                    raise TypeError("settings not an object")
+                    raise ValueError("settings not an object")
                 defaults = asdict(Settings())
-                current = asdict(load_settings(paths))
+                current = {key: value for key, value in
+                           asdict(load_settings(paths)).items()
+                           if key in raw or key in defaults}
                 for key, value in raw.items():
                     if key not in defaults:
                         continue
                     if key == "webui_password_hash" and not value:
                         continue
                     current[key] = value
-                tmp = Path(paths.settings).with_name(".import-settings.json")
-                tmp.write_text(json.dumps(current, indent=2) + "\n",
-                               encoding="utf-8")
+                writes.append((Path(paths.settings),
+                               (json.dumps(current, indent=2) + "\n").encode(
+                                   "utf-8")))
+                restored += 1
+            if "scope.json" in names:
+                scope_data = json.loads(read_member("scope.json").decode())
+                if isinstance(scope_data, dict):
+                    writes.append((Path(paths.scope),
+                                   (json.dumps(scope_data, indent=2) + "\n").encode(
+                                       "utf-8")))
+                    restored += 1
+            for info in infos:
+                name = info.filename
+                if info.is_dir() or name in ("manifest.json", "settings.json",
+                                             "scope.json"):
+                    continue
+                if name.startswith("themes/"):
+                    base = Path(paths.data) / "themes"
+                    rel = name[len("themes/"):]
+                elif name.startswith("gatt/"):
+                    base = Path(paths.data) / "loot" / "gatt"
+                    rel = name[len("gatt/"):]
+                elif name.startswith("nfc/"):
+                    base = Path(paths.data) / "loot" / "nfc"
+                    rel = name[len("nfc/"):]
+                elif name.startswith("data/"):
+                    rel = name[len("data/"):]
+                    if rel not in ("wids/baseline.json", "bluetooth/baseline.json",
+                                   "missions/mission.json",
+                                   "wardrive/uploads.json"):
+                        continue
+                    base = Path(paths.data)
+                elif name.startswith("secrets/wardrive/") and manifest.get(
+                        "includes_secrets"):
+                    base = Path(paths.data) / "wardrive"
+                    rel = name.rsplit("/", 1)[-1]
+                    if rel not in ("wigle.json", "wdgwars.json"):
+                        continue
+                else:
+                    continue
+                if not rel or not _safe_name(rel):
+                    return False, f"unsafe restore path: {name}"
+                root = base.resolve()
+                target = (base / rel).resolve()
+                if root not in target.parents:
+                    return False, f"unsafe restore path: {name}"
+                data = read_member(name)
+                if data is None:
+                    continue
+                writes.append((target, data))
+                restored += 1
+        except (OSError, ValueError, TypeError) as exc:
+            return False, f"backup restore failed: {exc}"
+
+        # Stage every file privately first, then swap them in.  A failure while
+        # reading/decoding therefore leaves live settings untouched.
+        staged: list[tuple[str, Path]] = []
+        try:
+            for target, data in writes:
+                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                fd, tmp = tempfile.mkstemp(prefix=".restore-", suffix=".tmp",
+                                           dir=str(target.parent))
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(data)
                 try:
                     os.chmod(tmp, 0o600)
                 except OSError:
                     pass
-                tmp.replace(paths.settings)
-                restored += 1
-            except (OSError, ValueError, TypeError) as exc:
-                return False, f"settings restore failed: {exc}"
-        if "scope.json" in archive.namelist():
-            try:
-                scope_data = json.loads(archive.read("scope.json").decode())
-                if isinstance(scope_data, dict):
-                    tmp = Path(paths.scope).with_name(".import-scope.json")
-                    tmp.write_text(json.dumps(scope_data, indent=2) + "\n",
-                                   encoding="utf-8")
-                    tmp.replace(paths.scope)
-                    restored += 1
-            except (OSError, ValueError):
-                pass
-        for info in infos:
-            name = info.filename
-            if name.startswith("themes/"):
-                base = Path(paths.data) / "themes"
-                rel = name[len("themes/"):]
-            elif name.startswith("gatt/"):
-                base = Path(paths.data) / "loot" / "gatt"
-                rel = name[len("gatt/"):]
-            elif name.startswith("nfc/"):
-                base = Path(paths.data) / "loot" / "nfc"
-                rel = name[len("nfc/"):]
-            elif name.startswith("data/"):
-                rel = name[len("data/"):]
-                if rel not in ("wids/baseline.json", "bluetooth/baseline.json",
-                               "missions/mission.json",
-                               "wardrive/uploads.json"):
-                    continue
-                base = Path(paths.data)
-            elif name.startswith("secrets/wardrive/") and manifest.get(
-                    "includes_secrets"):
-                base = Path(paths.data) / "wardrive"
-                rel = name.rsplit("/", 1)[-1]
-                if rel not in ("wigle.json", "wdgwars.json"):
-                    continue
-            else:
-                continue
-            if not rel or info.is_dir():
-                continue
-            target = (base / rel).resolve()
-            root = base.resolve()
-            if root not in target.parents and target != root:
-                return False, f"unsafe restore path: {name}"
-            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            target.write_bytes(archive.read(name))
-            try:
-                os.chmod(target, 0o600)
-            except OSError:
-                pass
-            restored += 1
+                staged.append((tmp, target))
+            for tmp, target in staged:
+                os.replace(tmp, target)
+            staged.clear()
+        except OSError as exc:
+            return False, f"backup restore failed: {exc}"
+        finally:
+            for tmp, _target in staged:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+
     if app is not None:
         try:
             app.settings = load_settings(paths)

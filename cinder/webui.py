@@ -440,6 +440,12 @@ class WebHandler(BaseHTTPRequestHandler):
     def _allowed(self) -> bool:
         return self.server.ui.valid_session(self._session_token())
 
+    def _terminal_allowed(self) -> bool:
+        ui = self.server.ui
+        if ui.passwordless:
+            return False
+        return ui.valid_session(self._session_token())
+
     def _login_cookie(self, token: str) -> str:
         return (f"{SESSION_COOKIE}={token}; Path=/; HttpOnly; "
                 f"SameSite=Strict; Max-Age={SESSION_TTL}")
@@ -564,7 +570,12 @@ class WebHandler(BaseHTTPRequestHandler):
                               {"Content-Disposition":
                                f'attachment; filename="{name}"'})
         if path == "/terminal":
-            if not self._allowed():
+            if not self._terminal_allowed():
+                if self.server.ui.passwordless:
+                    return self._send(
+                        403, "Enable Web UI password protection in Cinder "
+                             "Settings before using the terminal.\n",
+                        "text/plain; charset=utf-8")
                 return self._send(302, b"", "text/plain; charset=utf-8",
                                   {"Location": "/"})
             return self._send(200, _terminal_html())
@@ -574,8 +585,11 @@ class WebHandler(BaseHTTPRequestHandler):
                                   "text/plain; charset=utf-8")
             return self._serve_loot()
         if path == "/api/terminal/state":
-            if not self._allowed():
-                return self._json(401, {"ok": False, "error": "unauthorized"})
+            if not self._terminal_allowed():
+                return self._json(403, {
+                    "ok": False,
+                    "error": ("enable Web UI password protection"
+                              if ui.passwordless else "unauthorized")})
             return self._json(200, ui.terminal_state())
         if not self._allowed():
             return self._send(401, "unauthorized\n", "text/plain; charset=utf-8")
@@ -610,8 +624,9 @@ class WebHandler(BaseHTTPRequestHandler):
         content_type = self.headers.get("Content-Type", "")
         if path in ("/api/login", "/api/key", "/api/terminal/input",
                     "/api/nightrider/keys", "/api/nightrider/gps",
-                    "/api/nightrider/delete", "/api/nightrider/test-keys", "/api/loot/clear",
-                    "/api/upload-queue/remove") and                 "application/json" not in content_type.lower():
+                    "/api/nightrider/upload", "/api/nightrider/delete",
+                    "/api/nightrider/test-keys", "/api/loot/clear",
+                    "/api/upload-queue/remove") and "application/json" not in content_type.lower():
             self._discard(length)
             return self._json(415, {"ok": False, "error": "json content-type required"})
         if path == "/api/subghz/upload" and                 "application/octet-stream" not in content_type.lower():
@@ -627,6 +642,14 @@ class WebHandler(BaseHTTPRequestHandler):
         if not self._allowed():
             self._discard(length)
             return self._json(401, {"ok": False, "error": "unauthorized"})
+        if path.startswith("/api/terminal/"):
+            if not self._terminal_allowed():
+                self._discard(length)
+                return self._json(403, {
+                    "ok": False,
+                    "error": ("enable Web UI password protection"
+                              if self.server.ui.passwordless
+                              else "unauthorized")})
         if path == "/api/settings":
             if length <= 0 or length > MAX_BODY:
                 self.close_connection = True
@@ -681,6 +704,9 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(200 if ok else 400,
                               {"ok": ok, "message": message})
         if path == "/api/nightrider/upload":
+            if length <= 0 or length > MAX_BODY:
+                self.close_connection = True
+                return self._json(400, {"ok": False, "error": "bad body"})
             payload = {}
             if length:
                 try:
@@ -698,6 +724,9 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(200 if ok else 409,
                               {"ok": ok, "message": message})
         if path == "/api/nightrider/test-keys":
+            if length <= 0 or length > MAX_BODY:
+                self.close_connection = True
+                return self._json(400, {"ok": False, "error": "bad body"})
             payload = {}
             if length:
                 try:
@@ -1249,7 +1278,7 @@ class VirtualWebUI:
             except Exception:
                 handshakes = 0
         queue = upload_queue.load(self.paths)
-        battery = next((b for b in power.batteries() if b.present), None)
+        battery = power.battery()
         last_upload = ""
         try:
             for item in self.app.activity.recent(20):
@@ -1309,6 +1338,8 @@ class VirtualWebUI:
         from .hardware import upload_queue
         if not upload_queue.load(self.paths):
             return False, "upload queue is empty"
+        if upload_queue.busy():
+            return False, "upload already running"
         if not upload_queue.online():
             return False, "no internet connection"
         threading.Thread(
@@ -1413,13 +1444,16 @@ class VirtualWebUI:
             return False, (("no wardrive CSV selected" if file_names
                             else "no wardrive CSV to upload")
                            if not targets else "no wardrive CSV selected")
-        session = getattr(self.app, "nightrider_session", None)
-        if session is not None and session.running:
-            active = str(session.status().get("file") or "")
-            for target in targets:
-                if target.name == active:
-                    return False, ("stop Nightrider before uploading the "
-                                   "active file")
+        for attr in ("nightrider_session", "wardrive_session"):
+            session = getattr(self.app, attr, None)
+            if session is not None and getattr(session, "running", False):
+                try:
+                    active = str(session.status().get("file") or "")
+                except Exception:  # noqa: BLE001
+                    active = ""
+                if active and any(target.name == active for target in targets):
+                    return False, ("stop the active wardrive before "
+                                   "uploading it")
         names = [target.name for target in targets]
         with self._nr_lock:
             if self._nr_upload.get("running"):
@@ -1581,31 +1615,53 @@ class VirtualWebUI:
         from .hardware import backup
         try:
             path, count = backup.export_backup(self.paths)
-            return path.read_bytes(), f"config backup ({count} items)"
+            try:
+                return path.read_bytes(), f"config backup ({count} items)"
+            finally:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
         except Exception as exc:  # noqa: BLE001
             return None, str(exc)
 
     def import_backup_bytes(self, data: bytes) -> tuple[bool, str]:
+        import tempfile
         from .hardware import backup
         temp_dir = Path(self.paths.cache) / "import"
+        target = None
         try:
             temp_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-            target = temp_dir / "backup-upload.zip"
-            target.write_bytes(data)
-            ok, message = backup.import_backup(self.paths, target, app=self.app)
+            fd, name = tempfile.mkstemp(prefix=".backup-upload-", suffix=".zip",
+                                        dir=str(temp_dir))
+            target = Path(name)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
             try:
-                target.unlink()
+                os.chmod(target, 0o600)
             except OSError:
                 pass
-            return ok, message
+            return backup.import_backup(self.paths, target, app=self.app)
         except Exception as exc:  # noqa: BLE001
             return False, str(exc)
+        finally:
+            if target is not None:
+                try:
+                    target.unlink()
+                except OSError:
+                    pass
 
     def diagnostics_zip(self) -> tuple[bytes | None, str]:
         from .hardware import diagnostics
         try:
             target = diagnostics.collect(self.paths, app=self.app, log=self.app.log)
-            return target.read_bytes(), target.name
+            try:
+                return target.read_bytes(), target.name
+            finally:
+                try:
+                    target.unlink(missing_ok=True)
+                except OSError:
+                    pass
         except Exception as exc:  # noqa: BLE001
             return None, str(exc)
 
@@ -2534,6 +2590,12 @@ function renderChips(){
   }
 }
 
+async function post(path, payload){
+  const response = await fetch(path, {method:'POST', credentials:'same-origin',
+    headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload||{})});
+  if (response.status === 401) { showLock('Session expired. Sign in again.'); return null; }
+  return response;
+}
 function flash(text, bad){
   flashEl.textContent = text;
   flashEl.className = 'show' + (bad ? ' bad' : '');
@@ -2623,6 +2685,11 @@ window.addEventListener('keydown', (event) => {
   // While the sign-in overlay is up, let the password field have the keys.
   if (!lock.classList.contains('hidden')) return;
   if (!settingsModal.classList.contains('hidden')) return;
+  // Never steal typing from form fields, the terminal, or buttons.
+  const target = event.target;
+  const tag = (target && target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' ||
+      tag === 'button' || tag === 'a' || (target && target.isContentEditable)) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'q') {
     event.preventDefault();
     flash('ctrl+q is reserved for the device', true);

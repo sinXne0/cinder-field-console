@@ -257,15 +257,20 @@ class EvilPortalScreen(ListScreen):
         if errors:
             self.app.toast(errors[0])
             return
-        target = self.options.target_bssid if self.options.deauth else ""
+        target = (self.options.target_bssid
+                  if (self.options.deauth or self.options.verify
+                      or self.options.target_bssid) else "")
         purpose = (
             f"Start open AP {self.options.ap_name!r} on ch{self.options.channel} "
             f"for {self.options.duration}s and capture submitted form fields. "
             "Only use this with written permission. Loot stays local."
         )
-        if self.options.deauth:
-            purpose += f" Deauth target {self.options.target_bssid}."
+        if self.options.deauth or self.options.target_bssid:
+            purpose += f" Target BSSID {self.options.target_bssid}."
         if self.options.verify:
+            if not evilportal.BSSID_RE.match(self.options.target_bssid or ""):
+                self.app.toast("select a target BSSID before verifying")
+                return
             purpose += " Verify captured passwords on a spare interface."
         for row in evilportal.ap_interfaces():
             if row.get("name") == self.options.iface and row.get("default"):

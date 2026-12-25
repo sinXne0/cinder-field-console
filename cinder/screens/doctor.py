@@ -21,14 +21,32 @@ class DoctorScreen(ListScreen):
         self.stats: dict = {}
 
     def on_enter(self) -> None:
-        self.refresh()
+        if self.rows:
+            self._build()
+        else:
+            self.refresh()
 
     def refresh(self) -> None:
-        self.rows = doctor.checks(self.app.paths, self.app)
+        def work(job):
+            job.log("# running Cinder Doctor checks")
+            rows = doctor.checks(self.app.paths, self.app)
+            job.log(f"+ {len(rows)} checks completed")
+            job.progress(1.0, "done")
+            return rows
+
+        self.subtitle = "running self-checks…"
+        self.start("Cinder Doctor", work, on_done=self._loaded, timeout=30)
+
+    def _loaded(self, rows) -> None:
+        self.rows = list(rows or [])
         self.stats = doctor.summary(self.rows)
-        self.subtitle = (f"{self.stats['total']} checks · "
-                         f"{self.stats['issues']} issue"
-                         f"{'' if self.stats['issues'] == 1 else 's'}")
+        self._build()
+
+    def _build(self) -> None:
+        self.stats = self.stats or doctor.summary(self.rows)
+        self.subtitle = (f"{self.stats.get('total', 0)} checks · "
+                         f"{self.stats.get('issues', 0)} issue"
+                         f"{'' if self.stats.get('issues') == 1 else 's'}")
         items = [
             MenuItem("Diagnostics bundle", "redacted ZIP for support",
                      status="available", icon="logs"),
@@ -79,6 +97,10 @@ class DoctorScreen(ListScreen):
             return target
 
         def done(job):
+            if job.error or job.result is None:
+                self.app.toast("diagnostics failed: "
+                               + (job.error or "no output")[:38])
+                return
             target = job.result
             self.app.toast(
                 f"saved {getattr(target, 'name', 'diagnostics zip')}"[:64])
@@ -134,16 +156,33 @@ class SetupWizardScreen(ListScreen):
         self.stats: dict = {}
 
     def on_enter(self) -> None:
-        self.refresh()
+        if self.rows:
+            self._build()
+        else:
+            self.refresh()
 
     def refresh(self) -> None:
-        self.rows = doctor.checks(self.app.paths, self.app)
+        def work(job):
+            job.log("# running setup self-checks")
+            rows = doctor.checks(self.app.paths, self.app)
+            job.progress(1.0, "done")
+            return rows
+
+        self.subtitle = "running self-checks…"
+        self.start("Setup checks", work, on_done=self._loaded, timeout=30)
+
+    def _loaded(self, rows) -> None:
+        self.rows = list(rows or [])
         self.stats = doctor.summary(self.rows)
-        self.subtitle = (f"{self.stats['total'] - self.stats['issues']}/"
-                         f"{self.stats['total']} checks healthy")
+        self._build()
+
+    def _build(self) -> None:
+        stats = self.stats or doctor.summary(self.rows)
+        self.subtitle = (f"{stats.get('total', 0) - stats.get('issues', 0)}/"
+                         f"{stats.get('total', 0)} checks healthy")
         steps = [
             MenuItem("1. Hardware self-test", "run Cinder Doctor checks",
-                     status="verified" if self.stats["healthy"] else "degraded",
+                     status="verified" if self.stats.get("healthy") else "degraded",
                      icon="shield"),
             MenuItem("2. Wi-Fi / network", "connect or inspect adapters",
                      status="available", icon="wifi"),

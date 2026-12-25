@@ -34,8 +34,9 @@ class SimInput:
         self.queue: queue.Queue[KeyEvent] = queue.Queue()
         self._stop = threading.Event()
         self._thread = None
-        if stdin and sys.stdin.isatty():
-            self._thread = threading.Thread(target=self._read_stdin, daemon=True)
+        if stdin:
+            self._thread = threading.Thread(target=self._read_stdin,
+                                            name="cinder-stdin", daemon=True)
             self._thread.start()
 
     def feed(self, event: KeyEvent) -> None:
@@ -68,21 +69,30 @@ class SimInput:
         return events
 
     def _read_stdin(self) -> None:
-        for line in sys.stdin:
-            if self._stop.is_set():
-                break
-            cmd = line.rstrip("\n")
-            if cmd.startswith("text:"):
-                self.feed_text(cmd[5:])
-            elif cmd.startswith("key:"):
-                self.feed_name(cmd[4:])
-            elif cmd.startswith("sleep:"):
-                time.sleep(float(cmd[6:] or "0.1"))
-            elif cmd.startswith("ctrl:"):
-                key = cmd[5:]
-                self.feed(KeyEvent(key, ctrl=True))
-            else:
-                self.feed_name(cmd)
+        try:
+            for line in sys.stdin:
+                if self._stop.is_set():
+                    break
+                cmd = line.rstrip("\r\n")
+                if not cmd:
+                    continue
+                try:
+                    if cmd.startswith("text:"):
+                        self.feed_text(cmd[5:])
+                    elif cmd.startswith("key:"):
+                        self.feed_name(cmd[4:])
+                    elif cmd.startswith("sleep:"):
+                        time.sleep(max(0.0, float(cmd[6:] or "0.1")))
+                    elif cmd.startswith("ctrl:"):
+                        key = cmd[5:]
+                        if key:
+                            self.feed(KeyEvent(key, ctrl=True))
+                    else:
+                        self.feed_name(cmd)
+                except (ValueError, KeyError):
+                    continue
+        except (OSError, ValueError):
+            return
 
     def close(self) -> None:
         self._stop.set()

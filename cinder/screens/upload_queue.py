@@ -62,6 +62,15 @@ class UploadQueueScreen(ListScreen):
         except OSError:
             timeout = 380
 
+        purpose = (
+            f"Retry upload of {name} to WiGLE and WDGWars?\n\n"
+            "This sends the recorded SSID/BSSID/GPS observations to those "
+            "external services and uses the saved API keys.")
+        self.app.require_active(
+            "", purpose, lambda: self._start_retry_one(name, timeout),
+            confirm_label="Retry")
+
+    def _start_retry_one(self, name: str, timeout: float) -> None:
         def work(job):
             job.log("$ retry " + name)
             job.progress(0.0, "connecting...")
@@ -93,7 +102,12 @@ class UploadQueueScreen(ListScreen):
         if not upload_queue.online():
             self.app.toast("no internet · queue kept")
             return
+        self.app.require_active(
+            "", "Retry every queued wardrive upload? This sends the recorded "
+                "observations to WiGLE and WDGWars using the saved API keys.",
+            self._start_retry_all, confirm_label="Retry all")
 
+    def _start_retry_all(self) -> None:
         timeout = 380.0
         for row in upload_queue.load(self.app.paths):
             target_path = upload_queue.wardrive.find_file(

@@ -402,13 +402,14 @@ class WidsMonitor:
             sock.bind((mon, 0))
             sock.settimeout(0.25)
             self._sock = sock
-            self._stop.clear()
+            stop = threading.Event()
+            self._stop = stop
             self.started_at = time.time()
             self.state = "running"
             self.error = ""
-            capture = threading.Thread(target=self._capture_loop,
+            capture = threading.Thread(target=self._capture_loop, args=(stop,),
                                        name="cinder-wids-capture", daemon=True)
-            hopper = threading.Thread(target=self._hop_loop,
+            hopper = threading.Thread(target=self._hop_loop, args=(stop,),
                                       name="cinder-wids-hop", daemon=True)
             self._threads = [capture, hopper]
             capture.start()
@@ -418,38 +419,42 @@ class WidsMonitor:
             radio.release("wids")
             raise
 
-    def _hop_loop(self) -> None:
+    def _hop_loop(self, stop: threading.Event) -> None:
         index = 0
-        while not self._stop.is_set() and self._channels:
+        while not stop.is_set() and self._channels:
             channel = self._channels[index % len(self._channels)]
             index += 1
             rc, out, err = run(["iw", "dev", self.iface, "set", "channel",
                                 str(channel)], timeout=3)
+            if stop.is_set():
+                break
             if rc != 0:
                 message = (err or out).strip()
                 if message:
                     with self._lock:
                         if message not in self.errors:
                             self.errors = (self.errors + [message])[-4:]
-            if self._stop.wait(self.dwell):
+            if stop.wait(self.dwell):
                 break
 
-    def _capture_loop(self) -> None:
+    def _capture_loop(self, stop: threading.Event) -> None:
         sock = self._sock
         if sock is None:
             return
-        while not self._stop.is_set():
+        while not stop.is_set():
             try:
                 data = sock.recv(65535)
             except socket.timeout:
                 continue
             except OSError as exc:
-                if self._stop.is_set():
+                if stop.is_set():
                     break
                 with self._lock:
                     self.errors = (self.errors + [str(exc)])[-4:]
-                self._stop.wait(0.3)
+                stop.wait(0.3)
                 continue
+            if stop.is_set():
+                break
             event = parse_wids_frame(data)
             if event is not None:
                 self._ingest(event)
@@ -540,9 +545,10 @@ class WidsMonitor:
     def _cleanup(self) -> None:
         self._stop.set()
         current = threading.current_thread()
-        for thread in self._threads:
+        threads, self._threads = self._threads, []
+        for thread in threads:
             if thread is not current:
-                thread.join(timeout=1.5)
+                thread.join(timeout=4.0)
         self._threads = []
         if self._sock is not None:
             try:

@@ -34,11 +34,12 @@ class JobsScreen(ListScreen):
                 status=("error" if state == "error" else
                         "current" if state == "running" else "available"),
                 icon="power" if state == "running" else "logs",
-                data=job, enabled=True))
+                data=job, enabled=True,
+                meta={"key": f"{id(job)}:{getattr(job, 'label', 'job')}"}))
         if not rows:
             rows.append(MenuItem("No jobs yet", "background tasks appear here",
                                  status="unavailable", enabled=False, icon="logs"))
-        self.set_items(rows, keep=False)
+        self.set_items(rows, keep=True)
 
     def on_activate(self, item: MenuItem) -> None:
         job = item.data

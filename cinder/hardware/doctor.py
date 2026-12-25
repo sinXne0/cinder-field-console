@@ -81,8 +81,8 @@ def checks(paths, app=None) -> list[dict]:
     gps_detail = "not running"
     try:
         if wardrive.gpsd_running():
-            status = wardrive.gpsd_status() if hasattr(wardrive, "gpsd_status") else {}
-            gps_fix = bool(status.get("fix")) if isinstance(status, dict) else False
+            status = wardrive.gpsd_status()
+            gps_fix = bool(status.get("fix"))
             gps_detail = "gpsd running" + (" · fix" if gps_fix else " · searching")
         elif wardrive.serial_gps_devices():
             gps_detail = "USB GPS present; gpsd not running"

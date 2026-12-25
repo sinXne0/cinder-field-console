@@ -173,8 +173,9 @@ name and accent colour change with the deck.
 **Settings → Virtual web UI** starts a browser mirror of the same screen with a
 full virtual keypad. Open the URL from **Settings → Web UI address** on a
 phone or laptop on the same network and open the web UI (open access by
-default; password protection is optional)
-(default `admin`). The CLI equivalent is
+default; password protection is optional, default `admin`; the first-boot
+setup wizard keeps `admin` protection when left blank; the browser terminal
+requires password protection). The CLI equivalent is
 `python3 -m cinder --webui --webui-port 8081`. See
 [docs/webui.md](webui.md).
 
@@ -231,7 +232,9 @@ and require explicit confirmation before they can transmit.
    `/var/lib/cinder/loot/ducky`. **Browser upload** opens a drag-and-drop page
    on port 8081 for `.duck`/`.txt` files, with a Windows / Linux / macOS /
    Prank / General destination selector, plus device-local webhook settings and
-   manual transcript sharing. On the LAN it is `http://cinder.local:8081`.
+   manual transcript sharing. Start it explicitly with **Browser upload** and
+   open the tokenized URL shown on Cinder (the page and its API require the
+   session token; port 8081 or the next free port).
    This is CPython DuckyScript, not CircuitPython.
 
 ## 5. Runtime paths

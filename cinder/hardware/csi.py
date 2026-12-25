@@ -113,12 +113,14 @@ class CsiListener:
         self._sock: socket.socket | None = None
 
     def start(self) -> None:
-        if self.running:
+        if self.running or (self._thread is not None
+                            and self._thread.is_alive()):
             return
-        self._stop.clear()
+        stop = threading.Event()
+        self._stop = stop
         self.error = ""
-        self._thread = threading.Thread(target=self._loop, name="cinder-csi",
-                                        daemon=True)
+        self._thread = threading.Thread(target=self._loop, args=(stop,),
+                                        name="cinder-csi", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -129,8 +131,10 @@ class CsiListener:
                 sock.close()
             except OSError:
                 pass
-        if self._thread is not None:
-            self._thread.join(timeout=2)
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.5)
+        if self._thread is thread and (thread is None or not thread.is_alive()):
             self._thread = None
         self.running = False
 
@@ -163,7 +167,7 @@ class CsiListener:
             "last_csi": self.last_csi,
         }
 
-    def _loop(self) -> None:
+    def _loop(self, stop: threading.Event) -> None:
         sock = None
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -172,13 +176,13 @@ class CsiListener:
             sock.settimeout(0.5)
             self._sock = sock
             self.running = True
-            while not self._stop.is_set():
+            while not stop.is_set():
                 try:
                     data, _addr = sock.recvfrom(4096)
                 except socket.timeout:
                     continue
                 except OSError as exc:
-                    if not self._stop.is_set():
+                    if not stop.is_set():
                         self.error = str(exc)
                     break
                 now = time.monotonic()

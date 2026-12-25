@@ -24,17 +24,15 @@ class BadUSBScreen(ListScreen):
     subtitle = "Right USB-C in SLAVE mode. CPython DuckyScript interpreter."
 
     def on_enter(self) -> None:
-        if not ducky_upload.running():
-            try:
-                ducky_upload.start(self.app.paths)
-            except OSError:
-                pass
+        # The LAN upload page is started only by an explicit Browser upload
+        # action; opening this screen never exposes a server.
         self.refresh()
 
     def refresh(self) -> None:
         categories = badusb.script_categories(self.app.paths)
         state = "active" if badusb.gadget_active() else "idle"
-        upload = "running :8081" if ducky_upload.running() else "start :8081"
+        upload = (f"running :{ducky_upload.active_port()}"
+                  if ducky_upload.running() else "start :8081")
         items = [
             MenuItem("HID gadget", f"{state} / {badusb.udc_state()}",
                      status="available" if state == "active" else "unverified",
@@ -46,8 +44,9 @@ class BadUSBScreen(ListScreen):
                      icon="power"),
         ]
         if ducky_upload.running():
-            items.insert(2, MenuItem("Stop upload page", "close :8081",
-                                     status="available", icon="power"))
+            items.insert(2, MenuItem(
+                "Stop upload page", f"close :{ducky_upload.active_port()}",
+                status="available", icon="power"))
         for category, count in categories:
             items.append(MenuItem(badusb.category_label(category),
                                   f"{count} scripts", status="available",
@@ -98,7 +97,9 @@ class BadUSBScreen(ListScreen):
                 except OSError as exc:
                     self.app.toast(f"upload page failed: {exc}")
                     return
-                self.app.log.event("badusb", "upload-page", url=url)
+                logged = str(url).split("?", 1)[0]
+                self.app.log.event("badusb", "upload-page",
+                                   url=logged + "?token=…")
             else:
                 url = ducky_upload.page_url()
             self.app.push(TextScreen(self.app, "Ducky Upload", [

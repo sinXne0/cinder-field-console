@@ -19,12 +19,37 @@ class MissionReportScreen(ListScreen):
     def __init__(self, app):
         super().__init__(app)
         self.mission: dict = {}
+        self.counts: dict = {}
 
     def on_enter(self) -> None:
         self.refresh()
 
     def refresh(self) -> None:
         self.mission = mission_report.load(self.app.paths)
+        self._start_counts()
+        self._build()
+        self.app.invalidate()
+
+    def _start_counts(self) -> None:
+        def work(job):
+            ctx = mission_report.build_context(self.app.paths, self.app)
+            return {"events": len(ctx.get("timeline") or []),
+                    "wardrive": len(ctx.get("wardrive") or []),
+                    "loot": len(ctx.get("loot") or [])}
+
+        if self.loading:
+            return
+        self.start("Mission counts", work, on_done=self._counts_loaded,
+                   timeout=30)
+
+    def _counts_loaded(self, counts) -> None:
+        if isinstance(counts, dict):
+            self.counts = counts
+        self._build()
+        self.app.invalidate()
+
+    def _build(self) -> None:
+        m = self.mission
         m = self.mission
         active = bool(m.get("active"))
         name = m.get("name") or "no mission"
@@ -55,18 +80,14 @@ class MissionReportScreen(ListScreen):
             MenuItem("View report summary", "timeline, files, hashes, uploads",
                      status="available", icon="help"),
         ]
-        counts = self._counts()
-        items.insert(1, MenuItem(
-            "Workspace summary",
-            f"{counts['events']} events · {counts['wardrive']} CSVs · "
-            f"{counts['loot']} loot", status="available", icon="shield"))
-        self.set_items(items, keep=False)
-
-    def _counts(self) -> dict:
-        ctx = mission_report.build_context(self.app.paths, self.app)
-        return {"events": len(ctx.get("timeline") or []),
-                "wardrive": len(ctx.get("wardrive") or []),
-                "loot": len(ctx.get("loot") or [])}
+        counts = self.counts or {"events": 0, "wardrive": 0, "loot": 0}
+        summary = (f"{counts['events']} events · {counts['wardrive']} CSVs · "
+                   f"{counts['loot']} loot")
+        if not self.counts:
+            summary = "counting…"
+        items.insert(1, MenuItem("Workspace summary", summary,
+                                 status="available", icon="shield"))
+        self.set_items(items, keep=True)
 
     def on_activate(self, item: MenuItem) -> None:
         label = item.label

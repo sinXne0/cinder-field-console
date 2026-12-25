@@ -362,8 +362,12 @@ def parse_login_form(html_text: str, page_url: str = "") -> LoginForm | None:
         parser.close()
     except Exception:
         return None
+    page_host = _host_of(page_url)
     for raw in parser.forms:
         action = urllib.parse.urljoin(page_url, raw["action"] or page_url)
+        if page_host and _host_of(action) != page_host:
+            # Never send credentials to a form action on another host.
+            continue
         method = raw["method"] if raw["method"] in ("GET", "POST") else "POST"
         return LoginForm(
             page_url=page_url,
@@ -382,11 +386,32 @@ def parse_login_form(html_text: str, page_url: str = "") -> LoginForm | None:
 # HTTP helpers
 
 
+def _host_of(url: str) -> str:
+    try:
+        return (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+class _SameHostRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects that leave the host of the original request."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        parsed = urllib.parse.urlsplit(str(newurl or ""))
+        original = urllib.parse.urlsplit(req.full_url)
+        if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                or (parsed.hostname or "").lower()
+                != (original.hostname or "").lower()):
+            raise urllib.error.URLError("redirect blocked: leaves target host")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _build_opener():
     jar = urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
     context = ssl._create_unverified_context()
     return urllib.request.build_opener(
-        jar, urllib.request.HTTPSHandler(context=context))
+        jar, _SameHostRedirectHandler(),
+        urllib.request.HTTPSHandler(context=context))
 
 
 def _request(opener, url: str, data: bytes | None = None,
@@ -398,6 +423,9 @@ def _request(opener, url: str, data: bytes | None = None,
     }
     if data is not None:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
+    parsed = urllib.parse.urlsplit(str(url or ""))
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise OnslaughtError("request URL must be http(s)")
     request = urllib.request.Request(url, data=data, headers=headers)
     status = 0
     final = url
@@ -490,6 +518,8 @@ def _submit(opener, form: LoginForm, username: str, password: str,
         fields[form.submit_name] = form.submit_value
     encoded = urllib.parse.urlencode(fields, doseq=True)
     action = form.action_url or form.page_url
+    if form.page_url and _host_of(action) != _host_of(form.page_url):
+        raise OnslaughtError("login form action leaves the target host")
     if form.method == "GET":
         sep = "&" if "?" in action else "?"
         status, final, body = _request(

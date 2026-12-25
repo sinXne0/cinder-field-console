@@ -5,13 +5,13 @@ from __future__ import annotations
 from ..hardware import loot, vault
 from ..ui.widgets import MenuItem
 from .base import ListScreen, TextScreen
-from .run import run_output
+from .run import run_job_output
 
 
 class VaultScreen(ListScreen):
     title = "Encrypted vault"
     breadcrumb = "System / Vault"
-    subtitle = "Optional OpenSSL AES-256 encrypted storage for loot files."
+    subtitle = "Authenticated OpenSSL AES-256 storage for loot files."
     key_hints = (("enter", "Unlock/Lock"), ("d", "Delete"), ("r", "Refresh"),
                  ("esc", "Back"))
 
@@ -61,10 +61,11 @@ class VaultScreen(ListScreen):
                 f"openssl   {'present' if vault.available() else 'missing'}",
                 f"entries   {len(vault.entries(self.app.paths))}",
                 "",
-                "Files are encrypted with AES-256-CBC + PBKDF2",
-                "(200000 iterations, SHA-256) through the system",
-                "openssl binary. The passphrase is never stored.",
-                "Wrong passphrases and corrupt files fail cleanly.",
+                "Files use AES-256-CBC + PBKDF2 (200000",
+                "iterations) plus an HMAC-SHA256 integrity check",
+                "through the system openssl binary. The passphrase",
+                "is never stored. Wrong passphrases and corrupt",
+                "files fail before any data is overwritten.",
             ], self.breadcrumb))
         elif isinstance(item.data, dict):
             self.app.prompt("Unlock vault", f"Passphrase for {item.data['name']}",
@@ -80,14 +81,17 @@ class VaultScreen(ListScreen):
             return target, message
 
         def done(job):
+            if job.error:
+                self.app.toast("unlock failed: " + job.error[:44])
+                return
             result = job.result or (None, "")
             message = (result[1] if isinstance(result, tuple)
                        and len(result) > 1 else "")
             self.app.toast(str(message)[:64])
             self.refresh()
 
-        run_output(self.app, "Unlock vault entry", work, self.breadcrumb,
-                   timeout=90)
+        run_job_output(self.app, "Unlock vault entry", work, self.breadcrumb,
+                       timeout=90, on_done=done)
 
     def _delete(self, row: dict) -> None:
         def do():
@@ -139,11 +143,16 @@ class VaultLootPicker(ListScreen):
             return target, message
 
         def done(job):
+            if job.error:
+                self.app.toast("lock failed: " + job.error[:46])
+                return
             result = job.result or (None, "")
-            _target, message = (result if isinstance(result, tuple)
-                                else (result, ""))
+            target, message = (result if isinstance(result, tuple)
+                               else (result, ""))
             self.app.toast(str(message)[:64])
-            self.app.pop()
-            self.parent.refresh()
+            if target is not None:
+                self.app.pop()
+                self.parent.refresh()
 
-        run_output(self.app, "Lock loot file", work, self.breadcrumb, timeout=120)
+        run_job_output(self.app, "Lock loot file", work, self.breadcrumb,
+                       timeout=120, on_done=done)

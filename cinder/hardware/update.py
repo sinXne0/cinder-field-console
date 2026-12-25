@@ -16,7 +16,9 @@ import os
 import shutil
 import subprocess
 import sys
+import stat
 import tarfile
+import threading
 import time
 from pathlib import Path
 from urllib import request
@@ -172,19 +174,43 @@ def _mtime(path: Path) -> float:
         return 0.0
 
 
-def download_dir(paths) -> Path:
-    """Prefer /var/tmp for staging so the small /tmp tmpfs never fills."""
-    candidates = [DEFAULT_OTA_DIR, Path(paths.cache) / "updates"]
-    for candidate in candidates:
+def _private_staging_dir(candidate: Path) -> bool:
+    """Create/verify a staging directory owned by us and not writable by others."""
+    try:
+        if candidate.is_symlink():
+            return False
+        candidate.mkdir(parents=True, exist_ok=True, mode=0o700)
+        st = candidate.lstat()
+        if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+            return False
+        if st.st_uid != os.geteuid():
+            return False
+        if st.st_mode & 0o022:
+            return False
         try:
-            candidate.mkdir(parents=True, exist_ok=True)
-            probe = candidate / ".cinder-write-test"
-            probe.write_text("x", encoding="utf-8")
-            probe.unlink(missing_ok=True)
-            return candidate
+            os.chmod(candidate, 0o700)
         except OSError:
-            continue
-    return Path(paths.cache) / "updates"
+            pass
+        probe = candidate / ".cinder-write-test"
+        probe.write_text("x", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def download_dir(paths) -> Path:
+    """Return a private staging directory for verified update downloads."""
+    candidates = [Path(DEFAULT_OTA_DIR), Path(paths.cache) / "updates"]
+    for candidate in candidates:
+        if _private_staging_dir(candidate):
+            return candidate
+    fallback = Path(paths.cache) / "updates"
+    try:
+        fallback.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError:
+        pass
+    return fallback
 
 
 def _human_bytes(value: int) -> str:
@@ -450,7 +476,16 @@ def _unique(path: Path) -> Path:
     raise ValueError(f"could not find a free name for {path}")
 
 
+_UPDATE_LOCK = threading.Lock()
+
+
 def apply(tarball: Path, root: Path) -> Path:
+    """Apply one verified update under the process-wide update lock."""
+    with _UPDATE_LOCK:
+        return _apply_locked(tarball, root)
+
+
+def _apply_locked(tarball: Path, root: Path) -> Path:
     """Stage and swap in the verified tarball without touching ``root``.
 
     Extracting over a running install replaces files underneath the live
@@ -508,7 +543,8 @@ def _restore(backup: Path, root: Path) -> None:
 
 def restore(backup: Path, root: Path) -> None:
     """Restore a previous install (used by the Updates rollback action)."""
-    _restore(backup, root)
+    with _UPDATE_LOCK:
+        _restore(backup, root)
 
 
 def _backups(root: Path) -> list[Path]:
@@ -729,6 +765,8 @@ def auto_apply_if_ready(paths, settings, root: Path = Path("/opt/cinder"),
     last = float(state.get("last_check") or 0.0)
     if not force and last and stamp_now - last < AUTO_APPLY_INTERVAL:
         return "recently checked"
+    if pending_update(paths) is not None:
+        return "restart required"
     charger_check = charger or _charging
     if not charger_check():
         return "not charging"
@@ -745,6 +783,10 @@ def auto_apply_if_ready(paths, settings, root: Path = Path("/opt/cinder"),
     try:
         manifest = check(base, channel=channel)
         state["offered"] = str(manifest.get("version", ""))
+        if state.get("applied") == str(manifest.get("version", "")):
+            state["result"] = "restart required"
+            _save_auto_state(paths, state)
+            return "restart required"
         if not newer(manifest["version"]):
             state["result"] = "up to date"
             _save_auto_state(paths, state)
@@ -755,6 +797,8 @@ def auto_apply_if_ready(paths, settings, root: Path = Path("/opt/cinder"),
             raise ValueError(message)
         tarball = download(base, manifest["artifact"], manifest["sha256"], dest,
                            timeout=300)
+        if not verify_sha256(tarball, manifest["sha256"]):
+            raise ValueError("checksum changed before extraction; rejected")
         ok, message = preflight_apply(tarball, Path(root))
         if not ok:
             raise ValueError(message)

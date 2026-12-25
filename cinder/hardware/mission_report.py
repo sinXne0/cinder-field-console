@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import html
 import json
+import math
 import os
 import time
 import zipfile
@@ -31,6 +32,29 @@ def mission_path(paths) -> Path:
     return mission_dir(paths) / MISSION_FILE
 
 
+def _safe_float(value, default: float = 0.0) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) else default
+
+
+def _safe_notes(value) -> list[dict]:
+    if not isinstance(value, list):
+        return []
+    rows: list[dict] = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "")
+        if not text:
+            continue
+        rows.append({"ts": _safe_float(item.get("ts"), 0.0),
+                     "text": diagnostics.redact_text(text)[:400]})
+    return rows
+
+
 def load(paths) -> dict:
     try:
         data = json.loads(mission_path(paths).read_text(encoding="utf-8"))
@@ -39,13 +63,13 @@ def load(paths) -> dict:
     if not isinstance(data, dict):
         data = {}
     return {
-        "name": str(data.get("name") or ""),
-        "client": str(data.get("client") or ""),
-        "note": str(data.get("note") or ""),
+        "name": str(data.get("name") or "")[:80],
+        "client": str(data.get("client") or "")[:80],
+        "note": str(data.get("note") or "")[:400],
         "active": bool(data.get("active", False)),
-        "started": float(data.get("started") or 0.0),
-        "stopped": float(data.get("stopped") or 0.0),
-        "notes": list(data.get("notes") or []),
+        "started": _safe_float(data.get("started")),
+        "stopped": _safe_float(data.get("stopped")),
+        "notes": _safe_notes(data.get("notes")),
     }
 
 

@@ -115,6 +115,7 @@ def _status_word(state: dict) -> str:
 
 
 class WardriveFilesScreen(ListScreen):
+    arrow_aliases = "zxf"  # keep c = CSV tools
     title = "Wardrive files"
     breadcrumb = "Field / Wardrive / Files"
     empty_text = "No wardrive CSV files yet."

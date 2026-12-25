@@ -104,7 +104,7 @@ swapon --show
 the GPU/fstab/journald settings and timer/service symlinks directly, and
 installs `packaging/tune.sh` and the shared-scanner code.
 
-## Performance budgets (0.80)
+## Performance budgets (0.81)
 
 These budgets keep the 320×170 UI responsive on the CardputerZero and are
 checked by host tests in `tests/test_v080.py` where practical:

@@ -14,6 +14,8 @@ class Screen:
     breadcrumb = ""
     subtitle = ""
     # Text-entry screens set this to False so Z/X/C/F still type letters.
+    # A string (for example "xf") enables only those letter aliases, which
+    # lets screens keep a command mapped to one of Z/X/C/F.
     arrow_aliases = True
     #: Maximum time between idle redraws.  Screens with motion return True from
     #: ``on_tick`` more often; static screens can stretch this out.
@@ -40,7 +42,12 @@ class Screen:
 
     def normalize_key(self, event):
         """Apply the no-Fn arrow aliases unless this screen takes text."""
-        return arrow_alias(event) if self.arrow_aliases else event
+        aliases = self.arrow_aliases
+        if not aliases:
+            return event
+        if aliases is True:
+            return arrow_alias(event)
+        return arrow_alias(event, allowed=aliases)
 
     def on_key(self, event) -> bool:
         """Return True when handled."""
@@ -107,6 +114,8 @@ class ListScreen(Screen):
             except Exception:
                 pass
         self.job = None
+        self.loading = False
+        self._on_done = None
 
     def refresh(self) -> None:
         pass
@@ -180,6 +189,11 @@ class ListScreen(Screen):
         pass
 
     def start(self, label: str, fn, on_done=None, timeout: float | None = None) -> None:
+        if self.job is not None and not self.job.done:
+            try:
+                self.job.cancel()
+            except Exception:
+                pass
         self.loading = True
         self.error = ""
         self._on_done = on_done
@@ -224,8 +238,11 @@ class TextScreen(Screen):
 
     def set_lines(self, lines: list[str]) -> None:
         self.lines = lines
+        limit = max(0, len(lines) - self.visible())
         if self.follow:
-            self.top = max(0, len(lines) - self.visible())
+            self.top = limit
+        else:
+            self.top = max(0, min(self.top, limit))
         self.app.invalidate()
 
     def visible(self) -> int:
@@ -263,6 +280,7 @@ class TextScreen(Screen):
     def draw_body(self, c: Canvas) -> None:
         x0, y0, x1, y1 = self.body_rect()
         v = self.visible()
+        self.top = max(0, min(self.top, max(0, len(self.lines) - v)))
         for i, line in enumerate(self.lines[self.top:self.top + v]):
             colour = theme.TEXT
             if line.startswith("!"):

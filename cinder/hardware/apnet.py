@@ -101,7 +101,12 @@ def apply_hostapd_filters(lines: list[str], run_dir: Path,
         except OSError:
             pass
     if max_clients:
-        lines.append(f"max_num_sta={max(1, min(128, int(max_clients)))}")
+        try:
+            limit = max(1, min(128, int(max_clients)))
+        except (TypeError, ValueError):
+            limit = 0
+        if limit:
+            lines.append(f"max_num_sta={limit}")
     if isolate:
         lines.append("ap_isolate=1")
     return lines

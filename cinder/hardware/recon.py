@@ -772,13 +772,17 @@ class ReconScanner:
         except OSError as exc:
             raise RuntimeError(f"cannot open {self.iface}: {exc}") from exc
         self._sock = sock
-        self._stop.clear()
+        stop = threading.Event()
+        self._stop = stop
         self.started_at = time.time()
         self._capture = threading.Thread(target=self._capture_loop,
+                                         args=(stop,),
                                          name="cinder-recon-capture", daemon=True)
         self._hopper = threading.Thread(target=self._hop_loop,
+                                        args=(stop,),
                                         name="cinder-recon-hop", daemon=True)
         self._stats = threading.Thread(target=self._stats_loop,
+                                       args=(stop,),
                                        name="cinder-recon-stats", daemon=True)
         self._capture.start()
         self._hopper.start()
@@ -838,10 +842,12 @@ class ReconScanner:
     def stop(self) -> None:
         self._stop.set()
         self.stop_pcap()
-        for thread in (self._capture, self._hopper, self._stats):
-            if thread is not None:
-                thread.join(timeout=2.0)
-        self._capture = self._hopper = self._stats = None
+        for index, name in enumerate(("_capture", "_hopper", "_stats")):
+            thread = getattr(self, name)
+            if thread is not None and thread is not threading.current_thread():
+                thread.join(timeout=4.0 if index == 1 else 2.5)
+            if thread is None or not thread.is_alive():
+                setattr(self, name, None)
         if self._sock is not None:
             try:
                 self._sock.close()
@@ -872,24 +878,26 @@ class ReconScanner:
         return self._capture is not None and self._capture.is_alive()
 
     # -- loops ----------------------------------------------------------
-    def _capture_loop(self) -> None:
+    def _capture_loop(self, stop: threading.Event) -> None:
         sock = self._sock
         if sock is None:
             return
-        while not self._stop.is_set():
+        while not stop.is_set():
             try:
                 data = sock.recv(65535)
             except socket.timeout:
                 continue
             except OSError as exc:
-                if self._stop.is_set():
+                if stop.is_set():
                     break
                 with self._lock:
                     message = str(exc)
                     if message and message not in self.errors:
                         self.errors = (self.errors + [message])[-4:]
-                self._stop.wait(0.5)
+                stop.wait(0.5)
                 continue
+            if stop.is_set():
+                break
             with self._lock:
                 self.raw_frames += 1
             event = parse_frame(data)
@@ -899,10 +907,10 @@ class ReconScanner:
                 continue
             self._ingest(event)
 
-    def _hop_loop(self) -> None:
-        while not self._stop.is_set():
+    def _hop_loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             for channel in self.channels:
-                if self._stop.is_set():
+                if stop.is_set():
                     break
                 rc, out, err = run(["iw", "dev", self.iface, "set", "channel",
                                     str(channel)], timeout=3)
@@ -911,11 +919,11 @@ class ReconScanner:
                     with self._lock:
                         if message and message not in self.errors:
                             self.errors = (self.errors + [message])[-4:]
-                if self._stop.wait(self.dwell):
+                if stop.wait(self.dwell):
                     break
 
-    def _stats_loop(self) -> None:
-        while not self._stop.wait(1.0):
+    def _stats_loop(self, stop: threading.Event) -> None:
+        while not stop.wait(1.0):
             now = int(time.time())
             with self._lock:
                 pps = sum(count for bucket, count in self._buckets.items()
@@ -1168,46 +1176,60 @@ class ManagedReconScanner(ReconScanner):
 
     def _start_locked(self) -> None:
         self._prepare_iface()
-        self._stop.clear()
+        stop = threading.Event()
+        self._stop = stop
         self.started_at = time.time()
         self._capture = threading.Thread(target=self._scan_loop,
+                                         args=(stop,),
                                          name="cinder-recon-managed", daemon=True)
         self._hopper = None
         self._stats = threading.Thread(target=self._stats_loop,
+                                       args=(stop,),
                                        name="cinder-recon-stats", daemon=True)
         self._capture.start()
         self._stats.start()
 
-    def _scan_loop(self) -> None:
-        while not self._stop.is_set():
+    def _scan_loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             try:
-                self.scan_once()
+                self.scan_once(stop=stop)
             except Exception as exc:  # noqa: BLE001 - keep the scanner alive
                 with self._lock:
                     self.errors = (self.errors + [str(exc)])[-4:]
                     self.revision += 1
-            if self._stop.wait(self.scan_interval):
+            if stop.wait(self.scan_interval):
                 break
 
-    def _iw_scan(self) -> tuple[list[wifi.ScanEntry], str]:
+    def _iw_scan(self, stop=None) -> tuple[list[wifi.ScanEntry], str]:
         """One ``iw scan`` with a short retry for a transient busy error."""
         message = ""
         for attempt in range(2):
             try:
-                rc, out, err = run(["iw", "dev", self.iface, "scan"],
-                                   timeout=15)
+                if stop is not None:
+                    rc, out, err = wifi._run_stop(
+                        ["iw", "dev", self.iface, "scan"], timeout=15,
+                        stop=stop)
+                else:
+                    rc, out, err = run(["iw", "dev", self.iface, "scan"],
+                                       timeout=15)
             except Exception as exc:  # noqa: BLE001 - fallback handles it
                 return [], str(exc)
+            if stop is not None and stop.is_set():
+                return [], "cancelled"
             if rc == 0:
                 return wifi.parse_iw_scan(out), ""
             message = (err or out).strip()
             if attempt == 0 and "busy" in message.lower():
-                time.sleep(0.5)
+                if stop is not None:
+                    if stop.wait(0.5):
+                        return [], "cancelled"
+                else:
+                    time.sleep(0.5)
                 continue
             break
         return [], message
 
-    def scan_once(self) -> int:
+    def scan_once(self, stop=None) -> int:
         """Run one managed scan and ingest the APs it returns.
 
         ``iw scan`` normally gives the best list.  When it returns only a few
@@ -1217,7 +1239,11 @@ class ManagedReconScanner(ReconScanner):
         radio.
         """
         self._prepare_iface()
-        entries, error = self._iw_scan()
+        if stop is not None and stop.is_set():
+            return 0
+        entries, error = self._iw_scan(stop=stop)
+        if stop is not None and stop.is_set():
+            return 0
         deaf = not error or "timed out" in error.lower()
         if not entries and deaf and not self._reset_tried:
             self._reset_tried = True

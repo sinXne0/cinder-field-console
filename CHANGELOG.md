@@ -1,5 +1,108 @@
 # Changelog
 
+## 0.81.0 — 2026-12-25
+
+Whole-device hardening and reliability release from a full audit of the web,
+radio, payload, storage, UI and release paths. Everything remains
+offline-first, local-only and scope/confirmation-gated; secrets stay redacted
+and excluded from diagnostics, backups and reports.
+
+### Web, authentication and uploads
+
+- **Dashboard POST buttons fixed**: the main web dashboard now defines the
+  missing `post()` fetch helper; Save settings/keys, file upload/delete, API
+  key test, GPS update/start and Clear loot work again instead of throwing
+  `ReferenceError` and showing a misleading link-down error.
+- **Terminal requires real protection**: `/terminal` and `/api/terminal/*`
+  now require a password-protected authenticated session; open-access mode
+  returns HTTP 403 asking the operator to enable Web UI password protection.
+  The setup wizard's blank password field now keeps the default `admin`
+  protection instead of silently provisioning open access.
+- **Form typing preserved**: the global dashboard keydown handler no longer
+  steals typing from inputs, selects, buttons, links or editable fields.
+- **Upload/export hardening**: Nightrider upload/test-key bodies get size and
+  JSON content-type guards, web backup/diagnostics exports clean up their
+  temporary ZIPs, backup imports use unique private temp files, and the
+  retry-all route refuses concurrent runs.
+- **BadUSB upload page**: starts only from the explicit **Browser upload**
+  action (not on screen entry), binds the next free port if 8081 is busy, and
+  requires a per-session token on the page and every API route. The token is
+  shown only in the private screen URL and redacted from logs.
+
+### Radios, wardrive and system lifecycle
+
+- **Scanner/thread safety**: Wi-Fi, Nightrider, Recon, WIDS, People Radar, RF
+  survey, RTL-433 sensors, LoRa, GPIO monitor, CSI, Geiger and Wardrive now use
+  a fresh stop event per run, join workers with real timeouts and never drop a
+  live thread reference or resurrect a stopped worker. `iw`/`nmcli` scans are
+  killed promptly on stop.
+- **RF survey**: restart resets samples, dedupe, LoRa and GPS caches; JSONL
+  files are created exclusively with unique names; phone GPS updates validate
+  finite latitude/longitude/accuracy in both Wardrive and RF survey.
+- **Wardrive/Nightrider**: unique recording filenames (no same-second
+  overwrite), locked atomic upload ledger/queue with unique temp files,
+  single-service queue completion, shared target resolution for
+  `upload_both`, retention refuses fresh/active files, active recordings are
+  blocked from upload, GPS validation is finite/range checked, and Nightrider
+  freshness accepts both wall-clock and monotonic scanner stamps correctly.
+- **Spectrum/plug/LAN tools**: missing `rtl_power` bins keep their positional
+  frequency slots (reported as `missing_bins`), monitor setup/recovery restores
+  the adapter on failure and joins recovery threads, export progress uses
+  0..1; Plug now stops `mitmdump`, rolls back partial NAT rules and parses
+  portal forms with `parse_qs`/`csv.writer`; LAN Ops exercises a process-group
+  watchdog against hung children; NetPoison ignores command-log lines when
+  finding relay candidates; credential/hash/loot files and folders are 0600/0700;
+  BlueKey releases HID keys in `finally`; posture labels Privacy-only WEP
+  correctly; tracker state writes are locked/atomic; bracketed IPv6 targets
+  parse correctly; wardrive tool temp files are cleaned on error paths; Pwnagotchi
+  falls back when `tomllib` is absent and resumes paused desktops off-thread.
+
+### Scope, payloads, vault and OTA
+
+- **Scope enforcement**: Attack Lab passes the actual target BSSID for deauth,
+  PMKID, handshake and WPS actions; Evil Portal scope-checks its target BSSID
+  for deauth/verification; `ScopeGuard` supports exact BSSID allow entries;
+  Onslaught/Aftermath reject off-host login form actions and block redirected
+  cross-host requests.
+- **Payload safety**: manifest `entry` paths must stay inside the payload
+  folder (validated for local/Hub manifests and enforced by the runner);
+  Hub install failure preserves the old payload when restore fails, grant
+  persistence failures roll back, and deleting a Hub payload revokes its grant;
+  the payload SDK infers/requires scopes for Hub commands, blocks off-scope
+  redirects and connects/checks resolved scoped addresses.
+- **Authenticated vault**: new vault entries use AES-256-CBC + PBKDF2 with an
+  HMAC-SHA256 encrypt-then-MAC envelope and a versioned header; legacy
+  `Salted__` entries remain readable; wrong passphrases/tampering are rejected
+  before writes; failed original unlink rolls the entry back; the passphrase is
+  passed over a pipe rather than the environment.
+- **Backup/OTA**: backup import prevalidates every member/path (including
+  double-slash and backslash tricks) and stages writes privately before
+  swapping; OTA staging requires a private owned directory, rechecks SHA-256
+  immediately before extraction, serialises apply/restore with a lock, refuses
+  auto-apply while a health marker is pending or the version was already
+  applied, and passes the resolved upload target to both upload services.
+  Release tooling supports `CINDER_RELEASE_CHANNEL=beta` (`version-beta.json`)
+  and no longer posts locally to Discord.
+- **UI/diagnostics reliability**: per-screen arrow alias overrides keep
+  command keys (`c`, `f`, `x`) working where advertised; Doctor/Setup checks and
+  Mission counts run in jobs; Home caches slow module statuses; Mission/Pet
+  state loading validates types; Sub-GHz listening survives child screens and
+  pack delete updates header counts; Jobs centre keeps selection and freezes
+  elapsed time; job callbacks marshal to the UI thread; the device terminal no
+  longer forks inside a threaded process, reaps children and keeps running
+  under overlays; job cancellation handles unmocked/partial jobs gracefully.
+
+### Tests
+
+- Host suite: **962 passed, 1 skipped**; new `tests/test_hardening.py` covers
+  the audit regressions (web post/form handling, terminal auth, BadUSB token
+  gate, config limits, BSSID scope, vault tamper/rollback, backup prevalidation,
+  upload queue single-service/concurrency, upload target, GPS validation,
+  unique recordings, retention freshness, thread-safe jobs, off-host forms,
+  payload traversal, IPv6 parsing, export cleanup, Sub-GHz pack count, RF survey
+  restart, Doctor GPS status, WEP posture and more). `ruff --select F,E9` and
+  Node JS syntax checks pass.
+
 ## 0.80.0 — 2026-12-25
 
 Consolidated field-flow, Doctor/Setup, web-parity, design-system, ecosystem and

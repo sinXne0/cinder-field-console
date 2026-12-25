@@ -252,11 +252,13 @@ class AttackTargetScreen(ListScreen):
                             lambda text: self._pmkid(text))
         elif item.label == "Passive handshake":
             self.app.require_active(
-                "", f"Capture a passive WPA handshake for {self.target.bssid}.",
+                self.target.bssid,
+                f"Capture a passive WPA handshake for {self.target.bssid}.",
                 lambda: self._handshake("passive", ""))
         elif item.label == "Active handshake":
             self.app.require_active(
-                "", f"Capture a WPA handshake for {self.target.bssid} and "
+                self.target.bssid,
+                f"Capture a WPA handshake for {self.target.bssid} and "
                     "send scoped deauth bursts to force a reconnect.",
                 lambda: self._handshake("active", "SCALPEL"),
                 confirm_key="SCALPEL", confirm_label="Capture")
@@ -289,7 +291,8 @@ class AttackTargetScreen(ListScreen):
             return
         who = client.strip() or "all clients"
         self.app.require_active(
-            "", f"Send {count} deauth frames to {who} on {self.target.bssid}.",
+            self.target.bssid,
+            f"Send {count} deauth frames to {who} on {self.target.bssid}.",
             lambda: self._run_deauth(client, count),
             confirm_key="DEAUTH", confirm_label="Send")
 
@@ -309,7 +312,8 @@ class AttackTargetScreen(ListScreen):
             self.app.toast("timeout must be a number")
             return
         self.app.require_active(
-            "", f"Capture PMKID for {self.target.bssid} for up to {timeout}s. "
+            self.target.bssid,
+            f"Capture PMKID for {self.target.bssid} for up to {timeout}s. "
                 "This uses hcxdumptool on the monitor-capable adapter.",
             lambda: self._run_pmkid(timeout),
             confirm_key="PMKID", confirm_label="Capture")
@@ -339,7 +343,8 @@ class AttackTargetScreen(ListScreen):
             self.app.toast("timeout must be a number")
             return
         self.app.require_active(
-            "", f"Run reaver against {self.target.bssid} for up to {timeout}s. "
+            self.target.bssid,
+            f"Run reaver against {self.target.bssid} for up to {timeout}s. "
                 "WPS attacks can lock the access point and take a long time.",
             lambda: self._run_wps(timeout),
             confirm_key="WPS", confirm_label="Attack")

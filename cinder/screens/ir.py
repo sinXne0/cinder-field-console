@@ -109,6 +109,7 @@ class IRScreen(ListScreen):
 
 
 class IRCapturesScreen(ListScreen):
+    arrow_aliases = "xf"  # keep c = Capture
     title = "IR waveforms"
     breadcrumb = "Infrared / Waveforms"
     subtitle = "Raw mode2 captures; waveform, replay jitter and compare."

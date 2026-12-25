@@ -65,6 +65,10 @@ def save_pool(paths, ssids: list[str]) -> Path:
         if ssid and ssid not in clean:
             clean.append(ssid)
     target.write_text(json.dumps(clean[:MAX_POOL], indent=2) + "\n", encoding="utf-8")
+    try:
+        target.chmod(0o600)
+    except OSError:
+        pass
     return target
 
 
@@ -129,9 +133,15 @@ def load_options(paths) -> PineAPOptions:
         options.deny_macs = [v.strip() for v in options.deny_macs.split(",") if v.strip()]
     else:
         options.deny_macs = [str(v) for v in (options.deny_macs or [])]
-    options.max_clients = int(options.max_clients or 0)
+    try:
+        options.max_clients = max(0, min(128, int(options.max_clients or 0)))
+    except (TypeError, ValueError):
+        options.max_clients = 0
     options.isolate = bool(options.isolate)
     options.nat = bool(options.nat)
+    options.iface = str(options.iface or "")
+    options.gateway = str(options.gateway or DEFAULT_GATEWAY)
+    options.upstream = str(options.upstream or "")
     return options
 
 
@@ -140,6 +150,10 @@ def save_options(paths, options: PineAPOptions) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     target.write_text(json.dumps(asdict(options), indent=2, default=list) + "\n",
                       encoding="utf-8")
+    try:
+        target.chmod(0o600)
+    except OSError:
+        pass
     return target
 
 

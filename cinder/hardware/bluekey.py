@@ -321,19 +321,23 @@ class Session:
         future.result(timeout=8)
 
     def tap(self, mod: int, key: int, hold_s: float = 0.006) -> None:
-        self._send(report_for(mod, key))
-        time.sleep(hold_s)
-        self._send(report_for(0, 0))
-        time.sleep(0.004)
+        try:
+            self._send(report_for(mod, key))
+            time.sleep(hold_s)
+        finally:
+            self._send(report_for(0, 0))
+            time.sleep(0.004)
 
     def type_string(self, text: str, char_delay_ms: int = 0) -> None:
         for ch in text:
             report = report_for_text(ch)
             if report is None:
                 continue
-            self._send(report)
-            time.sleep(0.005)
-            self._send(report_for(0, 0))
+            try:
+                self._send(report)
+                time.sleep(0.005)
+            finally:
+                self._send(report_for(0, 0))
             if char_delay_ms:
                 time.sleep(char_delay_ms / 1000.0)
 
@@ -394,10 +398,18 @@ def run_script(path: Path, paths: Paths, job) -> int:
     if not _SESSION.running or not _SESSION.host:
         raise BlueKeyError("start BlueKey and pair a host first")
     loot = paths.data / "loot" / LOG_DIR
-    loot.mkdir(parents=True, exist_ok=True)
+    loot.mkdir(parents=True, exist_ok=True, mode=0o700)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     transcript = loot / f"{stamp}-{path.stem}.log"
+    suffix = 1
+    while transcript.exists():
+        suffix += 1
+        transcript = loot / f"{stamp}-{path.stem}-{suffix}.log"
     handle = open(transcript, "w", encoding="utf-8")  # noqa: SIM115
+    try:
+        os.chmod(transcript, 0o600)
+    except OSError:
+        pass
     result = 2
     default_delay_ms = 0
     previous: str | None = None
@@ -437,9 +449,11 @@ def run_script(path: Path, paths: Paths, job) -> int:
                     job.log(f"!L{lineno:02d}: unknown command {stripped!r}")
                 else:
                     job.log(f"  L{lineno:02d}: KEY {'+'.join(tokens)}")
-                    _SESSION._send(report)
-                    time.sleep(0.006)
-                    _SESSION._send(report_for(0, 0))
+                    try:
+                        _SESSION._send(report)
+                        time.sleep(0.006)
+                    finally:
+                        _SESSION._send(report_for(0, 0))
             if default_delay_ms:
                 _sleep(job, default_delay_ms / 1000.0)
 

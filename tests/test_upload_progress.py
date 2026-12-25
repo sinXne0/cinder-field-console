@@ -495,7 +495,6 @@ def test_key_validators(monkeypatch, tmp_path):
 
     def fake_run(argv, timeout=8.0, input_text=None):
         calls.append(argv)
-        url = argv[-3] if "--write-out" in argv else argv[-1]
         if "profile/user" in " ".join(argv):
             valid = any("real-name:real-token" in part for part in argv)
             if valid:

@@ -289,24 +289,41 @@ def parse_rtl_power_line(line: str, preset: str = "SDR") -> SpectrumRow | None:
         step = float(fields[4])
     except (TypeError, ValueError):
         return None
-    raw = []
-    for value in fields[6:]:
+    raw: list[float] = []
+    bins: list[float] = []
+    missing: list[int] = []
+    for index, value in enumerate(fields[6:]):
         text = value.strip()
         if not text or text == "-":
+            # Keep positional slots: dropping a bin would shift every later
+            # frequency label in the waterfall.
+            raw.append(NOISE_FLOOR)
+            bins.append(0.0)
+            missing.append(index)
             continue
         try:
-            raw.append(float(text))
+            number = float(text)
         except ValueError:
             return None
+        if not math.isfinite(number):
+            raw.append(NOISE_FLOOR)
+            bins.append(0.0)
+            missing.append(index)
+            continue
+        raw.append(number)
+        bins.append(normalise(number))
     if not raw or high <= low:
         return None
+    valid = [index for index in range(len(raw)) if index not in set(missing)]
+    if not valid:
+        return None
     values = tuple(raw)
-    peak_index = max(range(len(values)), key=lambda index: values[index])
+    peak_index = max(valid, key=lambda index: values[index])
     mid = (low + high) / 2.0
     return SpectrumRow(
         ts=time.time(),
         band=preset,
-        bins=tuple(normalise(value) for value in values),
+        bins=tuple(bins),
         values=values,
         ticks=((0.0, f"{low / 1e6:.2f}"),
                (0.5, f"{mid / 1e6:.2f}"),
@@ -319,6 +336,7 @@ def parse_rtl_power_line(line: str, preset: str = "SDR") -> SpectrumRow | None:
             "high_hz": high,
             "step_hz": step,
             "samples": int(fields[5]) if fields[5].isdigit() else 0,
+            "missing_bins": missing,
         },
     )
 
@@ -361,6 +379,7 @@ class WifiSpectrum:
         self._monitor_empty_since = 0.0
         self._monitor_reset_tried = False
         self._recovering = False
+        self._recover_thread: threading.Thread | None = None
         # Managed scan is the reliable default.  Monitor/channel hopping is
         # opt-in because some 8812AU units enumerate but receive no frames.
         self.prefer_managed = True
@@ -403,6 +422,7 @@ class WifiSpectrum:
                 return False, "cancelled"
             if monitor:
                 bands = wifi.bands_for(monitor) or {"2.4", "5"}
+                scanner = None
                 try:
                     scanner = recon.ReconScanner(
                         monitor, created_from=created, bands=bands,
@@ -410,6 +430,7 @@ class WifiSpectrum:
                     scanner.start()
                     if self._cancel.is_set():
                         scanner.stop()
+                        recon.restore_monitor_to_managed()
                         return False, "cancelled"
                     self.monitor = scanner
                     self.iface = monitor
@@ -419,6 +440,15 @@ class WifiSpectrum:
                     return True, (f"monitor {monitor} · hopping "
                                   f"{len(scanner.channels)} channels")
                 except Exception as exc:  # noqa: BLE001 - fall back to managed
+                    if scanner is not None:
+                        try:
+                            scanner.stop()
+                        except Exception:
+                            pass
+                    try:
+                        recon.restore_monitor_to_managed()
+                    except Exception:
+                        pass
                     self.error = str(exc)
         ok, detail = self._start_managed()
         if not ok:
@@ -450,6 +480,10 @@ class WifiSpectrum:
 
     def stop(self) -> None:
         self._cancel.set()
+        thread = self._recover_thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=3.0)
+        self._recover_thread = None
         if self.monitor is not None:
             self.monitor.stop()
             self.monitor = None
@@ -534,6 +568,7 @@ class WifiSpectrum:
         self._recovering = True
         thread = threading.Thread(target=self._recover_monitor,
                                   name="cinder-spectrum-recover", daemon=True)
+        self._recover_thread = thread
         thread.start()
 
     def _recover_monitor(self) -> None:
@@ -549,13 +584,35 @@ class WifiSpectrum:
             recon.ensure_driver_ready()
             mon, created, _error = recon.ensure_monitor()
             if not mon or self._cancel.is_set():
+                if mon:
+                    try:
+                        recon.restore_monitor_to_managed()
+                    except Exception:
+                        pass
                 return
             bands = wifi.bands_for(mon) or {"2.4", "5"}
-            scanner = recon.ReconScanner(
-                mon, created_from=created, bands=bands, dwell=self.dwell)
-            scanner.start()
+            scanner = None
+            try:
+                scanner = recon.ReconScanner(
+                    mon, created_from=created, bands=bands, dwell=self.dwell)
+                scanner.start()
+            except Exception:
+                if scanner is not None:
+                    try:
+                        scanner.stop()
+                    except Exception:
+                        pass
+                try:
+                    recon.restore_monitor_to_managed()
+                except Exception:
+                    pass
+                raise
             if self._cancel.is_set():
                 scanner.stop()
+                try:
+                    recon.restore_monitor_to_managed()
+                except Exception:
+                    pass
                 return
             self.monitor = scanner
             self.iface = mon
@@ -685,9 +742,11 @@ class SdrSpectrum:
                     proc.kill()
                 except OSError:
                     pass
-        if self.thread is not None:
-            self.thread.join(timeout=2)
-            self.thread = None
+        thread = self.thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=3)
+            if not thread.is_alive():
+                self.thread = None
         self._started = 0.0
 
     def running(self) -> bool:
@@ -930,7 +989,7 @@ class SpectrumSession:
                         f"{noise[index]}" if index < len(noise) else "",
                     ])
                 if row_index % 10 == 0:
-                    job.progress((row_index + 1) / total * 100.0, "exporting")
+                    job.progress((row_index + 1) / total, "exporting")
         json_path = path.with_suffix(".json")
         payload = {
             "source": self.source,
@@ -949,7 +1008,7 @@ class SpectrumSession:
         json_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         job.log(f"+ {path}")
         job.log(f"+ {json_path}")
-        job.progress(100, "done")
+        job.progress(1.0, "done")
         return path
 
 

@@ -149,10 +149,10 @@ class WifiTargetScreen(ListScreen):
             MenuItem("Safety / legal", "authorized testing", status="available", icon="shield"),
         ]
         if not monitor_ok:
-            items[0].enabled = True
-            items[0].status = "available"
+            items[0].enabled = False
+            items[0].status = "unavailable"
             items[0].detail = monitor_note or items[0].detail
-            items[0].reason = ""
+            items[0].reason = monitor_note or "monitor adapter required"
         self.set_items(items, keep=False)
 
     def refresh(self) -> None:

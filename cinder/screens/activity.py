@@ -7,6 +7,7 @@ from .base import ListScreen, TextScreen
 
 
 class ActivityScreen(ListScreen):
+    arrow_aliases = "xf"  # keep c = Clear
     title = "Activity"
     breadcrumb = "Activity"
     empty_text = "No activity yet."

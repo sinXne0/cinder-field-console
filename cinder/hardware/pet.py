@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import os
 import random
 import subprocess
@@ -429,45 +430,72 @@ class Pet:
     def restore_state(self, state, now=None):
         """Restore saved data and apply a capped, gentle offline decay."""
         now = float(time.time() if now is None else now)
+        if not isinstance(state, dict):
+            state = {}
+
+        def _float(value, default: float = 0.0) -> float:
+            try:
+                number = float(value)
+                return number if math.isfinite(number) else default
+            except (TypeError, ValueError):
+                return default
+
+        def _int(value, default: int = 0) -> int:
+            try:
+                return int(float(value))
+            except (TypeError, ValueError, OverflowError):
+                return default
+
+        def _list(value) -> list:
+            return list(value) if isinstance(value, list) else []
+
         for key in ("hunger", "energy", "bond", "curiosity"):
-            setattr(self, key, self._clamp(state.get(key, getattr(self, key))))
+            setattr(self, key, self._clamp(_float(state.get(key), getattr(self, key))))
         for key in ("level", "xp", "ember_bits", "training_wins", "drone_hits"):
-            setattr(self, key, max(0, int(state.get(key, getattr(self, key)))))
+            setattr(self, key, max(0, _int(state.get(key), getattr(self, key))))
         self.level = min(self.MAX_LEVEL, max(1, self.level))
-        self.food_inventory = {k: max(0, int(v)) for k, v in state.get("food_inventory", STARTING_FOOD).items() if k in FOOD}
-        self.unlocked_cosmetics = list(state.get("unlocked_cosmetics", []))
-        self.equipped_cosmetic = state.get("equipped_cosmetic", "none")
-        self.unlocked_drone_skins = list(state.get("unlocked_drone_skins", ["ember"]))
-        self.drone_skin = state.get("drone_skin", "ember")
-        self.unlocked_badges = list(state.get("unlocked_badges", []))
-        self.settings.update(state.get("settings", {}))
-        if float(self.settings.get("offline_rate_multiplier", OFFLINE_RATE_CAP)
-                 or 0) > OFFLINE_RATE_CAP:
+        raw_food = state.get("food_inventory")
+        if isinstance(raw_food, dict):
+            self.food_inventory = {str(k): max(0, _int(v))
+                                   for k, v in raw_food.items() if k in FOOD}
+        self.unlocked_cosmetics = _list(state.get("unlocked_cosmetics"))
+        self.equipped_cosmetic = str(state.get("equipped_cosmetic", "none") or "none")
+        self.unlocked_drone_skins = _list(state.get("unlocked_drone_skins")) or ["ember"]
+        self.drone_skin = str(state.get("drone_skin", "ember") or "ember")
+        self.unlocked_badges = _list(state.get("unlocked_badges"))
+        raw_settings = state.get("settings")
+        if isinstance(raw_settings, dict):
+            self.settings.update(raw_settings)
+        if _float(self.settings.get("offline_rate_multiplier", OFFLINE_RATE_CAP),
+                  OFFLINE_RATE_CAP) > OFFLINE_RATE_CAP:
             self.settings["offline_rate_multiplier"] = OFFLINE_RATE_CAP
-        if int(self.settings.get("balance_rev", 0) or 0) < BALANCE_REV:
+        if _int(self.settings.get("balance_rev", 0)) < BALANCE_REV:
             if sum(self.food_inventory.values()) == 0:
                 for item_id, count in CARE_PACKAGE.items():
                     self.add_food(item_id, count)
             self.settings["balance_rev"] = BALANCE_REV
-        self.personality = state.get("personality", self.settings.get("personality", "curious"))
+        self.personality = str(state.get(
+            "personality", self.settings.get("personality", "curious")))
         if self.personality not in ("curious", "bold", "mellow"):
             self.personality = "curious"
         self.settings["personality"] = self.personality
-        self.training_attempts = max(0, int(state.get("training_attempts", 0)))
-        self.training_successes = max(0, int(state.get("training_successes", 0)))
-        self.goal_progress.update(state.get("goal_progress", {}))
-        self.completed_goals = list(state.get("completed_goals", []))
-        self.journal = list(state.get("journal", []))[-10:]
-        self.rare_moments = max(0, int(state.get("rare_moments", 0)))
+        self.training_attempts = max(0, _int(state.get("training_attempts")))
+        self.training_successes = max(0, _int(state.get("training_successes")))
+        goal_progress = state.get("goal_progress")
+        if isinstance(goal_progress, dict):
+            self.goal_progress.update(goal_progress)
+        self.completed_goals = _list(state.get("completed_goals"))
+        self.journal = _list(state.get("journal"))[-10:]
+        self.rare_moments = max(0, _int(state.get("rare_moments")))
         self._napping = bool(state.get("napping", False))
         self._alert = False
         self._alert_remaining = 0.0
-        self._last_saved_at = float(state.get("saved_at", now))
+        self._last_saved_at = _float(state.get("saved_at"), now)
         offline = max(0.0, now - self._last_saved_at)
         if self.settings.get("offline_progress_enabled", True):
-            cap = max(0.0, float(self.settings.get("offline_time_cap_seconds", 28800)))
-            rate = max(0.0, min(1.0, float(self.settings.get(
-                "offline_rate_multiplier", OFFLINE_RATE_CAP))))
+            cap = max(0.0, _float(self.settings.get("offline_time_cap_seconds", 28800), 28800))
+            rate = max(0.0, min(1.0, _float(self.settings.get(
+                "offline_rate_multiplier", OFFLINE_RATE_CAP), OFFLINE_RATE_CAP)))
             applied = min(offline, cap) * rate
             before = {key: getattr(self, key) for key in OFFLINE_FLOORS}
             self.tick(applied)
@@ -477,7 +505,9 @@ class Pet:
                 setattr(self, key, max(getattr(self, key),
                                        min(floor, before[key])))
         self._last_saved_at = now
-        return {"offline_seconds": int(offline), "cap_seconds": int(self.settings.get("offline_time_cap_seconds", 28800))}
+        return {"offline_seconds": int(offline),
+                "cap_seconds": int(_float(
+                    self.settings.get("offline_time_cap_seconds", 28800), 28800))}
 
     def save_to_file(self, path, now=None):
         """Atomically save state as JSON so interrupted writes don't corrupt it."""
@@ -695,7 +725,7 @@ class PetService:
     def _load(self) -> None:
         try:
             result = self.pet.load_from_file(str(self.save_path))
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             result = {"offline_seconds": 0}
         self._last_tick = time.monotonic()
         self._last_saved_wall = time.time()

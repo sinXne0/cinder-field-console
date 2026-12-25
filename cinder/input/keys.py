@@ -206,9 +206,11 @@ def char_for(name: str, shift: bool) -> str:
     return BASE_CHAR.get(name, "")
 
 
-def arrow_alias(event: KeyEvent) -> KeyEvent:
+def arrow_alias(event: KeyEvent, allowed=None) -> KeyEvent:
     """Return the event with an unmodified Z/X/C/F letter mapped to an arrow."""
     if event.ctrl or event.alt or event.shift:
+        return event
+    if allowed is not None and event.key not in allowed:
         return event
     key = ARROW_ALIASES.get(event.key)
     if key is None:

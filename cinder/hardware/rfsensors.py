@@ -268,13 +268,14 @@ class SensorSession:
         self.state = "running"
         self.error = ""
         self.started_at = time.time()
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._reader,
+        stop = threading.Event()
+        self._stop = stop
+        self._thread = threading.Thread(target=self._reader, args=(stop,),
                                         name="cinder-rf433", daemon=True)
         self._thread.start()
         return self
 
-    def _reader(self) -> None:
+    def _reader(self, stop: threading.Event) -> None:
         proc = self._proc
         if proc is None or proc.stdout is None:
             return
@@ -298,7 +299,7 @@ class SensorSession:
             code = proc.wait(timeout=2)
             with self._lock:
                 if self.state == "running":
-                    if self._stop.is_set() or code in (0, None):
+                    if stop.is_set() or code in (0, None):
                         self.state = "stopped"
                     else:
                         self.state = "error"
@@ -318,7 +319,8 @@ class SensorSession:
                 pass
 
     def stop(self) -> None:
-        self._stop.set()
+        stop = self._stop
+        stop.set()
         proc, self._proc = self._proc, None
         if proc is not None:
             try:
@@ -329,9 +331,11 @@ class SensorSession:
                     proc.kill()
                 except OSError:
                     pass
-        thread, self._thread = self._thread, None
+        thread = self._thread
         if thread is not None and thread is not threading.current_thread():
-            thread.join(timeout=2)
+            thread.join(timeout=4)
+        if self._thread is thread and (thread is None or not thread.is_alive()):
+            self._thread = None
         with self._lock:
             if self.state == "running":
                 self.state = "stopped"

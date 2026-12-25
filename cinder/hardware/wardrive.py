@@ -12,6 +12,7 @@ import csv
 import datetime as dt
 import html
 import json
+import math
 import os
 import re
 import secrets
@@ -168,6 +169,17 @@ def _gpsd_fix(timeout: float = 1.2, wanted=None) -> GpsFix | None:
                 lat, lon = obj.get("lat"), obj.get("lon")
                 if lat is None or lon is None:
                     continue
+                try:
+                    lat_f, lon_f = float(lat), float(lon)
+                    alt_f = float(obj.get("alt") or 0)
+                    acc_f = float(obj.get("epy") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if (not math.isfinite(lat_f) or not math.isfinite(lon_f)
+                        or not -90 <= lat_f <= 90 or not -180 <= lon_f <= 180
+                        or not math.isfinite(alt_f) or not math.isfinite(acc_f)
+                        or acc_f < 0):
+                    continue
                 device = str(obj.get("device") or "")
                 if "ttyS0" in device or "serial0" in device:
                     source = "cap"
@@ -177,10 +189,7 @@ def _gpsd_fix(timeout: float = 1.2, wanted=None) -> GpsFix | None:
                     source = "dongle"
                 else:
                     source = "gpsd"
-                fix = GpsFix(float(lat), float(lon),
-                             float(obj.get("alt") or 0),
-                             float(obj.get("epy") or 0),
-                             source, time.time())
+                fix = GpsFix(lat_f, lon_f, alt_f, acc_f, source, time.time())
                 if wanted is not None and not wanted(fix):
                     continue
                 return fix
@@ -238,9 +247,11 @@ class GpsReader:
         """Refresh satellite/antenna facts in the background, not the UI loop."""
         if self._diag_thread is not None and self._diag_thread.is_alive():
             return
-        self._diag_stop.clear()
+        stop = threading.Event()
+        self._diag_stop = stop
         self._diag_thread = threading.Thread(
-            target=self._diagnostics_loop, name="cinder-gps-diag", daemon=True)
+            target=self._diagnostics_loop, args=(stop,),
+            name="cinder-gps-diag", daemon=True)
         self._diag_thread.start()
 
     def stop_diagnostics(self) -> None:
@@ -248,15 +259,16 @@ class GpsReader:
         thread = self._diag_thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=2.0)
-        self._diag_thread = None
+        if self._diag_thread is thread and (thread is None or not thread.is_alive()):
+            self._diag_thread = None
 
-    def _diagnostics_loop(self) -> None:
-        while not self._diag_stop.is_set():
+    def _diagnostics_loop(self, stop: threading.Event) -> None:
+        while not stop.is_set():
             try:
                 self._refresh_diagnostics(timeout=1.3)
             except Exception:
                 pass
-            self._diag_stop.wait(2.5)
+            stop.wait(2.5)
 
     def diagnostics(self, max_age: float = 2.5) -> dict:
         """Return cached satellite/antenna facts; never block the draw loop."""
@@ -342,8 +354,24 @@ class GpsReader:
             self._diag_cache = result
         return dict(result)
 
+    @staticmethod
+    def _valid_coords(lat, lon, accuracy=0, altitude=0):
+        try:
+            lat_f, lon_f = float(lat), float(lon)
+            acc_f, alt_f = float(accuracy or 0), float(altitude or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("coordinates must be numbers") from exc
+        if (not math.isfinite(lat_f) or not math.isfinite(lon_f)
+                or not -90.0 <= lat_f <= 90.0 or not -180.0 <= lon_f <= 180.0
+                or not math.isfinite(acc_f) or not math.isfinite(alt_f)
+                or acc_f < 0):
+            raise ValueError("invalid GPS coordinates")
+        return lat_f, lon_f, acc_f, alt_f
+
     def phone_update(self, lat: float, lon: float, accuracy: float = 0,
                      altitude: float = 0, manual: bool = False) -> None:
+        lat, lon, accuracy, altitude = self._valid_coords(
+            lat, lon, accuracy, altitude)
         with self._lock:
             self._phone = GpsFix(lat, lon, altitude, accuracy, "manual" if manual
                                  else "phone", time.time())
@@ -714,6 +742,19 @@ def _gpsd_streams() -> bool:
     return False
 
 
+def gpsd_status(timeout: float = 1.2) -> dict:
+    """Return a concise gpsd status including whether a real fix exists."""
+    running = gpsd_running()
+    fix = _gpsd_fix(timeout=timeout) if running else None
+    return {
+        "running": running,
+        "fix": fix is not None,
+        "lat": fix.lat if fix else None,
+        "lon": fix.lon if fix else None,
+        "source": fix.source if fix else "",
+    }
+
+
 def gps_dongle_status() -> dict:
     return {
         "gpsd": gpsd_running(),
@@ -883,7 +924,7 @@ def load_wdgwars_key(paths) -> str:
 
 def save_wdgwars_key(paths, key: str) -> Path:
     target = wdgwars_credentials_path(paths)
-    target.parent.mkdir(parents=True, exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     target.write_text(json.dumps({"key": str(key).strip()}, indent=2) + "\n",
                       encoding="utf-8")
     try:
@@ -897,57 +938,75 @@ def upload_ledger_path(paths) -> Path:
     return wardrive_dir(paths) / UPLOAD_LEDGER_NAME
 
 
+_LEDGER_LOCK = threading.RLock()
+
+
+_LEDGER_LOCK = threading.RLock()
+
+
 def load_upload_ledger(paths) -> dict[str, dict]:
     """Return per-file upload results keyed by CSV filename."""
-    try:
-        raw = json.loads(upload_ledger_path(paths).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    rows = raw.get("files") if isinstance(raw, dict) else raw
-    if not isinstance(rows, dict):
-        return {}
-    ledger: dict[str, dict] = {}
-    for name, row in rows.items():
-        if not isinstance(name, str) or not isinstance(row, dict):
-            continue
-        if Path(name).name != name or not name.endswith(".csv"):
-            continue
-        clean: dict = {}
-        for key in ("wigle_ok", "wdg_ok", "wigle_attempted", "wdg_attempted"):
-            if key in row:
-                clean[key] = bool(row.get(key))
-        for key in ("wigle_msg", "wdg_msg"):
-            if key in row:
-                clean[key] = str(row.get(key) or "")[:180]
-        for key in ("wigle_at", "wdg_at", "last_attempt"):
-            if key in row:
+    with _LEDGER_LOCK:
+        try:
+            raw = json.loads(upload_ledger_path(paths).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        rows = raw.get("files") if isinstance(raw, dict) else raw
+        if not isinstance(rows, dict):
+            return {}
+        ledger: dict[str, dict] = {}
+        for name, row in rows.items():
+            if not isinstance(name, str) or not isinstance(row, dict):
+                continue
+            if Path(name).name != name or not name.endswith(".csv"):
+                continue
+            clean: dict = {}
+            for key in ("wigle_ok", "wdg_ok", "wigle_attempted", "wdg_attempted"):
+                if key in row:
+                    clean[key] = bool(row.get(key))
+            for key in ("wigle_msg", "wdg_msg"):
+                if key in row:
+                    clean[key] = str(row.get(key) or "")[:180]
+            for key in ("wigle_at", "wdg_at", "last_attempt"):
+                if key in row:
+                    try:
+                        clean[key] = float(row.get(key) or 0.0)
+                    except (TypeError, ValueError):
+                        pass
+            if "attempts" in row:
                 try:
-                    clean[key] = float(row.get(key) or 0.0)
+                    clean["attempts"] = int(row.get("attempts") or 0)
                 except (TypeError, ValueError):
                     pass
-        if "attempts" in row:
-            try:
-                clean["attempts"] = int(row.get("attempts") or 0)
-            except (TypeError, ValueError):
-                pass
-        ledger[name] = clean
-    return ledger
+            ledger[name] = clean
+        return ledger
 
 
 def save_upload_ledger(paths, ledger: dict[str, dict]) -> None:
-    target = upload_ledger_path(paths)
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"schema": 1, "files": ledger}, indent=2) + "\n",
-                       encoding="utf-8")
+    with _LEDGER_LOCK:
+        target = upload_ledger_path(paths)
+        tmp: str | None = None
         try:
-            os.chmod(tmp, 0o600)
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd, tmp = tempfile.mkstemp(prefix=".uploads-", suffix=".tmp",
+                                       dir=str(target.parent))
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({"schema": 1, "files": ledger},
+                                        indent=2) + "\n")
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, target)
+            tmp = None
         except OSError:
             pass
-        os.replace(tmp, target)
-    except OSError:
-        pass
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
 
 
 def record_upload_result(paths, target, service: str, ok: bool, message: str,
@@ -960,31 +1019,33 @@ def record_upload_result(paths, target, service: str, ok: bool, message: str,
     key = "wigle" if str(service).lower().startswith("wigle") else "wdg"
     if not attempted and not ok:
         return
-    ledger = load_upload_ledger(paths)
-    row = dict(ledger.get(name) or {})
-    now = time.time()
-    row[f"{key}_ok"] = bool(ok)
-    row[f"{key}_attempted"] = bool(attempted)
-    row[f"{key}_msg"] = str(message or "")[:180]
-    row[f"{key}_at"] = now
-    row["last_attempt"] = now
-    try:
-        row["attempts"] = int(row.get("attempts") or 0) + 1
-    except (TypeError, ValueError):
-        row["attempts"] = 1
-    ledger[name] = row
-    save_upload_ledger(paths, ledger)
-
-
-def clear_upload_record(paths, name: str) -> None:
-    ledger = load_upload_ledger(paths)
-    if name in ledger:
-        del ledger[name]
+    with _LEDGER_LOCK:
+        ledger = load_upload_ledger(paths)
+        row = dict(ledger.get(name) or {})
+        now = time.time()
+        row[f"{key}_ok"] = bool(ok)
+        row[f"{key}_attempted"] = bool(attempted)
+        row[f"{key}_msg"] = str(message or "")[:180]
+        row[f"{key}_at"] = now
+        row["last_attempt"] = now
+        try:
+            row["attempts"] = int(row.get("attempts") or 0) + 1
+        except (TypeError, ValueError):
+            row["attempts"] = 1
+        ledger[name] = row
         save_upload_ledger(paths, ledger)
 
 
+def clear_upload_record(paths, name: str) -> None:
+    with _LEDGER_LOCK:
+        ledger = load_upload_ledger(paths)
+        if name in ledger:
+            del ledger[name]
+            save_upload_ledger(paths, ledger)
+
+
 def upload_state(paths, name: str, queue_row: dict | None = None,
-                 ledger: dict | None = None) -> dict:
+                 ledger: dict | None = None, keys: dict | None = None) -> dict:
     """Combine the persistent ledger and retry queue into a UI state."""
     source = ledger if ledger is not None else load_upload_ledger(paths)
     row = source.get(name, {}) if isinstance(source, dict) else {}
@@ -1002,7 +1063,23 @@ def upload_state(paths, name: str, queue_row: dict | None = None,
         wdg_msg = str(queue_row.get("wdg_msg") or "") or wdg_msg
         wigle_attempted = wigle_attempted or bool(queue_row.get("wigle_msg"))
         wdg_attempted = wdg_attempted or bool(queue_row.get("wdg_msg"))
-    complete = wigle_ok and wdg_ok
+    if keys is None and paths is not None:
+        try:
+            keys = upload_key_status(paths)
+        except Exception:  # noqa: BLE001 - UI state must not crash
+            keys = {}
+    keys = keys or {}
+    wigle_configured = bool(keys.get("wigle"))
+    wdg_configured = bool(keys.get("wdgwars") and keys.get("wdgwars_valid"))
+    if wigle_configured or wdg_configured:
+        required = []
+        if wigle_configured:
+            required.append(wigle_ok)
+        if wdg_configured:
+            required.append(wdg_ok)
+        complete = all(required)
+    else:
+        complete = wigle_ok and wdg_ok
     queued = isinstance(queue_row, dict)
     return {
         "wigle_ok": wigle_ok,
@@ -1129,7 +1206,7 @@ def apply_retention(paths, settings, log=None, active_name: str = "") -> dict:
     remaining = list(entries)
     if cutoff > 0:
         for row in sorted(entries, key=lambda item: item["mtime"]):
-            if row["name"] == active:
+            if row["name"] == active or (now - row["mtime"] < 120):
                 result["skipped"] += 1
                 continue
             if not row["uploaded"] or row["mtime"] > cutoff:
@@ -1146,7 +1223,7 @@ def apply_retention(paths, settings, log=None, active_name: str = "") -> dict:
         for row in sorted(remaining, key=lambda item: item["mtime"]):
             if total <= limit:
                 break
-            if row["name"] == active:
+            if row["name"] == active or (now - row["mtime"] < 120):
                 result["skipped"] += 1
                 continue
             if not row["uploaded"]:
@@ -1265,6 +1342,26 @@ def _ble_row(device, fix: GpsFix) -> list[str]:
     ]
 
 
+def create_recording_csv(paths, header: str, stamp: str = "") -> Path:
+    """Atomically create a unique wardrive CSV (never overwrite an old one)."""
+    root = wardrive_dir(paths)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    stamp = stamp or dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    base = root / f"wardrive-{stamp}.csv"
+    candidate = base
+    suffix = 1
+    while True:
+        try:
+            fd = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            suffix += 1
+            candidate = root / f"wardrive-{stamp}-{suffix}.csv"
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(header)
+        return candidate
+
+
 class WardriveRecorder:
     def __init__(self, paths, scanner, gps: GpsReader):
         self.paths = paths
@@ -1287,30 +1384,30 @@ class WardriveRecorder:
     def start(self) -> None:
         if self.running:
             return
-        root = wardrive_dir(self.paths)
-        root.mkdir(parents=True, exist_ok=True)
-        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-        self.file = root / f"wardrive-{stamp}.csv"
-        self.file.write_text(
+        header = (
             "WigleWifi-1.6,appRelease=CINDER " + APP_VERSION +
             ",model=CardputerZero,release=Kali,device=cinder,display=320x170,"
             "board=CM0,brand=M5Stack,star=Sol,body=3,subBody=0\n" +
-            CSV_HEADER + "\n", encoding="utf-8")
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._loop,
+            CSV_HEADER + "\n")
+        self.file = create_recording_csv(self.paths, header)
+        stop = threading.Event()
+        self._stop = stop
+        self._thread = threading.Thread(target=self._loop, args=(stop,),
                                         name="cinder-wardrive", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=3)
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=4)
+        if self._thread is thread and (thread is None or not thread.is_alive()):
             self._thread = None
 
-    def _loop(self) -> None:
+    def _loop(self, stop: threading.Event) -> None:
         with self.file.open("a", encoding="utf-8", newline="") as fh:
             writer = csv.writer(fh, lineterminator="\n")
-            while not self._stop.wait(2.0):
+            while not stop.wait(2.0):
                 fix = self.gps.fix()
                 if fix is None:
                     self.last_error = self.gps.last_error
@@ -2228,7 +2325,7 @@ def upload_both(paths, csv_path: Path | None = None,
             _emit_progress(job, index / total, f"{name} starting...")
             job.log(f"+ {name} upload starting")
         try:
-            ok, message = fn(paths, csv_path, stage_job)
+            ok, message = fn(paths, target, stage_job)
         except Exception as exc:
             ok, message = False, str(exc)
         results.append((name, ok, message))
@@ -2367,12 +2464,14 @@ class WardriveWeb:
 
 
 def _gps_values(query: dict) -> tuple[float, float, float, float, bool]:
-    lat = float(query["lat"][0])
-    lon = float(query["lon"][0])
-    accuracy = float(query.get("acc", query.get("accuracy", ["0"]))[0] or 0)
-    altitude = float(query.get("alt", query.get("altitude", ["0"]))[0] or 0)
+    lat = query["lat"][0]
+    lon = query["lon"][0]
+    accuracy = query.get("acc", query.get("accuracy", ["0"]))[0] or 0
+    altitude = query.get("alt", query.get("altitude", ["0"]))[0] or 0
+    lat_f, lon_f, acc_f, alt_f = GpsReader._valid_coords(
+        lat, lon, accuracy, altitude)
     manual = str(query.get("manual", ["0"])[0]).lower() in ("1", "true", "yes")
-    return lat, lon, accuracy, altitude, manual
+    return lat_f, lon_f, acc_f, alt_f, manual
 
 
 def _handler_for(web: WardriveWeb):
@@ -2473,7 +2572,14 @@ def _handler_for(web: WardriveWeb):
                 self.end_headers()
                 return
             if path == "/upload":
-                ok, message = upload_both(web.paths, latest_file(web.paths))
+                target = latest_file(web.paths)
+                stats = web.stats() if web.stats else {}
+                active = str(stats.get("file") or "")
+                if target is not None and stats.get("running") and active == target.name:
+                    self._send(409, _result_page(
+                        False, "stop the active recording before uploading it"))
+                    return
+                ok, message = upload_both(web.paths, target)
                 self._send(200, _result_page(ok, message))
                 return
             self._send(404, "not found")

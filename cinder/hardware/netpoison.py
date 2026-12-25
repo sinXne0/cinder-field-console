@@ -381,10 +381,18 @@ def export_hashes(paths) -> dict:
     if v2:
         target = root / "ntlm-v2-5600.txt"
         target.write_text("\n".join(v2) + "\n", encoding="utf-8")
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
         outputs["5600"] = target
     if v1:
         target = root / "ntlm-v1-5500.txt"
         target.write_text("\n".join(v1) + "\n", encoding="utf-8")
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
         outputs["5500"] = target
     return {"count": len(entries), "v2": len(v2), "v1": len(v1),
             "entries": entries, "outputs": outputs}
@@ -413,10 +421,11 @@ def relay_argv(tool_path: str, targets_file: Path, socks: bool = True) -> list[s
 def relay_hosts(lines: list[str]) -> list[str]:
     """Extract unique host entries from an nxc relay candidate list."""
     hosts: list[str] = []
-    skip = {"smb", "ldap", "http", "https", "wpad", "rpc", "[+]", "[*]", "[-]"}
+    skip = {"smb", "ldap", "http", "https", "wpad", "rpc", "nxc", "target"}
+    host_re = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
     for raw in lines:
         line = str(raw).strip()
-        if not line or line.startswith("#"):
+        if not line or line.startswith(("#", "$", "+", "!", "-", "[")):
             continue
         found: list[str] = []
         for match in IPV4_RE.findall(line):
@@ -424,10 +433,12 @@ def relay_hosts(lines: list[str]) -> list[str]:
                 ipaddress.IPv4Address(match)
             except ValueError:
                 continue
-            found.append(match)
+            if match not in found:
+                found.append(match)
         if not found:
             token = line.split()[0]
-            if token.lower() in skip or token.startswith(("[", "http", "-")):
+            if (token.lower() in skip or not host_re.match(token)
+                    or token.lower().startswith(("http", "smb", "ldap"))):
                 continue
             found.append(token)
         for host in found:
@@ -441,7 +452,6 @@ def latest_relay_candidates(paths) -> tuple[Path | None, list[str]]:
     candidates: list[Path] = []
     if root.is_dir():
         candidates.extend(root.glob("relay-candidates-*.txt"))
-        candidates.extend(root.glob("relay-*.txt"))
     candidates = sorted(candidates, key=lambda p: p.stat().st_mtime, reverse=True)
     for path in candidates:
         try:

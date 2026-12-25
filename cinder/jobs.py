@@ -28,6 +28,7 @@ class Job:
         self.cancelled = False
         self.cancel_event = threading.Event()
         self.started = time.monotonic()
+        self.finished_at: float | None = None
         self._thread = threading.Thread(target=self._run, name=f"cinder-{label}", daemon=True)
 
     def start(self) -> "Job":
@@ -45,6 +46,7 @@ class Job:
             self.error = f"{type(exc).__name__}: {exc}"
             self.log("!" + self.error)
         finally:
+            self.finished_at = time.monotonic()
             self.done = True
             if self.on_done is not None:
                 try:
@@ -58,6 +60,7 @@ class Job:
             self.error = f"timed out after {self.timeout:.0f}s"
             self.cancel_event.set()
             self.log("!" + self.error)
+            self.finished_at = time.monotonic()
             self.done = True
 
     def log(self, line: str) -> None:
@@ -77,13 +80,15 @@ class Job:
 
     @property
     def elapsed(self) -> float:
-        return time.monotonic() - self.started
+        end = self.finished_at if self.finished_at is not None else time.monotonic()
+        return max(0.0, end - self.started)
 
 
 def stream_command(job: Job, argv: list[str], timeout: float = 30.0,
                    env: dict[str, str] | None = None, cwd: str | None = None,
                    size_path: str | None = None,
-                   size_limit: int = 0) -> int:
+                   size_limit: int = 0,
+                   collect: list[str] | None = None) -> int:
     """Run a command, streaming stdout+stderr into the job, with a hard kill.
 
     A watchdog enforces cancellation, the timeout and an optional output-file
@@ -113,10 +118,14 @@ def stream_command(job: Job, argv: list[str], timeout: float = 30.0,
         return 126
     deadline = time.monotonic() + timeout
     stop = {"flag": False, "code": 0, "text": ""}
+    cancel_event = getattr(job, "cancel_event", None)
+
+    def cancelled() -> bool:
+        return bool(cancel_event is not None and cancel_event.is_set())
 
     def watch() -> None:
         while proc.poll() is None:
-            if job.cancel_event.is_set():
+            if cancelled():
                 stop.update(flag=True, code=130, text="!terminated")
                 _kill(proc)
                 return
@@ -147,11 +156,14 @@ def stream_command(job: Job, argv: list[str], timeout: float = 30.0,
         while True:
             line = proc.stdout.readline(65536)
             if line:
-                job.log(line.rstrip("\n"))
+                clean = line.rstrip("\n")
+                job.log(clean)
+                if collect is not None and clean.strip():
+                    collect.append(clean.rstrip())
             if stop["flag"]:
                 job.log(stop["text"])
                 return int(stop["code"])
-            if job.cancel_event.is_set():
+            if cancelled():
                 _kill(proc)
                 job.log("!terminated")
                 return 130

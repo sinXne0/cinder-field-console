@@ -239,6 +239,15 @@ def apt_argv(packages: list[str], upgrade: bool = False) -> list[str]:
     return argv + names
 
 
+def _apt_command(job, argv: list[str], timeout: float) -> int:
+    from ..jobs import stream_command
+    env = os.environ.copy()
+    env["DEBIAN_FRONTEND"] = "noninteractive"
+    rc = stream_command(job, argv, timeout=timeout, env=env)
+    job.log(f"{'+' if rc == 0 else '!'} {argv[0]} exited {rc}")
+    return rc
+
+
 def run_apt_update(job) -> int:
     job.log("$ apt-get update")
     rc, out, err = run(["apt-get", "update"], timeout=120)
@@ -254,50 +263,7 @@ def run_install(job, packages: list[str], upgrade: bool = False) -> int:
     if not argv:
         job.log("! no packages selected")
         return 1
-    job.log("$ " + " ".join(argv))
-    # apt-get in the Cinder service should not stop for debconf prompts.
-    import os
-    import subprocess
-    import time
-    env = os.environ.copy()
-    env["DEBIAN_FRONTEND"] = "noninteractive"
-    try:
-        proc = subprocess.Popen(
-            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, text=True, bufsize=1, errors="replace",
-            env=env, start_new_session=True,
-        )
-    except OSError as exc:
-        job.log(f"!apt-get: {exc}")
-        return 127
-    start = time.monotonic()
-    try:
-        if proc.stdout is not None:
-            for raw in proc.stdout:
-                line = raw.rstrip()
-                if line:
-                    job.log(line)
-                if job.cancel_event.is_set():
-                    proc.terminate()
-                    job.log("!cancelled")
-                    break
-                if time.monotonic() - start > 600:
-                    proc.terminate()
-                    job.log("!apt-get timed out after 600s")
-                    break
-        try:
-            rc = proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            rc = -1
-        job.log(f"{'+' if rc == 0 else '!'} apt-get exited {rc}")
-        return rc
-    finally:
-        try:
-            if proc.stdout is not None:
-                proc.stdout.close()
-        except OSError:
-            pass
+    return _apt_command(job, argv, timeout=600)
 
 
 def lines(rows: list[ToolStatus]) -> list[str]:

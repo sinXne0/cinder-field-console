@@ -873,8 +873,9 @@ class LoraSession:
             except Exception:
                 pass
             return False, self.error
-        self._stop.clear()
-        self._rx_thread = threading.Thread(target=self._rx_loop,
+        stop = threading.Event()
+        self._stop = stop
+        self._rx_thread = threading.Thread(target=self._rx_loop, args=(stop,),
                                            name="cinder-lora-rx", daemon=True)
         self._rx_thread.start()
         if self.settings.auto_beacon:
@@ -885,13 +886,15 @@ class LoraSession:
     def stop(self) -> None:
         self.stop_beacon()
         self._stop.set()
-        if self._rx_thread is not None:
-            self._rx_thread.join(timeout=3)
+        thread = self._rx_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=4)
+        if self._rx_thread is thread and (thread is None or not thread.is_alive()):
             self._rx_thread = None
         self.radio.close()
 
-    def _rx_loop(self) -> None:
-        while not self._stop.wait(0.15):
+    def _rx_loop(self, stop: threading.Event) -> None:
+        while not stop.wait(0.15):
             try:
                 with self._radio_lock:
                     result = self.radio.poll()
@@ -983,14 +986,17 @@ class LoraSession:
         interval = max(60, int((minutes or self.settings.beacon_minutes) * 60))
         self.settings.auto_beacon = True
         save_settings(self.paths, self.settings)
-        self._beacon_stop.clear()
+        beacon_stop = threading.Event()
+        self._beacon_stop = beacon_stop
         self._beacon_thread = threading.Thread(
-            target=self._beacon_loop, args=(interval,),
+            target=self._beacon_loop, args=(interval, beacon_stop,
+                                           self._stop),
             name="cinder-lora-beacon", daemon=True)
         self._beacon_thread.start()
 
-    def _beacon_loop(self, interval: int) -> None:
-        while not self._beacon_stop.wait(interval) and not self._stop.is_set():
+    def _beacon_loop(self, interval: int, beacon_stop: threading.Event,
+                     rx_stop: threading.Event) -> None:
+        while not beacon_stop.wait(interval) and not rx_stop.is_set():
             try:
                 self.send_aprs()
             except Exception as exc:
@@ -1003,8 +1009,10 @@ class LoraSession:
         except OSError:
             pass
         self._beacon_stop.set()
-        if self._beacon_thread is not None:
-            self._beacon_thread.join(timeout=2)
+        thread = self._beacon_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2.5)
+        if self._beacon_thread is thread and (thread is None or not thread.is_alive()):
             self._beacon_thread = None
 
     def status(self) -> dict:

@@ -6,10 +6,13 @@ import codecs
 import fcntl
 import os
 import pty
+import pwd
 import re
 import select
+import shutil
 import signal
 import struct
+import subprocess
 import termios
 import threading
 
@@ -45,6 +48,7 @@ class TerminalScreen(Screen):
         self.reader: threading.Thread | None = None
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
+        self.proc: subprocess.Popen | None = None
         self.lines: list[str] = ["Starting Kali Linux shell...", ""]
         self.current = ""
         self.scroll = 0
@@ -52,13 +56,21 @@ class TerminalScreen(Screen):
         self.dirty = True
 
     def on_enter(self) -> None:
+        if self.fd is not None or self.proc is not None:
+            return
         self._start()
 
-    def on_exit(self) -> None:
+    def on_removed(self) -> None:
+        # Keep the shell alive while a palette/activity overlay is on top;
+        # only stop it when this screen actually leaves the stack.
         self._stop()
 
     def _start(self) -> None:
-        master, slave = pty.openpty()
+        try:
+            master, slave = pty.openpty()
+        except OSError as exc:
+            self.lines = [f"terminal failed: {exc}", ""]
+            return
         try:
             fcntl.ioctl(slave, termios.TIOCSWINSZ,
                         struct.pack("HHHH", ROWS, COLUMNS, 0, 0))
@@ -72,43 +84,52 @@ class TerminalScreen(Screen):
             "PATH": ":".join(dict.fromkeys((kali_path + ":" + path).split(":"))),
             "COLUMNS": str(COLUMNS),
             "LINES": str(ROWS),
+            "PYTHONUNBUFFERED": "1",
         })
-        pid = os.fork()
-        if pid == 0:
+        launch_as: dict[str, object] = {}
+        workdir = "/home/kali" if os.path.isdir("/home/kali") else None
+        if os.geteuid() == 0:
+            try:
+                user = pwd.getpwnam("kali")
+            except KeyError:
+                user = None
+            if user is not None:
+                env.update({"HOME": user.pw_dir, "USER": "kali",
+                            "LOGNAME": "kali", "SHELL": "/bin/bash"})
+                workdir = user.pw_dir
+                try:
+                    groups = os.getgrouplist(user.pw_name, user.pw_gid)
+                except OSError:
+                    groups = [user.pw_gid]
+                launch_as = {"user": user.pw_uid, "group": user.pw_gid,
+                             "extra_groups": groups}
+        setsid = shutil.which("setsid")
+        if setsid:
+            argv = [setsid, "-c", "/bin/bash", "-l", "-i"]
+            session_kwargs: dict[str, object] = {}
+        else:
+            argv = ["/bin/bash", "-l", "-i"]
+            session_kwargs = {"start_new_session": True}
+        try:
+            proc = subprocess.Popen(
+                argv, stdin=slave, stdout=slave, stderr=slave, env=env,
+                cwd=workdir, close_fds=True, **session_kwargs, **launch_as)
+        except OSError as exc:
+            self.lines = [f"terminal failed: {exc}", ""]
             try:
                 os.close(master)
-                os.setsid()
-                fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
-                if os.geteuid() == 0:
-                    import pwd
-                    try:
-                        user = pwd.getpwnam("kali")
-                        env["HOME"] = user.pw_dir
-                        env["USER"] = "kali"
-                        env["LOGNAME"] = "kali"
-                        env["SHELL"] = "/bin/bash"
-                        os.chdir(user.pw_dir)
-                        try:
-                            os.initgroups(user.pw_name, user.pw_gid)
-                        except OSError:
-                            os.setgroups([])
-                        os.setgid(user.pw_gid)
-                        os.setuid(user.pw_uid)
-                    except (KeyError, OSError) as exc:
-                        # Never fall through to a root shell.
-                        os.write(2, f"cinder: cannot drop to kali: {exc}\r\n".encode())
-                        os._exit(126)
-                os.dup2(slave, 0)
-                os.dup2(slave, 1)
-                os.dup2(slave, 2)
-                if slave > 2:
-                    os.close(slave)
-                os.execvpe("/bin/bash", ["bash", "-l", "-i"], env)
-            finally:
-                os._exit(127)
-        os.close(slave)
+            except OSError:
+                pass
+            return
+        finally:
+            try:
+                os.close(slave)
+            except OSError:
+                pass
+        self.proc = proc
         self.fd = master
-        self.pid = pid
+        self.pid = proc.pid
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.stop_event.clear()
         self.reader = threading.Thread(target=self._read_loop, name="cinder-terminal",
                                        daemon=True)
@@ -116,19 +137,37 @@ class TerminalScreen(Screen):
 
     def _stop(self) -> None:
         self.stop_event.set()
-        if self.fd is not None:
+        fd, self.fd = self.fd, None
+        if fd is not None:
             try:
-                os.close(self.fd)
+                os.close(fd)
             except OSError:
                 pass
-            self.fd = None
-        if self.pid is not None:
+        proc, self.proc = self.proc, None
+        if proc is not None:
             try:
-                os.killpg(self.pid, signal.SIGHUP)
+                os.killpg(os.getpgid(proc.pid), signal.SIGHUP)
             except OSError:
-                pass
-            self.pid = None
-        if self.reader is not None:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                except OSError:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    pass
+        self.pid = None
+        if self.reader is not None and self.reader is not threading.current_thread():
             self.reader.join(timeout=1.0)
             self.reader = None
 

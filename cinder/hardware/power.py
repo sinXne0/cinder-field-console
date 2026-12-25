@@ -17,6 +17,7 @@ class Battery:
     voltage_uv: int | None
     current_ua: int | None
     temp_c: float | None
+    kind: str = "battery"
 
     def text(self) -> str:
         if self.capacity is None:
@@ -56,8 +57,15 @@ def batteries() -> list[Battery]:
             voltage_uv=_read(base / "voltage_now", int),
             current_ua=_read(base / "current_now", int),
             temp_c=(_read(base / "temp", int) / 10.0 if _read(base / "temp", int) is not None else None),
+            kind=kind.lower(),
         ))
     return out
+
+
+def battery() -> Battery | None:
+    """Return the first present battery gauge (never a mains/USB supply)."""
+    return next((row for row in batteries()
+                 if row.kind == "battery" and row.present), None)
 
 
 def lines() -> list[str]:

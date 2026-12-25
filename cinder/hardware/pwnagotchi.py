@@ -28,8 +28,15 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 import urllib.request
+
+try:  # Python 3.11+
+    import tomllib
+except ModuleNotFoundError:  # Python 3.9/3.10 fallback
+    try:
+        import tomli as tomllib  # type: ignore[no-redef]
+    except ModuleNotFoundError:  # pragma: no cover - minimal hosts
+        tomllib = None  # type: ignore[assignment]
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -231,13 +238,16 @@ class PwnagotchiService:
         values["name"] = str(raw.get("name") or defaults["name"])[:32]
         theme = str(raw.get("theme") or defaults["theme"]).lower()
         values["theme"] = theme if theme in SCREEN_THEMES else defaults["theme"]
-        values["whitelist"] = [str(v).strip() for v in raw.get("whitelist", [])
-                               if str(v).strip()]
+        raw_whitelist = raw.get("whitelist", [])
+        values["whitelist"] = ([str(v).strip() for v in raw_whitelist
+                                if str(v).strip()]
+                               if isinstance(raw_whitelist, list) else [])
         values["deauth"] = bool(raw.get("deauth", True))
         values["associate"] = bool(raw.get("associate", True))
         channels = raw.get("channels", [])
-        values["channels"] = [int(v) for v in channels
-                              if str(v).isdigit()] if isinstance(channels, list) else []
+        values["channels"] = ([int(v) for v in channels
+                               if str(v).isdigit() and 1 <= int(v) <= 196]
+                              if isinstance(channels, list) else [])
         return values
 
     def save_user(self, **changes) -> None:
@@ -248,6 +258,10 @@ class PwnagotchiService:
         self.data_root.mkdir(parents=True, exist_ok=True, mode=0o700)
         tmp = self.user_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
         tmp.replace(self.user_path)
 
     def reload_settings(self, settings=None) -> None:
@@ -645,7 +659,8 @@ class PwnagotchiService:
             if value and value not in whitelist:
                 whitelist.append(value)
         channels = [int(value) for value in self.user.get("channels", [])
-                    if str(value).isdigit()] or list(DEFAULT_CHANNELS)
+                    if str(value).isdigit() and 1 <= int(value) <= 196] \
+            or list(DEFAULT_CHANNELS)
         theme = SCREEN_THEMES.get(self.user.get("theme", "green"),
                                   SCREEN_THEMES["green"])
         accent_r, accent_g, accent_b = theme
@@ -657,7 +672,7 @@ mon_start_cmd = ""
 mon_stop_cmd = ""
 no_restart = false
 mon_max_blind_epochs = 1000000
-restrict_channels = {_toml_array(DEFAULT_CHANNELS)}
+restrict_channels = {_toml_array(channels)}
 extra_channels = 8
 confd = {_toml_string(str(self.data_root / "conf.d"))}
 custom_plugins = {_toml_string(str(self.data_root / "custom-plugins"))}
@@ -747,7 +762,8 @@ min_rssi = -200
         tmp.write_text(text, encoding="utf-8")
         # Fail early on a malformed generated config instead of starting a
         # Pwnagotchi process that exits silently.
-        tomllib.loads(text)
+        if tomllib is not None:
+            tomllib.loads(text)
         tmp.replace(self.config_path)
 
     def _start_bettercap(self, iface: str) -> bool:
@@ -881,10 +897,14 @@ api.rest on
         if self._lease:
             radio.release("pwnagotchi")
             self._lease = False
+        resume = (self._zerodesk_active, self._desktop_active)
         self._desktop_active = False
         self._zerodesk_active = False
+        if any(resume):
+            threading.Thread(target=self._resume_desktop, args=resume,
+                             name="pwnagotchi-resume-desktop",
+                             daemon=True).start()
         self._watchdog: threading.Thread | None = None
-        self._cleanup_lock = threading.Lock()
         self._iface = ""
         self._created = ""
         with self._lock:
@@ -925,12 +945,18 @@ api.rest on
         if self._desktop_active or self._zerodesk_active:
             self._note("paused Kali desktop to free memory")
 
-    def _resume_desktop(self) -> None:
-        if self._zerodesk_active:
+    def _resume_desktop(self, zerodesk_active: bool | None = None,
+                        desktop_active: bool | None = None) -> None:
+        zerodesk = (self._zerodesk_active if zerodesk_active is None
+                    else bool(zerodesk_active))
+        desktop = (self._desktop_active if desktop_active is None
+                   else bool(desktop_active))
+        if zerodesk:
             run(["systemctl", "start", "zerodesk-cp0.service"], timeout=30)
-        if self._desktop_active:
+        if desktop:
             run(["systemctl", "start", "kali-desktop.service"], timeout=30)
-        self._desktop_active = self._zerodesk_active = False
+        if zerodesk_active is None and desktop_active is None:
+            self._desktop_active = self._zerodesk_active = False
 
     def _stop_stale(self) -> None:
         """Clean up a runtime left by a previous Cinder process."""

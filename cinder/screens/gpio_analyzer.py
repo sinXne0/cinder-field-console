@@ -130,7 +130,6 @@ class LogicMonitorScreen(Screen):
     def _pick(self) -> None:
         if len(self.app.stack) <= 1:
             return
-        from .gpio_analyzer import PinPickerScreen
         self.app.pop()
         self.app.push(PinPickerScreen(self.app))
 

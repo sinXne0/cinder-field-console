@@ -1397,6 +1397,13 @@ class CaptureStore:
             header = lines[0]
             keep = [line for index, line in enumerate(lines[1:])
                     if index != ref.index]
+            try:
+                header_data = json.loads(header)
+                if isinstance(header_data, dict):
+                    header_data["count"] = len(keep)
+                    header = json.dumps(header_data, separators=(",", ":")) + "\n"
+            except (ValueError, TypeError):
+                pass
             if keep:
                 tmp = path.with_suffix(".tmp")
                 tmp.write_text(header + "".join(keep), encoding="utf-8")

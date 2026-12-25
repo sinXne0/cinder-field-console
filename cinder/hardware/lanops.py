@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -150,7 +151,11 @@ def available() -> dict[str, bool]:
 
 def loot_dir(paths) -> Path:
     root = Path(paths.data) / "loot" / "lanops"
-    root.mkdir(parents=True, exist_ok=True)
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(root, 0o700)
+    except OSError:
+        pass
     return root
 
 
@@ -163,6 +168,10 @@ def _save(job, paths, stem: str) -> Path:
     try:
         target.write_text("\n".join(str(line) for line in job.lines) + "\n",
                           encoding="utf-8")
+        try:
+            os.chmod(target, 0o600)
+        except OSError:
+            pass
     except OSError:
         pass
     return target
@@ -248,6 +257,26 @@ def _shown(argv: list[str], secrets: list[str]) -> str:
     return " ".join("***" if arg in hidden else arg for arg in argv)
 
 
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(os.getpgid(proc.pid), 15)
+    except OSError:
+        try:
+            proc.terminate()
+        except OSError:
+            return
+    try:
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(proc.pid), 9)
+        except OSError:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+
+
 def _run_redacted(job, argv: list[str], timeout: float, secrets: list[str],
                   paths, stem: str) -> int:
     """Run a command, redacting passwords from the live log and saved output."""
@@ -264,6 +293,24 @@ def _run_redacted(job, argv: list[str], timeout: float, secrets: list[str],
         job.log(f"!{argv[0]}: {exc}")
         return 127
     deadline = time.monotonic() + timeout
+    watch_stop = threading.Event()
+    timed_out = {"value": False}
+
+    def watch() -> None:
+        while not watch_stop.wait(0.2):
+            if proc.poll() is not None:
+                return
+            if job.cancel_event.is_set():
+                _kill_group(proc)
+                return
+            if time.monotonic() > deadline:
+                timed_out["value"] = True
+                _kill_group(proc)
+                return
+
+    watcher = threading.Thread(target=watch, daemon=True,
+                               name="cinder-lanops-watch")
+    watcher.start()
     try:
         assert proc.stdout is not None
         while True:
@@ -275,22 +322,23 @@ def _run_redacted(job, argv: list[str], timeout: float, secrets: list[str],
                         text = text.replace(secret, "***")
                 job.log(text)
             if job.cancel_event.is_set():
-                proc.terminate()
+                _kill_group(proc)
                 job.log("!cancelled")
                 break
-            if proc.poll() is not None:
-                break
-            if time.monotonic() > deadline:
-                proc.terminate()
+            if timed_out["value"]:
                 job.log(f"!timed out after {int(timeout)}s")
+                break
+            if proc.poll() is not None:
                 break
             if not line:
                 time.sleep(0.02)
     finally:
+        watch_stop.set()
+        watcher.join(timeout=1.0)
         try:
             proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            _kill_group(proc)
         try:
             if proc.stdout is not None:
                 proc.stdout.close()
@@ -359,7 +407,7 @@ def relay_candidates(job, target: str, paths, timeout: float = 120) -> int:
     output = loot_dir(paths) / f"relay-candidates-{_stamp()}.txt"
     code = stream_command(job, relay_list_argv(target, output), timeout=timeout)
     job.log(f"+ relay list {output}")
-    job.log(f"+ saved {_save(job, paths, 'relay')}")
+    job.log(f"+ saved {_save(job, paths, 'relay-log')}")
     return code
 
 

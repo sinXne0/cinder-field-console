@@ -50,7 +50,8 @@ def test_parse_rtl_power_line():
     assert row.meta["kind"] == "sdr"
     assert row.meta["low_hz"] == 88_000_000
     assert row.meta["high_hz"] == 89_000_000
-    assert row.values == (-50.1, -80.2, -62.5)
+    assert row.values == (-50.1, -80.2, -100.0, -62.5)
+    assert row.meta["missing_bins"] == [2]
     assert row.peak_index == 0
     assert row.band == "FM"
     assert row.ticks[0][1] == "88.00"

@@ -62,7 +62,14 @@ class WebTerminal:
         if self.running and self.proc is not None and self.proc.poll() is None:
             return True
         self._close_locked()
-        master, slave = pty.openpty()
+        try:
+            master, slave = pty.openpty()
+        except OSError as exc:
+            with self.lock:
+                self.lines = [f"terminal failed: {exc}"]
+                self.current = ""
+            return False
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         try:
             fcntl.ioctl(
                 slave, termios.TIOCSWINSZ,
@@ -125,8 +132,10 @@ class WebTerminal:
                 **session_kwargs, **launch_as,
             )
         except OSError as exc:
-            os.close(master)
-            os.close(slave)
+            try:
+                os.close(master)
+            except OSError:
+                pass
             with self.lock:
                 self.lines = [f"terminal failed: {exc}"]
                 self.current = ""
@@ -164,8 +173,18 @@ class WebTerminal:
             if not data:
                 break
             self._feed(data)
+        proc = self.proc
+        code = None
+        if proc is not None:
+            try:
+                proc.wait(timeout=1.0)
+            except subprocess.TimeoutExpired:
+                pass
+            code = proc.returncode
         with self.lock:
             self.running = False
+            if code is not None:
+                self.exit_code = code
             if self.current:
                 self.lines.append(self.current)
                 self.current = ""
@@ -201,12 +220,27 @@ class WebTerminal:
             lines = list(self.lines)
             current = self.current
             running = self.running
-        text = "\n".join(lines + ([current] if current else []))
+            exit_code = self.exit_code
+            started = self.started_at
+        parts = lines + ([current] if current else [])
+        budget = self.MAX_TEXT
+        picked: list[str] = []
+        used = 0
+        for line in reversed(parts):
+            extra = len(line) + (1 if picked else 0)
+            if used + extra > budget:
+                room = budget - used - (1 if picked else 0)
+                if room > 0:
+                    picked.append(line[-room:])
+                break
+            picked.append(line)
+            used += extra
+        text = "\n".join(reversed(picked))[-self.MAX_TEXT:]
         return {
-            "text": text[-self.MAX_TEXT:],
+            "text": text,
             "running": running,
-            "exit": self.exit_code,
-            "started": int(max(0.0, time.monotonic() - self.started_at)),
+            "exit": exit_code,
+            "started": int(max(0.0, time.monotonic() - started)),
         }
 
     def write(self, data: str) -> bool:
@@ -261,6 +295,8 @@ class WebTerminal:
                     proc.wait(timeout=2)
                 except subprocess.TimeoutExpired:
                     pass
+            if proc.returncode is not None:
+                self.exit_code = proc.returncode
         fd, self.fd = self.fd, None
         if fd is not None:
             try:

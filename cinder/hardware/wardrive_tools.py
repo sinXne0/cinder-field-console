@@ -174,6 +174,10 @@ def merge_files(paths, names=None, dedupe: bool = True, log=None
                       newline="") as src:
                 header = _read_header(src)
             if not header:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 return None, "first CSV has no header"
             dst.writelines(header)
             for target in targets:
@@ -297,6 +301,10 @@ def strip_ble_file(paths, name: str, log=None) -> tuple[Path | None, str]:
                                            newline="") as dst:
             header = _read_header(src)
             if not header:
+                try:
+                    candidate.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 return None, "CSV has no header"
             dst.writelines(header)
             for line in src:

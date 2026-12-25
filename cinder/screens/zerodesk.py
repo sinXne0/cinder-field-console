@@ -71,15 +71,31 @@ class ZeroDeskScreen(Screen):
         self.qr = zerodesk.qr_matrix(self.qr_url) if self.qr_url else []
 
     def start(self, label: str, fn, on_done=None, timeout: float | None = None) -> None:
+        if self.job is not None and not self.job.done:
+            try:
+                self.job.cancel()
+            except Exception:
+                pass
         self._on_done = on_done
         self.job = self.app.start_job(label, fn, timeout=timeout)
         self.app.invalidate()
+
+    def on_removed(self) -> None:
+        if self.job is not None and not self.job.done:
+            try:
+                self.job.cancel()
+            except Exception:
+                pass
+        self.job = None
+        self._on_done = None
 
     def on_tick(self, now: float) -> bool:
         if self.job is not None and self.job.done:
             job, self.job = self.job, None
             callback, self._on_done = self._on_done, None
-            if callback is not None:
+            if job.error:
+                self.app.toast("ZeroDesk failed: " + job.error[:44])
+            elif callback is not None:
                 callback(job.result)
             return True
         if self.qr_expires and time.time() >= self.qr_expires:

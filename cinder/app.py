@@ -142,6 +142,8 @@ class App:
         self.privacy_auto = False
         self.lab_mode = False
         self._rf_lock = threading.Lock()
+        self._ui_lock = threading.Lock()
+        self._ui_queue: list = []
         self._battery_cache = ("", 0.0)
         self._poll_stop = threading.Event()
         self._poller: threading.Thread | None = None
@@ -776,9 +778,34 @@ class App:
         )
         return True
 
+    def post_ui(self, callback) -> None:
+        """Queue a callback for the UI thread (safe from job workers)."""
+        if callback is None:
+            return
+        with self._ui_lock:
+            self._ui_queue.append(callback)
+        self.invalidate()
+
+    def drain_ui(self) -> None:
+        """Run queued UI-thread callbacks (called by the draw loop)."""
+        while True:
+            with self._ui_lock:
+                if not self._ui_queue:
+                    return
+                callbacks, self._ui_queue = self._ui_queue, []
+            for callback in callbacks:
+                try:
+                    callback()
+                except Exception:
+                    pass
+
     def start_job(self, label: str, fn, timeout: float | None = None,
                   on_done=None) -> Job:
-        job = Job(label, fn, timeout=timeout, on_done=on_done)
+        wrapped = None
+        if on_done is not None:
+            def wrapped(job, _callback=on_done):
+                self.post_ui(lambda: _callback(job))
+        job = Job(label, fn, timeout=timeout, on_done=wrapped)
         self.jobs = [row for row in self.jobs if not row.done]
         self.jobs.append(job)
         if len(self.jobs) > 32:
@@ -985,6 +1012,7 @@ class App:
                     auto = self._webui_client_active()
                     if auto != self.privacy_auto:
                         self.apply_privacy(auto)
+                self.drain_ui()
                 screen = self.screen
                 if screen is not None and screen.on_tick(now):
                     self.dirty = True
@@ -1332,6 +1360,7 @@ class App:
         return True
 
     def draw(self) -> None:
+        self.drain_ui()
         screen = self.screen
         if screen is None:
             return

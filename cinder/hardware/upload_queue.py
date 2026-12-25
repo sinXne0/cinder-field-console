@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -18,13 +19,19 @@ from pathlib import Path
 from . import wardrive
 
 QUEUE_NAME = "upload-queue.json"
+_LOCK = threading.RLock()
+_BATCH = threading.Lock()
+_STATE_KEYS = (
+    "wigle_ok", "wdg_ok", "wigle_msg", "wdg_msg", "wigle_skip", "wdg_skip",
+    "attempts", "last_ts",
+)
 
 
 def queue_path(paths) -> Path:
     return wardrive.wardrive_dir(paths) / QUEUE_NAME
 
 
-def load(paths) -> list[dict]:
+def _read_locked(paths) -> list[dict]:
     try:
         raw = json.loads(queue_path(paths).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -36,51 +43,83 @@ def load(paths) -> list[dict]:
             if isinstance(row, dict) and row.get("file")]
 
 
-def save(paths, items: list[dict]) -> None:
+def _write_locked(paths, items: list[dict]) -> bool:
     target = queue_path(paths)
+    tmp: str | None = None
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"schema": 1, "items": items}, indent=2) + "\n",
-                       encoding="utf-8")
-        os.replace(tmp, target)
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, tmp = tempfile.mkstemp(prefix=".upload-queue-", suffix=".tmp",
+                                   dir=str(target.parent))
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"schema": 1, "items": items}, indent=2)
+                         + "\n")
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
         try:
-            os.chmod(target, 0o600)
+            os.chmod(tmp, 0o600)
         except OSError:
             pass
+        os.replace(tmp, target)
+        tmp = None
+        return True
     except OSError:
-        pass
+        return False
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def load(paths) -> list[dict]:
+    with _LOCK:
+        return _read_locked(paths)
+
+
+def save(paths, items: list[dict]) -> bool:
+    with _LOCK:
+        return _write_locked(paths, items)
 
 
 def enqueue(paths, file_name: str) -> dict | None:
     name = str(file_name or "").strip()
     if not name:
         return None
-    items = load(paths)
-    for item in items:
-        if item.get("file") == name:
-            return item
-    item = {
-        "file": name, "added": time.time(), "attempts": 0,
-        "wigle_ok": False, "wdg_ok": False,
-        "wigle_msg": "", "wdg_msg": "", "last_ts": 0.0,
-    }
-    items.append(item)
-    save(paths, items)
-    return item
+    with _LOCK:
+        items = _read_locked(paths)
+        for item in items:
+            if item.get("file") == name:
+                return item
+        item = {
+            "file": name, "added": time.time(), "attempts": 0,
+            "wigle_ok": False, "wdg_ok": False,
+            "wigle_msg": "", "wdg_msg": "", "last_ts": 0.0,
+        }
+        items.append(item)
+        if not _write_locked(paths, items):
+            return None
+        return dict(item)
 
 
 def remove(paths, file_name: str) -> bool:
-    items = load(paths)
-    kept = [item for item in items if item.get("file") != file_name]
-    if len(kept) == len(items):
-        return False
-    save(paths, kept)
-    return True
+    with _LOCK:
+        items = _read_locked(paths)
+        kept = [item for item in items if item.get("file") != file_name]
+        if len(kept) == len(items):
+            return False
+        return _write_locked(paths, kept)
 
 
 def pending_count(paths) -> int:
     return len(load(paths))
+
+
+def busy() -> bool:
+    return _BATCH.locked()
 
 
 def online(timeout: float = 2.0) -> bool:
@@ -121,32 +160,42 @@ def record_upload(paths, target, ok: bool, message: str) -> bool:
     name = str(getattr(target, "name", "") or "")
     if not name:
         return False
-    if ok and wardrive.upload_succeeded(message):
-        remove(paths, name)
-        return False
-    try:
-        has_obs = wardrive.has_observations(target)
-    except OSError:
-        has_obs = False
-    if not has_obs:
-        return False
-    enqueue(paths, name)
-    parsed = _summary_results(message)
-    if parsed:
-        items = load(paths)
-        changed = False
-        for item in items:
-            if item.get("file") != name:
-                continue
-            if "wigle" in parsed:
-                item["wigle_ok"], item["wigle_msg"] = parsed["wigle"]
-                changed = True
-            if "wdgwars" in parsed:
-                item["wdg_ok"], item["wdg_msg"] = parsed["wdgwars"]
-                changed = True
-        if changed:
-            save(paths, items)
-    return True
+    with _LOCK:
+        if ok and wardrive.upload_succeeded(message):
+            items = _read_locked(paths)
+            kept = [row for row in items if row.get("file") != name]
+            if len(kept) != len(items):
+                _write_locked(paths, kept)
+            return False
+        try:
+            has_obs = wardrive.has_observations(target)
+        except OSError:
+            has_obs = False
+        if not has_obs:
+            return False
+        items = _read_locked(paths)
+        item = next((row for row in items if row.get("file") == name), None)
+        if item is None:
+            item = {
+                "file": name, "added": time.time(), "attempts": 0,
+                "wigle_ok": False, "wdg_ok": False,
+                "wigle_msg": "", "wdg_msg": "", "last_ts": 0.0,
+            }
+            items.append(item)
+        parsed = _summary_results(message)
+        if "wigle" in parsed:
+            item["wigle_ok"], item["wigle_msg"] = parsed["wigle"]
+        if "wdgwars" in parsed:
+            item["wdg_ok"], item["wdg_msg"] = parsed["wdgwars"]
+        if not _write_locked(paths, items):
+            return False
+        return True
+
+
+def _apply_state(target: dict, source: dict) -> None:
+    for key in _STATE_KEYS:
+        if key in source:
+            target[key] = source[key]
 
 
 def process_item(paths, item: dict, job=None,
@@ -162,60 +211,113 @@ def process_item(paths, item: dict, job=None,
         return "missing", False, "file no longer exists"
     if not wardrive.has_observations(target):
         return "empty", False, "CSV has no observations"
-    all_ok = True
     keys = wardrive.upload_key_status(paths)
+    wigle_on = bool(keys.get("wigle"))
+    wdg_on = bool(keys.get("wdgwars") and keys.get("wdgwars_valid"))
+
+    def missing_key(message: str) -> bool:
+        text = str(message or "").lower()
+        return ("key not set" in text or "api name/token not set" in text
+                or "key is missing" in text or "invalid api key" in text)
+
+    all_ok = True
+    attempted_any = False
+    no_keys = not wigle_on and not wdg_on
     if not item.get("wigle_ok"):
-        ok, message = wardrive.upload(paths, target, job)
-        if not ok and wardrive.is_duplicate_response(message):
-            ok, message = True, "already uploaded (duplicate skipped)"
-        item["wigle_ok"] = bool(ok)
-        item["wigle_msg"] = str(message)[:180]
-        wardrive.record_upload_result(paths, target, "wigle", ok, message,
-                                      attempted=keys["wigle"])
-        if not ok:
-            all_ok = False
-    if not item.get("wdg_ok"):
-        ok, message = wardrive.upload_wdgwars(paths, target, job)
-        if not ok and wardrive.is_duplicate_response(message):
-            ok, message = True, "already uploaded (duplicate skipped)"
-        attempted = bool(keys["wdgwars"] and keys["wdgwars_valid"])
-        if not ok and "needs a CSV with Wi-Fi rows" in str(message):
-            item["wdg_ok"] = True
-            item["wdg_skip"] = True
-            item["wdg_msg"] = str(message)[:180]
-            ok = True
+        if not wigle_on and not no_keys:
+            item["wigle_skip"] = True
+            item["wigle_msg"] = "key not set"
         else:
-            item["wdg_ok"] = bool(ok)
-            item["wdg_msg"] = str(message)[:180]
-            if not ok:
-                all_ok = False
-        wardrive.record_upload_result(paths, target, "wdgwars", ok, message,
-                                      attempted=attempted)
+            ok, message = wardrive.upload(paths, target, job)
+            if not ok and wardrive.is_duplicate_response(message):
+                ok, message = True, "already uploaded (duplicate skipped)"
+            if not ok and missing_key(message):
+                item["wigle_skip"] = True
+                item["wigle_msg"] = str(message)[:180]
+            else:
+                attempted_any = True
+                item["wigle_ok"] = bool(ok)
+                item["wigle_msg"] = str(message)[:180]
+                item.pop("wigle_skip", None)
+                wardrive.record_upload_result(paths, target, "wigle", ok,
+                                              message, attempted=True)
+                if not ok:
+                    all_ok = False
+    if not item.get("wdg_ok"):
+        if not wdg_on and not no_keys:
+            item["wdg_skip"] = True
+            item["wdg_msg"] = "key not set"
+        else:
+            ok, message = wardrive.upload_wdgwars(paths, target, job)
+            if not ok and wardrive.is_duplicate_response(message):
+                ok, message = True, "already uploaded (duplicate skipped)"
+            if not ok and missing_key(message):
+                item["wdg_skip"] = True
+                item["wdg_msg"] = str(message)[:180]
+            elif not ok and "needs a CSV with Wi-Fi rows" in str(message):
+                attempted_any = True
+                item["wdg_ok"] = True
+                item["wdg_skip"] = True
+                item["wdg_msg"] = str(message)[:180]
+                wardrive.record_upload_result(paths, target, "wdgwars", True,
+                                              message, attempted=True)
+            else:
+                attempted_any = True
+                item["wdg_ok"] = bool(ok)
+                item["wdg_msg"] = str(message)[:180]
+                item.pop("wdg_skip", None)
+                wardrive.record_upload_result(paths, target, "wdgwars", ok,
+                                              message, attempted=True)
+                if not ok:
+                    all_ok = False
     item["attempts"] = int(item.get("attempts") or 0) + 1
     item["last_ts"] = time.time()
-    summary = (f"WiGLE {'OK' if item.get('wigle_ok') else 'FAIL'} · "
-               f"WDGWars {'OK' if item.get('wdg_ok') else 'FAIL'}")
+    if not attempted_any and not item.get("wigle_ok") and not item.get("wdg_ok"):
+        return "pending", False, "no upload keys configured"
+    wigle_state = "OK" if item.get("wigle_ok") else (
+        "SKIP" if item.get("wigle_skip") else "FAIL")
+    wdg_state = "OK" if item.get("wdg_ok") else (
+        "SKIP" if item.get("wdg_skip") else "FAIL")
+    summary = f"WiGLE {wigle_state} · WDGWars {wdg_state}"
     return ("done" if all_ok else "pending"), all_ok, summary
 
 
 def process_pending(paths, job=None, log=None, log_results: bool = False,
                     force: bool = True) -> list[dict]:
-    items = load(paths)
-    remaining: list[dict] = []
-    results: list[dict] = []
-    for item in items:
-        state, ok, message = process_item(paths, item, job, force=force)
-        item["state"] = state
-        item["summary"] = message
-        results.append(dict(item))
-        if state == "pending":
-            remaining.append(item)
-        elif log is not None and (log_results or state in ("missing", "empty")):
-            log.event("nightrider", "upload", file=item.get("file", ""),
-                      ok=ok, detail=message[:160])
-    if items:
-        save(paths, remaining)
-    return results
+    if not _BATCH.acquire(blocking=False):
+        return []
+    try:
+        items = load(paths)
+        results: list[dict] = []
+        for item in items:
+            state, ok, message = process_item(paths, item, job, force=force)
+            result = dict(item)
+            result["state"] = state
+            result["summary"] = message
+            results.append(result)
+            name = str(item.get("file") or "")
+            with _LOCK:
+                current = _read_locked(paths)
+                match = next((row for row in current
+                              if row.get("file") == name), None)
+                if state == "pending":
+                    # Never re-add an entry the operator removed while the
+                    # network call was in flight; merge only our own fields.
+                    if match is not None:
+                        _apply_state(match, item)
+                        _write_locked(paths, current)
+                else:
+                    kept = [row for row in current
+                            if row.get("file") != name]
+                    if len(kept) != len(current):
+                        _write_locked(paths, kept)
+            if log is not None and state != "pending" and (
+                    log_results or state in ("missing", "empty")):
+                log.event("nightrider", "upload", file=name, ok=ok,
+                          detail=message[:160])
+        return results
+    finally:
+        _BATCH.release()
 
 
 def _auto_upload_item(paths, file_name: str, log=None) -> None:
@@ -227,15 +329,17 @@ def _auto_upload_item(paths, file_name: str, log=None) -> None:
         state, ok, message = process_item(paths, item, force=True)
     except Exception as exc:  # noqa: BLE001 - background worker boundary
         state, ok, message = "pending", False, str(exc)
-    if state == "done":
-        remove(paths, file_name)
-    else:
-        current = load(paths)
-        for row in current:
-            if row.get("file") == file_name:
-                row.update(item)
-                break
-        save(paths, current)
+    with _LOCK:
+        current = _read_locked(paths)
+        match = next((row for row in current
+                      if row.get("file") == file_name), None)
+        if state in ("done", "missing", "empty"):
+            kept = [row for row in current if row.get("file") != file_name]
+            if len(kept) != len(current):
+                _write_locked(paths, kept)
+        elif match is not None:
+            _apply_state(match, item)
+            _write_locked(paths, current)
     if log is not None:
         log.event("wardrive", "upload", file=file_name, ok=ok,
                   detail=str(message)[:160])

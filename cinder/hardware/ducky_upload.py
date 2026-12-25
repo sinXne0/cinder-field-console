@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import socket
 import threading
 import urllib.parse
@@ -28,7 +29,8 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,80}\.(duck|txt)$", re.IGNOR
 WEBHOOK_RE = re.compile(
     r"^https://(?:discord|discordapp)\.com/api/webhooks/\d+/[A-Za-z0-9._-]+$"
 )
-_state: dict[str, object] = {"server": None, "thread": None}
+_state: dict[str, object] = {"server": None, "thread": None, "port": 0,
+                             "url": "", "token": ""}
 
 
 def local_ip() -> str:
@@ -44,7 +46,22 @@ def local_ip() -> str:
 
 
 def page_url() -> str:
+    url = str(_state.get("url") or "")
+    token = str(_state.get("token") or "")
+    if url:
+        return url + (f"?token={token}" if token else "")
     return f"http://{local_ip()}:{PORT}/"
+
+
+def _token() -> str:
+    return str(_state.get("token") or "")
+
+
+def active_port() -> int:
+    try:
+        return int(_state.get("port") or 0) or PORT
+    except (TypeError, ValueError):
+        return PORT
 
 
 def running() -> bool:
@@ -73,8 +90,12 @@ def save_script(paths: Paths, name: str, content: str,
     if len(data) > MAX_BYTES:
         return False, "script is larger than 256 KB"
     target = paths.data / "badusb" / "scripts" / folder / safe
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        target.write_text(content, encoding="utf-8")
+        target.chmod(0o600)
+    except OSError as exc:
+        return False, f"could not save {safe}: {exc}"
     return True, f"saved {safe} to {CATEGORY_LABELS[folder]}"
 
 
@@ -134,11 +155,17 @@ def transcript_files(paths: Paths) -> list[Path]:
 
 def read_transcript(paths: Paths, name: str) -> tuple[Path | None, str]:
     safe = Path(str(name or "")).name
-    if not safe.endswith(".log"):
+    if not safe or safe != str(name or "") or not safe.endswith(".log"):
         return None, "invalid transcript name"
-    target = transcript_dir(paths) / safe
+    base = transcript_dir(paths).resolve()
+    target = (base / safe)
     try:
-        return target, target.read_text(encoding="utf-8", errors="replace")
+        if target.is_symlink():
+            return None, "invalid transcript path"
+        resolved = target.resolve()
+        if resolved.parent != base or not resolved.is_file():
+            return None, "transcript not found"
+        return resolved, resolved.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         return None, str(exc)
 
@@ -218,11 +245,13 @@ const drop=document.getElementById('drop'), input=document.getElementById('file'
 const hook=document.getElementById('webhook'), hookstatus=document.getElementById('hookstatus');
 const transcripts=document.getElementById('transcripts'), preview=document.getElementById('preview');
 const category=document.getElementById('category');
+const TOKEN=__TOKEN_JSON__;
+function tok(url){return url + (url.includes('?')?'&':'?') + 'token=' + encodeURIComponent(TOKEN);}
 function note(s){log.textContent += (log.textContent?'\n':'')+s;}
 async function upload(file){
   if(!/\.(duck|txt)$/i.test(file.name)){note(`${file.name}: not .duck/.txt`);return;}
   const text=await file.text();
-  const r=await fetch('/upload',{method:'POST',headers:{'Content-Type':'application/json'},
+  const r=await fetch(tok('/upload'),{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({name:file.name,content:text,category:category.value})});
   const data=await r.json().catch(()=>({message:'bad response'}));
   note(`${file.name}: ${data.message||r.status}`); await loadFiles();
@@ -233,22 +262,22 @@ for(const ev of ['dragenter','dragover']){drop.addEventListener(ev,e=>{e.prevent
 for(const ev of ['dragleave','drop']){drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('over');});}
 drop.addEventListener('drop',async e=>{for(const f of e.dataTransfer.files) await upload(f);});
 async function loadStatus(){
-  const d=await fetch('/status').then(r=>r.json()).catch(()=>({}));
+  const d=await fetch(tok('/status')).then(r=>r.json()).catch(()=>({}));
   hookstatus.textContent=d.webhook_set?`configured: ${d.masked}`:'no webhook configured';
 }
 document.getElementById('save').onclick=async()=>{
-  const r=await fetch('/webhook',{method:'POST',headers:{'Content-Type':'application/json'},
+  const r=await fetch(tok('/webhook'),{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({url:hook.value.trim()})});
   const d=await r.json().catch(()=>({message:'bad response'}));
   note(`webhook: ${d.message||r.status}`); hook.value=''; await loadStatus();
 };
 document.getElementById('test').onclick=async()=>{
-  const r=await fetch('/webhook/test',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  const r=await fetch(tok('/webhook/test'),{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
   const d=await r.json().catch(()=>({message:'bad response'}));
   note(`test: ${d.message||r.status}`); await loadStatus();
 };
 async function loadFiles(){
-  const rows=await fetch('/transcripts').then(r=>r.json()).catch(()=>[]);
+  const rows=await fetch(tok('/transcripts')).then(r=>r.json()).catch(()=>[]);
   transcripts.replaceChildren();
   if(!rows.length){transcripts.textContent='No transcripts yet.';return;}
   for(const row of rows){
@@ -261,12 +290,12 @@ async function loadFiles(){
   }
 }
 async function view(name){
-  const text=await fetch('/transcript?name='+encodeURIComponent(name)).then(r=>r.text());
+  const text=await fetch(tok('/transcript?name='+encodeURIComponent(name))).then(r=>r.text());
   preview.textContent=text;
 }
 async function send(name){
   if(!confirm(`Send ${name} to the configured webhook?`))return;
-  const r=await fetch('/transcripts/send',{method:'POST',headers:{'Content-Type':'application/json'},
+  const r=await fetch(tok('/transcripts/send'),{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({name})});
   const d=await r.json().catch(()=>({message:'bad response'}));
   note(`send ${name}: ${d.message||r.status}`);
@@ -281,6 +310,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, _fmt, *_args):
         return
+
+    def _token_ok(self, parsed=None) -> bool:
+        parsed = parsed or urllib.parse.urlparse(self.path)
+        query = urllib.parse.parse_qs(parsed.query)
+        supplied = query.get("token", [""])[0] or self.headers.get("X-Cinder-Token", "")
+        expected = _token()
+        return bool(expected) and secrets.compare_digest(str(supplied), expected)
 
     def _send(self, code: int, body: str, content_type: str = "text/html; charset=utf-8"):
         data = body.encode("utf-8")
@@ -318,7 +354,14 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._send(404, "not found", "text/plain; charset=utf-8")
         elif parsed.path in ("/", "/index.html"):
-            self._send(200, HTML)
+            if not self._token_ok(parsed):
+                self._send(403, "Open the tokenized upload URL shown in Cinder.",
+                           "text/plain; charset=utf-8")
+                return
+            self._send(200, HTML.replace("__TOKEN_JSON__",
+                                         json.dumps(_token())))
+        elif not self._token_ok(parsed):
+            self._send(403, "token required", "text/plain; charset=utf-8")
         elif parsed.path == "/status":
             webhook = get_webhook(paths) if paths else ""
             self._send(200, json.dumps({
@@ -336,16 +379,33 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, json.dumps(rows), "application/json")
         elif parsed.path == "/transcript":
             name = urllib.parse.parse_qs(parsed.query).get("name", [""])[0]
-            _path, text = read_transcript(paths, name) if paths else (None, "no storage")
-            self._send(200, text, "text/plain; charset=utf-8")
+            path, text = read_transcript(paths, name) if paths else (None, "no storage")
+            self._send(200 if path is not None else 404, text,
+                       "text/plain; charset=utf-8")
         else:
             self._send(404, "not found", "text/plain; charset=utf-8")
+
+    def _discard_body(self) -> None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length > 0:
+            try:
+                self.rfile.read(min(length, 1_000_000))
+            except OSError:
+                pass
 
     def do_POST(self):  # noqa: N802
         paths = getattr(self.server, "paths", None)
         route = urllib.parse.urlparse(self.path).path
         if paths is None:
             self._send(503, json.dumps({"message": "no storage"}), "application/json")
+            return
+        if not self._token_ok(urllib.parse.urlparse(self.path)):
+            self._discard_body()
+            self._send(403, json.dumps({"ok": False, "message": "token required"}),
+                       "application/json")
             return
         if route == "/upload":
             payload = self._json()
@@ -387,14 +447,26 @@ class Handler(BaseHTTPRequestHandler):
 
 def start(paths: Paths, host: str = "0.0.0.0", port: int = PORT) -> str:
     stop()
-    server = ThreadingHTTPServer((host, port), Handler)
+    server = None
+    last_error = "no free port"
+    for candidate in range(int(port), min(65535, int(port) + 4) + 1):
+        try:
+            server = ThreadingHTTPServer((host, candidate), Handler)
+            break
+        except OSError as exc:
+            last_error = str(exc)
+    if server is None:
+        raise OSError(f"ducky upload page could not bind: {last_error}")
     server.daemon_threads = True
     server.paths = paths  # type: ignore[attr-defined]
-    thread = threading.Thread(target=server.serve_forever, name="cinder-ducky-upload",
-                              daemon=True)
+    actual = int(server.server_address[1])
+    token = secrets.token_urlsafe(12)
+    url = f"http://{local_ip()}:{actual}/"
+    thread = threading.Thread(target=server.serve_forever,
+                              name="cinder-ducky-upload", daemon=True)
     thread.start()
-    _state["server"] = server
-    _state["thread"] = thread
+    _state.update({"server": server, "thread": thread, "port": actual,
+                   "url": url, "token": token})
     return page_url()
 
 
@@ -406,5 +478,5 @@ def stop() -> None:
             server.server_close()
         except OSError:
             pass
-    _state["server"] = None
-    _state["thread"] = None
+    _state.update({"server": None, "thread": None, "port": 0, "url": "",
+                   "token": ""})

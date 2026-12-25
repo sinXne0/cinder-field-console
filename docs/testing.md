@@ -199,15 +199,16 @@ Environment for the recorded host run:
 
 | Item | Value |
 |---|---|
-| Date | 2026-12-22 |
+| Date | 2026-12-25 |
 | Host | x86_64 Linux workstation |
 | Python | 3.14.8 |
 | pytest | 9.2.0 |
 | Pillow | 13.0.0 |
 | NumPy | 2.5.5 |
-| Command | `/tmp/cinder-venv/bin/python -m pytest -q` |
+| Command | `/tmp/opencode/cinder-test-venv/bin/python -m pytest -o addopts="" -q` |
 
-Result: **844 passed, 1 skipped**.
+Result: **962 passed, 1 skipped** (0.81.0 hardening audit; includes 21 new
+regression tests in `tests/test_hardening.py`).
 
 Static check:
 
@@ -216,7 +217,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 845 tests cover
+### What the 962 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -273,6 +274,7 @@ Static check:
 | `tests/test_wifi_target.py` | 8 | scan/saved target conversion, WiFi payload filtering, live-scan/saved-target navigation, target menu, connected-client list, target context in the SDK, and `cinder_api.wifi_networks()` reading the shared live cache |
 | `tests/test_badusb.py` | 8 | DuckyScript key mapping, categorized scripts, vanished-script tolerance, dry-run parsing, upload validation, local webhook validation/storage, Payloads-module integration |
 | `tests/test_terminal.py` | 6 | PTY key encoding, typed Z/X/C/F letters, arrow passthrough, runaway-line cap, ANSI stripping, CRLF/UTF-8 buffering, scrollback keys |
+| `tests/test_hardening.py` | 21 | Audit regressions: config limits, BSSID scope, vault tamper/rollback, backup prevalidation, upload queue single-service/concurrency, upload target resolution, GPS validation, unique recordings, retention freshness, BadUSB upload token gate, password-gated web terminal, dashboard POST/form guards, UI-thread job callbacks, off-host login forms, payload entry traversal, IPv6 parsing, export cleanup, Sub-GHz pack counts, RF survey restart reset, Doctor GPS status and WEP posture |
 | `tests/test_activity.py` | 6 | Multi-listener session logs, persistent activity feed, unread/read/clear state, noise filtering, Ctrl+N/Ctrl+K hotkeys, inline command search and loot/wardrive search |
 | `tests/test_health.py` | 5 | Bounded directory sizing, storage categories, host snapshot/lines, health screen construction and cleanup delegation |
 | `tests/test_upgrades.py` | 7 | Antenna labels, independent WiGLE/WDGWars queue retry, fix-before-record, session summary the new Mission Control/GPS/Adapter screens, and monitor-mode wardrive preference/fallback |

@@ -183,7 +183,7 @@ class SubGhzListenScreen(Screen):
         if self.session is not None:
             self.session.start_listen(0.0)
 
-    def on_exit(self) -> None:
+    def on_removed(self) -> None:
         if self.session is not None:
             self.session.stop()
 

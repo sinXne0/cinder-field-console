@@ -220,6 +220,7 @@ def test_doctor_checks_summary_and_screens(tmp_path, monkeypatch):
 
         screen = _make_screen(app, "doctor")
         app.push(screen)
+        _finish_screen_job(screen)
         labels = [row.label for row in screen.all_items]
         assert "Diagnostics bundle" in labels
         assert "Run Setup wizard" in labels
@@ -239,6 +240,7 @@ def test_doctor_checks_summary_and_screens(tmp_path, monkeypatch):
 
         setup = _make_screen(app, "setup")
         app.push(setup)
+        _finish_screen_job(setup)
         assert any(row.label.startswith("1.") for row in setup.all_items)
         assert any(row.label == "Finish" for row in setup.all_items)
         app.draw()
@@ -595,10 +597,11 @@ def test_ota_auto_apply_flow_rate_limit_and_rollback(tmp_path, monkeypatch):
         now=1000.0) == "offline"
 
     calls = []
+    artifact_sha = __import__("hashlib").sha256(b"tar").hexdigest()
     monkeypatch.setattr(update, "check", lambda base, channel="stable": (
         calls.append((base, channel)) or {
             "version": "9.9.9", "artifact": "cinder-9.9.9-source.tar.gz",
-            "sha256": "a" * 64, "notes": "- big"}))
+            "sha256": artifact_sha, "notes": "- big"}))
     monkeypatch.setattr(update, "preflight_download", lambda dest: (True, "ok"))
     monkeypatch.setattr(update, "download_dir", lambda p: tmp_path / "dl")
 
@@ -745,7 +748,9 @@ def test_output_screen_error_offers_diagnostics(tmp_path, monkeypatch):
         screen.status = "error"
         assert any(key == "d" for key, _desc in screen.hints())
         assert screen.on_key(KeyEvent("d")) is True
-        assert _wait_job(app, lambda: calls and "saved" in app.toast_text)
+        assert _wait_job(
+            app, lambda: (app.drain_ui(),
+                          calls and "saved" in app.toast_text)[1])
         assert calls and calls[0][1] is app
         assert "saved" in app.toast_text
         app.draw()

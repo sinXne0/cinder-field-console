@@ -163,7 +163,7 @@ def _battery_runtime(name: str) -> float | None:
 def battery_status() -> dict:
     rows = []
     for battery in power.batteries():
-        if not battery.present:
+        if battery.kind != "battery" or not battery.present:
             continue
         runtime = _battery_runtime(battery.name)
         rows.append({

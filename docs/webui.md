@@ -50,7 +50,9 @@ anyone who can reach the URL can control Cinder. Turn on **Password
 protection** if that is not acceptable; the default password is then
 **`admin`**. Passwords are stored as a PBKDF2-SHA256 hash, not plaintext.
 Setting a new password enables protection and signs out every existing browser
-session.
+session. The first-boot setup wizard keeps `admin` protection on when its
+web UI password field is left blank. The web Kali terminal requires password
+protection (it returns HTTP 403 while open access is active).
 
 The default port is `8081`. The separate DarkCard package runs
 `darkcard-web.service` on `8080`, so Cinder deliberately uses the next port;
@@ -102,9 +104,11 @@ The input is line-based: type a command and press Enter. The toolbar sends
 Ctrl+C, Ctrl+D, Tab, Esc and arrow keys directly. Full-screen/ncurses programs
 may render imperfectly; use SSH for those.
 
-The terminal is session-gated and closes when the web UI stops. It is a real
-shell on the card, so the password/token grants the same access as the physical
-keyboard.
+The terminal requires password protection and an authenticated session, and
+closes when the web UI stops. While open access is active, `/terminal` and
+`/api/terminal/*` return HTTP 403 with a reminder to enable password
+protection. It is a real shell on the card, so the password grants the same
+access as the physical keyboard.
 
 ## Security model
 
@@ -203,7 +207,7 @@ behaviour as the physical panel.
 | POST | `/api/key` | `{"key": "enter", "mods": ["shift"]}` |
 | POST | `/api/panic` | `Ctrl+X` panic stop |
 | GET | `/export/loot.zip` | Export the local loot tree as ZIP |
-| GET | `/terminal` | Kali PTY terminal page |
+| GET | `/terminal` | Kali PTY terminal page (password protection required) |
 | GET | `/api/terminal/state` | Terminal text/running state |
 | POST | `/api/terminal/start` | Start/restart the shell |
 | POST | `/api/terminal/input` | `{"data": "..."}` raw terminal input |

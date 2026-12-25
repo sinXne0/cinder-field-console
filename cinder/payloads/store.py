@@ -77,10 +77,22 @@ def validate_manifest(manifest: dict, directory: Path | None = None) -> list[str
                 problems.append("unknown scope: " + ", ".join(unknown))
     if not isinstance(manifest.get("version", ""), str):
         problems.append("version must be a string")
-    if directory is not None:
-        entry = directory / str(manifest.get("entry", "main.py"))
-        if not entry.exists():
-            problems.append(f"missing entry: {entry.name}")
+    entry_name = manifest.get("entry", "main.py")
+    if (not isinstance(entry_name, str) or not entry_name.strip()
+            or "\\" in entry_name or Path(entry_name).is_absolute()):
+        problems.append("entry must be a relative path inside the payload")
+    elif ".." in Path(entry_name).parts:
+        problems.append("entry must stay inside the payload folder")
+    elif directory is not None:
+        try:
+            root = directory.resolve()
+            entry = (directory / entry_name).resolve()
+            if root not in entry.parents:
+                problems.append("entry escapes the payload folder")
+            elif not entry.is_file():
+                problems.append(f"missing entry: {Path(entry_name).name}")
+        except OSError as exc:
+            problems.append(f"cannot resolve entry: {exc}")
     return problems
 
 
@@ -326,10 +338,13 @@ class PayloadStore:
         if payload.builtin:
             return False
         entry = Path(str(payload.manifest.get("entry", "main.py")))
-        if entry.is_absolute() or ".." in entry.parts:
+        if entry.is_absolute() or ".." in entry.parts or "\\" in str(entry):
             return False
         try:
-            target = payload.path / entry
+            root = payload.path.resolve()
+            target = (payload.path / entry).resolve()
+            if root not in target.parents:
+                return False
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
             return True
@@ -351,8 +366,15 @@ class PayloadStore:
     def delete(self, payload: Payload) -> tuple[bool, str]:
         if payload.builtin:
             return False, "built-in payloads cannot be deleted"
+        root = self.paths.payloads_user.resolve()
         try:
-            shutil.rmtree(payload.path)
+            target = payload.path.resolve()
+            if target.parent != root:
+                return False, "refusing to delete outside the payload folder"
+            was_hub = payload.hub
+            shutil.rmtree(target)
+            if was_hub:
+                revoke_grant(self.paths, payload.id)
             return True, "deleted"
         except OSError as exc:
             return False, str(exc)

@@ -389,10 +389,18 @@ class _TeeJob:
 def run_script(path: Path, paths: Paths, job, dry_run: bool = False) -> int:
     """Execute a DuckyScript file and save its transcript under loot/ducky."""
     loot = paths.data / "loot" / "ducky"
-    loot.mkdir(parents=True, exist_ok=True)
+    loot.mkdir(parents=True, exist_ok=True, mode=0o700)
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     transcript = loot / f"{stamp}-{path.stem}.log"
+    suffix = 1
+    while transcript.exists():
+        suffix += 1
+        transcript = loot / f"{stamp}-{path.stem}-{suffix}.log"
     handle = open(transcript, "w", encoding="utf-8")  # noqa: SIM115 - closed in finally
+    try:
+        os.chmod(transcript, 0o600)
+    except OSError:
+        pass
     job = _TeeJob(job, handle)
     job.log(f"# BadUSB {path.name}")
     job.log(f"# transcript {transcript}")

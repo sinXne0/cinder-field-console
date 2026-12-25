@@ -522,6 +522,7 @@ def test_settings_export_and_terminal_links(tmp_path):
     from cinder.app import App
 
     app = App(sim=True, data_dir=tmp_path / "data")
+    app.settings.webui_passwordless = False
     ui = None
     try:
         app.push_initial()
@@ -601,6 +602,7 @@ def test_web_terminal_runs_a_shell(tmp_path):
     from cinder.app import App
 
     app = App(sim=True, data_dir=tmp_path / "data")
+    app.settings.webui_passwordless = False
     ui = None
     try:
         app.push_initial()

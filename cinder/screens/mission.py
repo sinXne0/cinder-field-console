@@ -215,7 +215,7 @@ class MissionControlScreen(Screen):
         y += 13
 
         temp = system.temperature_c()
-        battery = next((b for b in power.batteries() if b.present), None)
+        battery = power.battery()
         disk = health.disk_usage()
         health_text = []
         health_text.append(f"{temp:.0f}C" if temp is not None else "temp ?")

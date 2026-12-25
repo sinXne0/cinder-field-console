@@ -334,6 +334,9 @@ class UpdatesScreen(ListScreen):
                 job.log("!" + str(exc))
                 return False
             job.log(f"+ checksum verified: {tarball.name}")
+            if not update.verify_sha256(tarball, manifest["sha256"]):
+                job.log("! checksum changed before extraction; rejected")
+                return False
             ok, message = update.preflight_apply(tarball, root)
             job.log(("+ " if ok else "!") + message)
             if not ok:

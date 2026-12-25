@@ -41,8 +41,17 @@ class PayloadRunner:
         if not ok:
             job.log("!missing requirement: " + why)
             return 3
-        entry = payload.path / str(payload.manifest.get("entry", "main.py"))
-        if not entry.exists():
+        raw_entry = str(payload.manifest.get("entry", "main.py"))
+        try:
+            root = payload.path.resolve()
+            entry = (payload.path / raw_entry).resolve()
+        except OSError as exc:
+            job.log(f"!entry path invalid: {exc}")
+            return 2
+        if root not in entry.parents:
+            job.log("!entry escapes the payload folder")
+            return 2
+        if not entry.is_file():
             job.log(f"!entry not found: {entry}")
             return 2
         data = self.paths.data / "payload-data" / payload.id
