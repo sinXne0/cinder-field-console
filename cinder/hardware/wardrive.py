@@ -1964,8 +1964,9 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
     size = target.stat().st_size
     parts = _split_csv_file(target, WIGLE_MAX_BYTES)
     count = len(parts)
-    curl_config = _curl_config([("user", f"{name}:{token}")])
+    curl_config = None
     try:
+        curl_config = _curl_config([("user", f"{name}:{token}")])
         if job:
             job.log(f"$ upload {target.name} ({size} bytes)")
             if count > 1:
@@ -2016,10 +2017,11 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
         return True, (messages[-1] if messages else "upload accepted")
     finally:
         _remove_temp_parts(parts, target)
-        try:
-            curl_config.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if curl_config is not None:
+            try:
+                curl_config.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 def _wifi_only_csv(path: Path) -> tuple[Path | None, bool]:
     """Return (file, temporary) containing only WIFI rows for WDGWars.
@@ -2182,8 +2184,9 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
         return False, "curl is not installed"
     count = len(parts)
     size = sum(part.stat().st_size for part in parts)
-    curl_config = _curl_config([("header", f"X-API-Key: {key}")])
+    curl_config = None
     try:
+        curl_config = _curl_config([("header", f"X-API-Key: {key}")])
         if job:
             job.log(f"$ upload wdgwars {target.name} "
                     f"({target.stat().st_size} bytes)")
@@ -2238,10 +2241,11 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
                 temp.unlink(missing_ok=True)
             except OSError:
                 pass
-        try:
-            curl_config.unlink(missing_ok=True)
-        except OSError:
-            pass
+        if curl_config is not None:
+            try:
+                curl_config.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _curl_http_json(argv: list[str], timeout: float = 20.0
@@ -2481,23 +2485,31 @@ class WardriveWeb:
         self._cert_dir = wardrive_dir(paths)
 
     def start(self) -> bool:
+        from .tls_server import SecureThreadingHTTPServer
         handler = _handler_for(self)
         cert = self._cert()
         if cert is not None:
             cert_path, key_path = cert
+            server = None
             try:
-                self.server = ThreadingHTTPServer(("0.0.0.0", 8443), handler)
                 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 ctx.load_cert_chain(cert_path, key_path)
-                self.server.socket = ctx.wrap_socket(
-                    self.server.socket, server_side=True)
+                server = SecureThreadingHTTPServer(
+                    ("0.0.0.0", 8443), handler, ctx)
+                self.server = server
                 self.port, self.scheme = 8443, "https"
-            except OSError as exc:
+            except (OSError, ssl.SSLError) as exc:
                 self.error = f"https: {exc}"
+                if server is not None:
+                    try:
+                        server.server_close()
+                    except OSError:
+                        pass
                 self.server = None
         if self.server is None:
             try:
-                self.server = ThreadingHTTPServer(("0.0.0.0", 8090), handler)
+                self.server = SecureThreadingHTTPServer(
+                    ("0.0.0.0", 8090), handler)
                 self.port, self.scheme = 8090, "http"
             except OSError as exc:
                 self.error = f"listen: {exc}"
@@ -2579,7 +2591,8 @@ def _handler_for(web: WardriveWeb):
         def _token_ok(self) -> bool:
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             supplied = str(query.get("token", [""])[0])
-            return bool(supplied) and hmac.compare_digest(supplied, web.token)
+            return bool(supplied) and hmac.compare_digest(
+                supplied.encode("utf-8"), str(web.token).encode("utf-8"))
 
         def _send(self, code: int, body: str, ctype: str = "text/html") -> None:
             data = body.encode("utf-8")

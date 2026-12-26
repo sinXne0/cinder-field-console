@@ -163,16 +163,36 @@ class PeopleRadar:
             return
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            value = float(data.get("tx_power", DEFAULT_TX))
-            if -100 <= value <= -20:
-                self.tx_power = value
-            loss = float(data.get("path_loss", PATH_LOSS))
-            if 1.5 <= loss <= 4.0:
-                self.path_loss = loss
-            points = data.get("points") or []
-            self.cal_points = [(float(d), int(r)) for d, r in points
-                               if 0.2 <= float(d) <= 20]
-        except (OSError, ValueError, TypeError):
+            if not isinstance(data, dict):
+                return
+            try:
+                value = float(data.get("tx_power", DEFAULT_TX))
+                if -100 <= value <= -20:
+                    self.tx_power = value
+            except (TypeError, ValueError, OverflowError):
+                pass
+            try:
+                loss = float(data.get("path_loss", PATH_LOSS))
+                if 1.5 <= loss <= 4.0:
+                    self.path_loss = loss
+            except (TypeError, ValueError, OverflowError):
+                pass
+            points = data.get("points")
+            if not isinstance(points, list):
+                return
+            clean = []
+            for item in points:
+                if not isinstance(item, (list, tuple)) or len(item) != 2:
+                    continue
+                try:
+                    distance = float(item[0])
+                    rssi = int(float(item[1]))
+                except (TypeError, ValueError, OverflowError):
+                    continue
+                if 0.2 <= distance <= 20:
+                    clean.append((distance, rssi))
+            self.cal_points = clean
+        except (OSError, ValueError, TypeError, AttributeError):
             pass
 
     def save_calibration(self) -> None:
@@ -567,7 +587,8 @@ class RadarDashboard:
                 query = urllib.parse.parse_qs(
                     urllib.parse.urlsplit(self.path).query)
                 return secrets.compare_digest(
-                    (query.get("token") or [""])[0], token)
+                    str((query.get("token") or [""])[0]).encode("utf-8"),
+                    str(token).encode("utf-8"))
 
             def do_GET(self):  # noqa: N802
                 if not self._authorized():

@@ -45,6 +45,7 @@ class TerminalScreen(Screen):
         super().__init__(app)
         self.fd: int | None = None
         self.pid: int | None = None
+        self.pgid: int | None = None
         self.reader: threading.Thread | None = None
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
@@ -129,6 +130,11 @@ class TerminalScreen(Screen):
         self.proc = proc
         self.fd = master
         self.pid = proc.pid
+        self.pgid = proc.pid
+        try:
+            os.set_blocking(master, False)
+        except OSError:
+            pass
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.stop_event.clear()
         self.reader = threading.Thread(target=self._read_loop, name="cinder-terminal",
@@ -137,39 +143,42 @@ class TerminalScreen(Screen):
 
     def _stop(self) -> None:
         self.stop_event.set()
+        proc, self.proc = self.proc, None
+        pgid, self.pgid = self.pgid, None
+        if proc is not None:
+            if proc.poll() is None:
+                target = pgid or proc.pid
+                try:
+                    os.killpg(target, signal.SIGHUP)
+                except OSError:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(target, signal.SIGKILL)
+                    except OSError:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                    try:
+                        proc.wait(timeout=2.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+        self.pid = None
+        reader, self.reader = self.reader, None
+        if reader is not None and reader is not threading.current_thread():
+            reader.join(timeout=1.5)
         fd, self.fd = self.fd, None
         if fd is not None:
             try:
                 os.close(fd)
             except OSError:
                 pass
-        proc, self.proc = self.proc, None
-        if proc is not None:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGHUP)
-            except OSError:
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
-            try:
-                proc.wait(timeout=2.0)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                except OSError:
-                    try:
-                        proc.kill()
-                    except OSError:
-                        pass
-                try:
-                    proc.wait(timeout=2.0)
-                except subprocess.TimeoutExpired:
-                    pass
-        self.pid = None
-        if self.reader is not None and self.reader is not threading.current_thread():
-            self.reader.join(timeout=1.0)
-            self.reader = None
 
     def _read_loop(self) -> None:
         fd = self.fd
@@ -184,6 +193,8 @@ class TerminalScreen(Screen):
                 continue
             try:
                 data = os.read(fd, 4096)
+            except BlockingIOError:
+                continue
             except OSError:
                 break
             if not data:

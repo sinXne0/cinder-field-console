@@ -513,9 +513,10 @@ class SettingsScreen(ListScreen):
             "active probes, local logs only.",
             "",
             "# notice",
-            "Physical hardware paths are not yet",
-            "tested on a device.  See",
-            "docs/compatibility.md for the exact",
+            "Core paths were tested on physical",
+            "CardputerZero hardware; newer modules",
+            "remain host-tested until verified.",
+            "See docs/compatibility.md for the exact",
             "status of every module.",
         ], "Settings / About"))
 

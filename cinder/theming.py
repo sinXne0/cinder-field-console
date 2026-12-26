@@ -93,8 +93,10 @@ def _rgb(value: Any) -> tuple[int, int, int] | None:
 
 def font_size(value: Any, default: int) -> int:
     if isinstance(value, (int, float)):
-        return int(value)
-    return SIZE_MAP.get(str(value or ""), default)
+        size = int(value)
+    else:
+        size = SIZE_MAP.get(str(value or ""), default)
+    return max(1, min(200, int(size)))
 
 
 def _is_relative(path: Path, root: Path) -> bool:

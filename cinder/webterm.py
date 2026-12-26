@@ -42,6 +42,7 @@ class WebTerminal:
     def __init__(self) -> None:
         self.fd: int | None = None
         self.proc: subprocess.Popen | None = None
+        self.pgid: int | None = None
         self.reader: threading.Thread | None = None
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
@@ -146,6 +147,14 @@ class WebTerminal:
             except OSError:
                 pass
         self.fd = master
+        try:
+            os.set_blocking(master, False)
+        except OSError:
+            pass
+        # setsid/start_new_session makes the child its own session and group
+        # leader.  Do not call getpgid() here: the child may not have reached
+        # setsid yet and would return Cinder's own process group.
+        self.pgid = self.proc.pid
         self.stop_event.clear()
         self.exit_code = None
         self.running = True
@@ -168,6 +177,8 @@ class WebTerminal:
                 continue
             try:
                 data = os.read(fd, 8192)
+            except BlockingIOError:
+                continue
             except OSError:
                 break
             if not data:
@@ -248,26 +259,47 @@ class WebTerminal:
             fd = self.fd
             if fd is None or not self.running:
                 return False
-            try:
-                os.write(fd, str(data).encode("utf-8", "replace"))
+            payload = memoryview(str(data).encode("utf-8", "replace"))
+            if not payload:
                 return True
-            except OSError:
-                return False
+            deadline = time.monotonic() + 1.0
+            while payload:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                try:
+                    _ready_r, ready_w, _ = select.select(
+                        [], [fd], [], remaining)
+                    if not ready_w:
+                        return False
+                    written = os.write(fd, payload[:1024])
+                    if written <= 0:
+                        return False
+                    payload = payload[written:]
+                except BlockingIOError:
+                    continue
+                except (OSError, ValueError):
+                    return False
+            return True
 
     def resize(self, columns: int, rows: int) -> None:
-        if self.fd is None:
-            return
-        columns = max(20, min(240, int(columns)))
-        rows = max(5, min(100, int(rows)))
-        try:
-            fcntl.ioctl(
-                self.fd, termios.TIOCSWINSZ,
-                struct.pack("HHHH", rows, columns, 0, 0),
-            )
-            if self.proc is not None:
-                os.killpg(os.getpgid(self.proc.pid), signal.SIGWINCH)
-        except OSError:
-            pass
+        with self._lifecycle:
+            fd = self.fd
+            proc = self.proc
+            pgid = self.pgid
+            if fd is None:
+                return
+            columns = max(20, min(240, int(columns)))
+            rows = max(5, min(100, int(rows)))
+            try:
+                fcntl.ioctl(
+                    fd, termios.TIOCSWINSZ,
+                    struct.pack("HHHH", rows, columns, 0, 0),
+                )
+                if (proc is not None and proc.poll() is None and pgid):
+                    os.killpg(pgid, signal.SIGWINCH)
+            except OSError:
+                pass
 
     def close(self) -> None:
         with self._lifecycle:
@@ -276,34 +308,40 @@ class WebTerminal:
     def _close_locked(self) -> None:
         self.stop_event.set()
         proc, self.proc = self.proc, None
+        pgid, self.pgid = self.pgid, None
         if proc is not None:
-            try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGHUP)
-            except OSError:
+            if proc.poll() is None:
+                target = pgid or proc.pid
                 try:
-                    proc.terminate()
+                    os.killpg(target, signal.SIGHUP)
                 except OSError:
-                    pass
-            try:
-                proc.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                except OSError:
-                    pass
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
                 try:
                     proc.wait(timeout=2)
                 except subprocess.TimeoutExpired:
-                    pass
+                    try:
+                        os.killpg(target, signal.SIGKILL)
+                    except OSError:
+                        try:
+                            proc.kill()
+                        except OSError:
+                            pass
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
             if proc.returncode is not None:
                 self.exit_code = proc.returncode
+        self.running = False
+        reader, self.reader = self.reader, None
+        if reader is not None and reader is not threading.current_thread():
+            reader.join(timeout=1.5)
         fd, self.fd = self.fd, None
         if fd is not None:
             try:
                 os.close(fd)
             except OSError:
                 pass
-        self.running = False
-        if self.reader is not None:
-            self.reader.join(timeout=1.0)
-            self.reader = None

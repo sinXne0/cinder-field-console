@@ -1,5 +1,77 @@
 # Changelog
 
+## 0.83.0 — 2026-12-26
+
+Third whole-device audit hardening release. Cinder remains offline-first,
+local-only and scope/confirmation-gated; credentials stay private and redacted,
+and active actions require explicit confirmation and scope checks.
+
+### Web UI, terminal and payload runtime
+
+- **Web security**: requests validate the Host header against the bound/local
+  addresses (blocking DNS rebinding), enforce Origin/Referer and same-origin
+  fetch rules, reject ambiguous Content-Length/Transfer-Encoding framing, cap
+  concurrent HTTP handlers, add clickjacking headers, and return 401/403
+  correctly for terminal sessions. Login attempts reserve in-flight slots so
+  concurrent brute force cannot bypass limits, success attempts are rate
+  limited, and session count is capped/LRU-evicted. Corrupt `settings.json`
+  fails closed to protected mode instead of passwordless access.
+- **Login/terminal UX**: login polling intervals start only after auth,
+  are cleared on lock/logout, and are not duplicated; terminal state handles
+  expired sessions. Web/on-device terminals capture the PTY child pid as its
+  own process group (never signalling a reaped/reused PID), join readers before
+  closing PTY fds, use nonblocking/partial-safe writes, and skip signalling
+  after process exit.
+- **Payload safety**: manifest entry paths are resolved and contained before
+  reading or inspecting/editing; `save_manifest` validates schema and id;
+  active payloads must derive a verifiable scope target (or fail closed),
+  manifest `target_arg` is supported, args are validated as objects, secret
+  arguments prompt masked, and logs record argument names rather than values.
+  Hub SDK blocks shell/interpreter/wrapper commands, scope overrides and
+  `env -S`, forces active confirmation for net/radio commands even when
+  `active=False`, disables proxy-style DNS rebinding by rechecking the peer
+  address, and Hub archives reject non-object manifests/oversized entries.
+- **Privacy/rendering/state**: privacy redaction runs on the whole string
+  before `fit`/`wrap`, theme/home font sizes are clamped, mission timestamps
+  are range/overflow safe, tracker state/device fields are sanitized, radio
+  preference and upload-queue screens tolerate non-object/bad values, and pet
+  restore filters journal/goal/list corruption.
+
+### Hardware, screens and storage
+
+- **Scope and leases**: SCALPEL passes the target BSSID to `require_active`
+  and writes handshakes/exports privately in 0700/0600 paths; EAP/Kismet move
+  filesystem setup inside lease `try/finally` and Kismet restores managed mode;
+  People Radar start goes through `require_active`; default-route adapters are
+  excluded from monitor/USB monitor selection; Recon cancels stale startup and
+  completed-job cleanup stops orphaned scanners, publishes sessions safely and
+  propagates stop events to managed scans; monitor startup refuses a live old
+  capture; WIDS seen/alert maps are bounded; People Radar calibration rejects
+  non-object JSON; ZeroDesk QR writes are symlink-safe atomic replacements;
+  BadUSB gadget teardown removes the full nested tree; BadUSB/BlueKey REPEAT is
+  capped and cancellation-aware; BlueKey stop never restarts bluetoothd while
+  its worker is still alive; hits filter applies to `[cred]` and empty-client
+  rows; loot clear refuses running jobs/sessions.
+- **Parsing/permissions/storage**: hashcat status output is no longer parsed as
+  cracked keys; PMF capability bits follow MFPC=0x0040/MFPR=0x0080 with text
+  labels taking precedence; compact CSV temp files are cleaned on headerless
+  input; wardrive split temps are removed if curl config creation fails;
+  Sub-GHz web/pack imports cap member counts and actual expanded bytes and
+  stream uploads to disk; diagnostics logs/session logs are 0600 in 0700 dirs
+  and redact whitespace/key-found/JSON secrets; token comparisons are UTF-8
+  byte-safe for non-ASCII input; HTTPS map/GPS servers perform TLS handshakes
+  in worker threads with timeouts/connection caps; CYD TCP mirror defaults to
+  localhost with a client cap; payload runner/jobs reap killed children and
+  workers; config/diagnostic/mission/backup writes use unique private temps;
+  OTA staging uses deterministic private fallback dirs and persists health
+  markers before post-update refreshes.
+
+### Tests
+
+- Host suite: **1019 passed, 1 skipped**; new
+  `tests/test_hardening_round3.py` adds 29 regression tests for the third-pass
+  fixes. `ruff --select F,E9` passes.
+
 ## 0.82.0 — 2026-12-25
 
 Second whole-device audit hardening release. Cinder remains offline-first,

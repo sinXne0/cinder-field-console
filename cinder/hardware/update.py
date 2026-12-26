@@ -194,12 +194,13 @@ def _private_staging_dir(candidate: Path) -> bool:
             return False
         if st.st_uid != os.geteuid():
             return False
-        if st.st_mode & 0o022:
-            return False
         try:
             os.chmod(candidate, 0o700)
         except OSError:
             pass
+        st = candidate.lstat()
+        if st.st_mode & 0o022:
+            return False
         probe = candidate / ".cinder-write-test"
         probe.write_text("x", encoding="utf-8")
         probe.unlink(missing_ok=True)
@@ -211,12 +212,13 @@ def _private_staging_dir(candidate: Path) -> bool:
 def download_dir(paths) -> Path:
     """Return a private staging directory for verified update downloads."""
     candidates = [Path(DEFAULT_OTA_DIR), Path(paths.cache) / "updates"]
+    data_dir = getattr(paths, "data", None)
+    if data_dir:
+        candidates.append(Path(data_dir) / "ota")
     for candidate in candidates:
         if _private_staging_dir(candidate):
             return candidate
-    parent = Path(paths.cache)
-    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    return Path(tempfile.mkdtemp(prefix="updates-", dir=str(parent)))
+    raise OSError("no private OTA staging directory is available")
 
 
 def _human_bytes(value: int) -> str:
@@ -902,13 +904,21 @@ def _auto_apply_if_ready(paths, settings, root: Path = Path("/opt/cinder"),
         if not ok:
             restore(backup, Path(root))
             raise ValueError("verification failed; rolled back: " + message)
-        for line in post_apply(Path(root)):
+        try:
+            write_health_marker(paths, backup, manifest["version"], root=root)
+        except Exception:
+            restore(backup, Path(root))
+            raise
+        try:
+            post_lines = post_apply(Path(root))
+        except Exception as exc:  # noqa: BLE001 - install is already verified
+            post_lines = [f"post-apply refresh failed: {exc}"]
+        for line in post_lines:
             if log is not None:
                 try:
                     log.event("update", "post-apply", detail=str(line)[:160])
                 except Exception:  # noqa: BLE001
                     pass
-        write_health_marker(paths, backup, manifest["version"], root=root)
         state["result"] = f"applied {manifest['version']}"
         state["applied"] = str(manifest.get("version", ""))
         _save_auto_state(paths, state)

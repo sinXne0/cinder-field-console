@@ -418,6 +418,23 @@ class TrackerMonitor:
             self._thread = None
         self._save_state()
 
+    @staticmethod
+    def _int_or_none(value):
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            return int(float(value))
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    @staticmethod
+    def _safe_float(value, default: float = 0.0) -> float:
+        try:
+            number = float(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+        return number if number >= 0 and number < 4102444800 else default
+
     def _load_state(self) -> None:
         if self.paths is None:
             return
@@ -425,19 +442,52 @@ class TrackerMonitor:
             data = json.loads(state_path(self.paths).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        fields = set(TrackerDevice.__dataclass_fields__)
-        for item in data.get("devices", []):
-            if not isinstance(item, dict) or not ADDR_RE.match(
-                    str(item.get("address", "")).upper()):
+        if not isinstance(data, dict):
+            return
+        raw_devices = data.get("devices")
+        if not isinstance(raw_devices, list):
+            raw_devices = []
+        for item in raw_devices:
+            if not isinstance(item, dict):
                 continue
-            values = {key: value for key, value in item.items() if key in fields}
-            try:
-                row = TrackerDevice(**values)
-            except TypeError:
+            address = str(item.get("address", "")).upper()
+            if not ADDR_RE.match(address):
                 continue
+            kind = str(item.get("kind") or "ble").lower()
+            if kind not in ("ble", "findmy", "tile", "smarttag", "chipolo",
+                            "tracker"):
+                kind = "ble"
+            uuids = item.get("service_uuids")
+            uuids = ([str(v)[:64] for v in uuids if isinstance(v, str)][:32]
+                     if isinstance(uuids, list) else [])
+            history = item.get("rssi_history")
+            history = ([value for value in (
+                self._int_or_none(raw) for raw in history[:60])
+                if value is not None] if isinstance(history, list) else [])
+            hits = self._int_or_none(item.get("hits"))
+            row = TrackerDevice(
+                address=address,
+                name=str(item.get("name") or "")[:160],
+                kind=kind,
+                company=str(item.get("company") or "")[:160],
+                company_id=self._int_or_none(item.get("company_id")),
+                address_type=str(item.get("address_type") or "")[:32],
+                rssi=self._int_or_none(item.get("rssi")),
+                data_hex=str(item.get("data_hex") or "")[:512],
+                service_uuids=uuids,
+                first_seen=self._safe_float(item.get("first_seen")),
+                last_seen=self._safe_float(item.get("last_seen")),
+                hits=max(0, hits if hits is not None else 0),
+                rssi_history=history,
+                known=bool(item.get("known", False)),
+            )
             self.devices[row.address] = row
-        self.known = {value for value in data.get("known", [])
-                      if ADDR_RE.match(str(value).upper())}
+        known_raw = data.get("known")
+        if not isinstance(known_raw, list):
+            known_raw = []
+        self.known = {value for value in (
+            str(item).upper() for item in known_raw
+            if isinstance(item, str)) if ADDR_RE.match(value)}
         for row in self.devices.values():
             row.known = row.address in self.known
 

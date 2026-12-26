@@ -55,7 +55,11 @@ SESSION_TTL = 12 * 3600
 PASSWORD_ITERATIONS = 210_000
 LOGIN_WINDOW = 60.0
 LOGIN_MAX_FAILURES = 8
+LOGIN_MAX_ATTEMPTS = 24
 LOGIN_LOCK_SECONDS = 30.0
+MAX_SESSIONS = 64
+MAX_ZIP_MEMBERS = 512
+MAX_ZIP_EXPANDED = 128 * 1024 * 1024
 
 
 def hash_password(password: str) -> str:
@@ -73,7 +77,8 @@ def hash_password(password: str) -> str:
 def verify_password(password: str, stored: str) -> bool:
     """Verify a password against the stored hash, or the default."""
     if not (stored or "").strip():
-        return hmac.compare_digest(str(password), DEFAULT_PASSWORD)
+        return hmac.compare_digest(
+            str(password).encode("utf-8"), DEFAULT_PASSWORD.encode("utf-8"))
     try:
         algo, iterations, salt_b64, digest_b64 = stored.split("$", 3)
         if algo != "pbkdf2_sha256":
@@ -398,11 +403,42 @@ class VirtualKeys:
 class WebServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
-    request_queue_size = 16
+    request_queue_size = 64
+    max_clients = 32
 
     def __init__(self, address, ui: "VirtualWebUI"):
         super().__init__(address, WebHandler)
         self.ui = ui
+        self._slots = threading.BoundedSemaphore(self.max_clients)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            try:
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Connection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            try:
+                self.shutdown_request(request)
+            except OSError:
+                pass
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            try:
+                self.shutdown_request(request)
+            except OSError:
+                pass
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 class WebHandler(BaseHTTPRequestHandler):
@@ -415,22 +451,62 @@ class WebHandler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
         try:
-            self.connection.settimeout(20)
+            self.connection.settimeout(10)
         except OSError:
             pass
 
     # -- helpers ---------------------------------------------------------
+    def _content_length(self):
+        values = self.headers.get_all("Content-Length") or []
+        unique = set()
+        for value in values:
+            for part in str(value).split(","):
+                part = part.strip()
+                if part:
+                    unique.add(part)
+        if len(unique) > 1:
+            return None
+        if not unique:
+            return 0
+        try:
+            length = int(next(iter(unique)))
+        except ValueError:
+            return None
+        return length if length >= 0 else None
+
+    def _framing_ok(self) -> bool:
+        if self.headers.get("Transfer-Encoding"):
+            return False
+        return self._content_length() is not None
+
+    def _host_allowed(self) -> bool:
+        raw = (self.headers.get("Host") or "").strip()
+        if not raw:
+            return False
+        try:
+            host = (urlparse("//" + raw).hostname or "").strip("[]").lower()
+        except ValueError:
+            return False
+        return bool(host and host in self.server.ui.allowed_hostnames())
+
     def _same_origin(self) -> bool:
+        if not self._host_allowed():
+            return False
         site = self.headers.get("Sec-Fetch-Site", "")
         if site in ("cross-site", "same-site"):
             return False
+        host_header = (self.headers.get("Host") or "").strip().lower()
         origin = self.headers.get("Origin", "")
-        if origin:
+        referer = self.headers.get("Referer", "")
+        target = origin or referer
+        if target:
             try:
-                netloc = urlparse(origin).netloc
+                parsed = urlparse(target)
             except ValueError:
                 return False
-            if netloc != self.headers.get("Host", ""):
+            if parsed.scheme not in ("http", "https"):
+                return False
+            if parsed.netloc.lower() != host_header:
                 return False
         return True
 
@@ -487,10 +563,12 @@ class WebHandler(BaseHTTPRequestHandler):
                 self.send_header("Connection", "close")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
             self.send_header(
                 "Content-Security-Policy",
                 "default-src 'self'; img-src 'self' data:; "
-                "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'",
+                "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                "frame-ancestors 'none'",
             )
             for key, value in (headers or {}).items():
                 self.send_header(key, value)
@@ -505,10 +583,20 @@ class WebHandler(BaseHTTPRequestHandler):
 
     # -- routes ----------------------------------------------------------
     def do_GET(self):  # noqa: N802
-        try:
-            if int(self.headers.get("Content-Length", "0") or 0) > 0:
-                self.close_connection = True
-        except ValueError:
+        if not self._host_allowed():
+            self.close_connection = True
+            return self._send(400, "invalid host\n",
+                              "text/plain; charset=utf-8")
+        if not self._same_origin():
+            self.close_connection = True
+            return self._send(403, "cross-origin request\n",
+                              "text/plain; charset=utf-8")
+        if not self._framing_ok():
+            self.close_connection = True
+            return self._send(400, "invalid request framing\n",
+                              "text/plain; charset=utf-8")
+        length = self._content_length() or 0
+        if length > 0:
             self.close_connection = True
         path = urlparse(self.path).path or "/"
         if path == "/favicon.ico":
@@ -601,10 +689,11 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._serve_loot()
         if path == "/api/terminal/state":
             if not self._terminal_allowed():
-                return self._json(403, {
-                    "ok": False,
-                    "error": ("enable Web UI password protection"
-                              if ui.passwordless else "unauthorized")})
+                if ui.passwordless:
+                    return self._json(403, {
+                        "ok": False,
+                        "error": "enable Web UI password protection"})
+                return self._json(401, {"ok": False, "error": "unauthorized"})
             return self._json(200, ui.terminal_state())
         if not self._allowed():
             return self._send(401, "unauthorized\n", "text/plain; charset=utf-8")
@@ -625,12 +714,15 @@ class WebHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         path = urlparse(self.path).path or "/"
-        if self.headers.get("Transfer-Encoding"):
+        if not self._host_allowed():
             self.close_connection = True
-            return self._json(400, {"ok": False, "error": "chunked body unsupported"})
-        try:
-            length = int(self.headers.get("Content-Length", "0") or 0)
-        except ValueError:
+            return self._json(400, {"ok": False, "error": "invalid host"})
+        if not self._framing_ok():
+            self.close_connection = True
+            return self._json(400, {"ok": False,
+                                    "error": "invalid request framing"})
+        length = self._content_length()
+        if length is None:
             self.close_connection = True
             return self._json(400, {"ok": False, "error": "bad length"})
         if not self._same_origin():
@@ -859,7 +951,6 @@ class WebHandler(BaseHTTPRequestHandler):
         if length <= 0 or length > MAX_UPLOAD:
             self.close_connection = True
             return self._json(413, {"ok": False, "error": "upload too large"})
-        data = self.rfile.read(length)
         query = parse_qs(urlparse(self.path).query)
         try:
             name = Path(query.get("name", ["upload"])[0]).name
@@ -882,24 +973,29 @@ class WebHandler(BaseHTTPRequestHandler):
             return self._json(503, {"ok": False, "error": str(exc)})
         store = sg.CaptureStore(self.server.ui.app.paths)
         try:
-            store._ensure()
-            counts = {"imported": 0, "duplicate": 0, "failed": 0}
-            if suffix == ".zip":
-                with tempfile.TemporaryDirectory(prefix="cinder-subghz-") as tmp:
-                    archive = Path(tmp) / "upload.zip"
-                    archive.write_bytes(data)
+            with tempfile.TemporaryDirectory(prefix="cinder-subghz-") as tmp:
+                upload = Path(tmp) / "upload.bin"
+                remaining = length
+                with upload.open("wb") as out:
+                    while remaining > 0:
+                        chunk = self.rfile.read(min(65536, remaining))
+                        if not chunk:
+                            raise ValueError("short upload body")
+                        out.write(chunk)
+                        remaining -= len(chunk)
+                store._ensure()
+                counts = {"imported": 0, "duplicate": 0, "failed": 0}
+                if suffix == ".zip":
                     extract = Path(tmp) / "extract"
                     extract.mkdir()
-                    total = 0
-                    with zipfile.ZipFile(archive) as zf:
-                        for member in zf.infolist():
-                            if member.is_dir():
-                                continue
+                    expanded = 0
+                    with zipfile.ZipFile(upload) as zf:
+                        infos = [m for m in zf.infolist() if not m.is_dir()]
+                        if len(infos) > MAX_ZIP_MEMBERS:
+                            raise ValueError("zip has too many entries")
+                        for member in infos:
                             if member.file_size > MAX_UPLOAD:
-                                continue
-                            total += member.file_size
-                            if total > MAX_UPLOAD * 2:
-                                break
+                                raise ValueError("zip member is too large")
                             relative = Path(member.filename)
                             if relative.is_absolute() or ".." in relative.parts:
                                 continue
@@ -909,22 +1005,29 @@ class WebHandler(BaseHTTPRequestHandler):
                             target = extract / relative
                             target.parent.mkdir(parents=True, exist_ok=True)
                             with zf.open(member) as src, open(target, "wb") as dst:
-                                shutil.copyfileobj(src, dst)
+                                while True:
+                                    chunk = src.read(65536)
+                                    if not chunk:
+                                        break
+                                    expanded += len(chunk)
+                                    if expanded > MAX_ZIP_EXPANDED:
+                                        raise ValueError(
+                                            "zip expands beyond the size limit")
+                                    dst.write(chunk)
                     counts = store.import_directory(
                         extract, sample_rate=sample_rate, freq_mhz=freq_mhz)
-            elif suffix in sg._SUB_SUFFIXES + sg._IQ_SUFFIXES:
-                with tempfile.TemporaryDirectory(prefix="cinder-subghz-") as tmp:
+                elif suffix in sg._SUB_SUFFIXES + sg._IQ_SUFFIXES:
                     temp_path = Path(tmp) / name
-                    temp_path.write_bytes(data)
+                    upload.replace(temp_path)
                     _saved, status = store.import_file(
                         temp_path, sample_rate=sample_rate, freq_mhz=freq_mhz)
-                if status in counts:
-                    counts[status] += 1
+                    if status in counts:
+                        counts[status] += 1
+                    else:
+                        counts["failed"] += 1
                 else:
-                    counts["failed"] += 1
-            else:
-                return self._json(400, {"ok": False,
-                                        "error": "unsupported file type"})
+                    return self._json(400, {"ok": False,
+                                            "error": "unsupported file type"})
         except (OSError, ValueError, zipfile.BadZipFile) as exc:
             return self._json(400, {"ok": False, "error": str(exc)[:120]})
         except Exception as exc:
@@ -985,17 +1088,23 @@ class WebHandler(BaseHTTPRequestHandler):
                       "retry": retry},
                 {"Retry-After": str(retry)},
             )
-        if not ui.check_password(password):
-            locked = ui.record_login_failure(client)
-            if locked:
-                return self._json(
-                    429, {"ok": False, "error": "too many attempts",
-                          "retry": int(LOGIN_LOCK_SECONDS)},
-                    {"Retry-After": str(int(LOGIN_LOCK_SECONDS))},
-                )
+        try:
+            valid = ui.check_password(password)
+            if not valid:
+                locked = ui.record_login_failure(client)
+                if locked:
+                    return self._json(
+                        429, {"ok": False, "error": "too many attempts",
+                              "retry": int(LOGIN_LOCK_SECONDS)},
+                        {"Retry-After": str(int(LOGIN_LOCK_SECONDS))},
+                    )
+                return self._json(401, {"ok": False,
+                                        "error": "wrong password"})
+            ui.clear_login_failures(client)
+            token = ui.new_session()
+        except Exception:
+            ui.cancel_login_attempt(client)
             return self._json(401, {"ok": False, "error": "wrong password"})
-        ui.clear_login_failures(client)
-        token = ui.new_session()
         return self._json(
             200, {"ok": True, "passwordless": False,
                   "password_default": ui.password_is_default},
@@ -1035,6 +1144,8 @@ class VirtualWebUI:
         self.sessions: dict[str, float] = {}
         self._login_failures: dict[str, list[float]] = {}
         self._login_locked: dict[str, float] = {}
+        self._login_inflight: dict[str, int] = {}
+        self._login_attempts: dict[str, list[float]] = {}
         self._nr_lock = threading.Lock()
         self._nr_upload = {"running": False, "ok": None, "message": "",
                            "file": "", "files": [], "total": 0,
@@ -1069,6 +1180,9 @@ class VirtualWebUI:
             for key, expiry in list(self.sessions.items()):
                 if expiry <= now:
                     self.sessions.pop(key, None)
+            while len(self.sessions) >= MAX_SESSIONS:
+                oldest = min(self.sessions, key=self.sessions.get)
+                self.sessions.pop(oldest, None)
             self.sessions[token] = now + SESSION_TTL
         return token
 
@@ -1077,24 +1191,41 @@ class VirtualWebUI:
             return True
         if not token:
             return False
+        empty = False
         with self._auth_lock:
             expiry = self.sessions.get(token)
             if expiry is None:
                 return False
             if expiry <= time.monotonic():
                 self.sessions.pop(token, None)
-                return False
-            return True
+                empty = not self.sessions
+            else:
+                return True
+        if empty:
+            self.stop_terminal()
+        return False
 
     def drop_session(self, token: str) -> None:
         if not token:
             return
+        empty = False
         with self._auth_lock:
             self.sessions.pop(token, None)
+            empty = not self.sessions
+        if empty:
+            self.stop_terminal()
 
     def clear_sessions(self) -> None:
         with self._auth_lock:
             self.sessions.clear()
+        self.stop_terminal()
+
+    def _release_inflight_locked(self, address: str) -> None:
+        count = self._login_inflight.get(address, 0)
+        if count <= 1:
+            self._login_inflight.pop(address, None)
+        else:
+            self._login_inflight[address] = count - 1
 
     def login_allowed(self, address: str) -> tuple[bool, int]:
         now = time.monotonic()
@@ -1109,11 +1240,34 @@ class VirtualWebUI:
                 self._login_failures[address] = recent
             else:
                 self._login_failures.pop(address, None)
+            attempts = [stamp for stamp in self._login_attempts.get(address, [])
+                        if now - stamp < LOGIN_WINDOW]
+            if attempts:
+                self._login_attempts[address] = attempts
+            else:
+                self._login_attempts.pop(address, None)
+            inflight = self._login_inflight.get(address, 0)
+            if len(recent) + inflight >= LOGIN_MAX_FAILURES:
+                wait = (LOGIN_WINDOW - (now - recent[0])
+                        if recent else LOGIN_WINDOW)
+                return False, max(1, int(wait))
+            if len(attempts) + inflight >= LOGIN_MAX_ATTEMPTS:
+                wait = (LOGIN_WINDOW - (now - attempts[0])
+                        if attempts else LOGIN_WINDOW)
+                return False, max(1, int(wait))
+            attempts.append(now)
+            self._login_attempts[address] = attempts
+            self._login_inflight[address] = inflight + 1
             return True, 0
+
+    def cancel_login_attempt(self, address: str) -> None:
+        with self._auth_lock:
+            self._release_inflight_locked(address)
 
     def record_login_failure(self, address: str) -> bool:
         now = time.monotonic()
         with self._auth_lock:
+            self._release_inflight_locked(address)
             recent = [stamp for stamp in self._login_failures.get(address, [])
                       if now - stamp < LOGIN_WINDOW]
             recent.append(now)
@@ -1126,6 +1280,7 @@ class VirtualWebUI:
 
     def clear_login_failures(self, address: str) -> None:
         with self._auth_lock:
+            self._release_inflight_locked(address)
             self._login_failures.pop(address, None)
             self._login_locked.pop(address, None)
 
@@ -1606,6 +1761,9 @@ class VirtualWebUI:
         if not isinstance(payload, dict):
             return False, "body must be an object"
         s = load_settings(self.paths)
+        if getattr(s, "_corrupt", False):
+            return False, ("settings.json is corrupt; repair it on the device "
+                           "before saving from the web UI")
         bool_keys = ("privacy_blur", "privacy_hostnames", "reduced_motion",
                      "show_clock", "wardrive_auto_upload",
                      "wardrive_monitor", "wardrive_wait_fix")
@@ -1771,6 +1929,21 @@ class VirtualWebUI:
             self._addr_cache = list(found)
         return found
 
+    def allowed_hostnames(self) -> set[str]:
+        hosts = {"localhost", "127.0.0.1", "::1", "cinder", "cinder.local"}
+        bound = str(self.host or "").strip().strip("[]").lower()
+        if bound and bound not in ("0.0.0.0", "::"):
+            hosts.add(bound)
+        name = socket.gethostname().strip().lower()
+        if name:
+            hosts.add(name)
+            hosts.add(name + ".local")
+        try:
+            hosts.update(str(address).lower() for address in self.addresses)
+        except Exception:
+            pass
+        return hosts
+
     @property
     def lan_ready(self) -> bool:
         return any(not address.startswith("127.") for address in self.addresses)
@@ -1935,7 +2108,7 @@ const SPECIAL = {
 async function post(path, payload){
   const r = await fetch(path, {method:'POST', credentials:'same-origin',
     headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload||{})});
-  if (r.status === 401) { location = '/'; return null; }
+  if (r.status === 401 || r.status === 403) { location = '/'; return null; }
   return r;
 }
 async function send(data){
@@ -1950,7 +2123,7 @@ async function poll(){
   try {
     const r = await fetch('/api/terminal/state', {cache:'no-store',
       credentials:'same-origin'});
-    if (r.status === 401) { location = '/'; return; }
+    if (r.status === 401 || r.status === 403) { location = '/'; return; }
     const s = await r.json();
     const text = s.text || '';
     if (text !== last) {
@@ -2476,6 +2649,8 @@ let seq = -1;
 let drawnSeq = -1;
 let online = false;
 let pollTimer = null;
+let nrTimer = null;
+let mcTimer = null;
 
 const ROWS = {
   base: [
@@ -2742,12 +2917,20 @@ window.addEventListener('keydown', (event) => {
 
 function showLock(message){
   clearTimeout(pollTimer);
+  pollTimer = null;
+  if (nrTimer) { clearInterval(nrTimer); nrTimer = null; }
+  if (mcTimer) { clearInterval(mcTimer); mcTimer = null; }
+  const wasHidden = lock.classList.contains('hidden');
   lock.classList.remove('hidden');
   document.getElementById('lockError').textContent = message || '';
   state.textContent = 'sign in';
   state.className = 'pill bad';
   const input = document.getElementById('passwordInput');
-  if (input) { input.focus(); input.select(); }
+  if (input && wasHidden) { input.focus(); input.select(); }
+}
+function startTimers(){
+  if (!nrTimer) nrTimer = setInterval(nrRefresh, 3000);
+  if (!mcTimer) mcTimer = setInterval(mcRefresh, 4000);
 }
 
 async function submitPassword(){
@@ -2774,7 +2957,10 @@ async function submitPassword(){
     lock.classList.add('hidden');
     document.body.focus();
     seq = -1;
-    boot();
+    startTimers();
+    poll();
+    nrRefresh();
+    mcRefresh();
   } catch (_) {
     showLock('Cannot reach the device.');
   }
@@ -3499,8 +3685,7 @@ function boot(){
   poll();
   nrRefresh();
   mcRefresh();
-  setInterval(nrRefresh, 3000);
-  setInterval(mcRefresh, 4000);
+  startTimers();
 }
 
 function setLayer(name){

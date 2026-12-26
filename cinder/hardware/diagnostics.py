@@ -13,6 +13,7 @@ import json
 import os
 import platform
 import re
+import tempfile
 import zipfile
 from dataclasses import asdict
 from pathlib import Path
@@ -21,9 +22,14 @@ from ..version import BUILD_DATE, CODENAME, __version__
 
 HEX64_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
 SECRET_KV_RE = re.compile(
-    r"""(?ix)(["']?)\b(password|passwd|pass|token|secret|api[_-]?key|authorization|"""
-    r"""webui_password_hash)\b\1(\s*[:=]\s*)"""
-    r"""("(?:\\.|[^"\\])*"|'[^']*'|[^\s,;]+)""")
+    r"""(?ix)(["']?)\b(password|passwd|pass|passphrase|psk|token|secret|"""
+    r"""creds?|credential|api[_-]?key|key|authorization|webui_password_hash)"""
+    r"""\b\1(\s*[:=]\s*)("(?:\\.|[^"\\])*"|'[^']*'|[^\s,;]+)""")
+SECRET_SPACE_RE = re.compile(
+    r"""(?ix)\b(password|passwd|passphrase|psk|token|secret|api[_-]?key|"""
+    r"""creds?|credential)\s+("(?:\\.|[^"\\])*"|'[^']*'|[A-Za-z0-9._~+/=-]{6,})""")
+KEY_FOUND_RE = re.compile(
+    r"""(?i)\b(key)\b(\s+found\s*[:=]\s*)([^\s,;]+)""")
 AUTH_SCHEME_RE = re.compile(
     r"(?i)\b(authorization\s*[:=]\s*)(basic|digest|bearer|token)\s+"
     r"[A-Za-z0-9._~+/=-]+")
@@ -42,9 +48,13 @@ def redact_text(text) -> str:
     value = AUTH_SCHEME_RE.sub(lambda m: f"{m.group(1)}<redacted>", value)
     value = URL_USERINFO_RE.sub(lambda m: f"{m.group(1)}<redacted>@", value)
     value = WEBHOOK_RE.sub(lambda m: m.group(1) + "<redacted>", value)
+    value = KEY_FOUND_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>",
+                             value)
     value = SECRET_KV_RE.sub(
         lambda m: f"{m.group(1)}{m.group(2)}{m.group(1)}{m.group(3)}"
                   "<redacted>", value)
+    value = SECRET_SPACE_RE.sub(
+        lambda m: f"{m.group(1)} <redacted>", value)
     return value
 
 
@@ -309,7 +319,10 @@ def collect(paths, app=None, log=None) -> Path:
         payloads["activity.json"] = redact_obj(activity)
     except Exception:  # noqa: BLE001
         payloads["activity.json"] = []
-    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    fd, tmp_name = tempfile.mkstemp(prefix=".diagnostics-", suffix=".tmp",
+                                    dir=str(root))
+    os.close(fd)
+    tmp = Path(tmp_name)
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED,
                              compresslevel=6) as archive:

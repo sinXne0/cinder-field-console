@@ -122,7 +122,9 @@ class OpsHandler(BaseHTTPRequestHandler):
 
     def _allowed(self, query: str) -> bool:
         import hmac
-        return hmac.compare_digest(self._token(query), self.server.token)
+        return hmac.compare_digest(
+            str(self._token(query)).encode("utf-8"),
+            str(self.server.token).encode("utf-8"))
 
     def _send(self, status: int, body, content_type="text/html; charset=utf-8",
               headers: dict | None = None) -> None:

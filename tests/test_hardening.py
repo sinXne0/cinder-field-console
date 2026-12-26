@@ -956,3 +956,29 @@ def test_pet_mood_preview_uses_mood_asset(tmp_path):
         assert idle is None or image.tobytes() != idle.tobytes()
     finally:
         app.shutdown()
+
+
+def test_payload_import_zip_rejects_non_object_manifest(tmp_path):
+    from cinder.payloads.store import PayloadStore
+    paths = SimpleNamespace(
+        data=tmp_path / "data", payloads_user=tmp_path / "data" / "payloads",
+        payloads_builtin=tmp_path / "builtin")
+    paths.payloads_user.mkdir(parents=True)
+    paths.payloads_builtin.mkdir(parents=True)
+    archive = tmp_path / "payload.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("manifest.json", "[]")
+    ok, message = PayloadStore(paths).import_path(str(archive))
+    assert ok is False and "not a JSON object" in message
+
+
+def test_update_download_dir_fallback_is_deterministic(tmp_path, monkeypatch):
+    from cinder.hardware import update
+    blocker = tmp_path / "blocked"
+    blocker.write_text("not a directory", encoding="utf-8")
+    monkeypatch.setattr(update, "DEFAULT_OTA_DIR", blocker)
+    paths = SimpleNamespace(cache=tmp_path / "cache", data=tmp_path / "data")
+    first = update.download_dir(paths)
+    second = update.download_dir(paths)
+    assert first == second == Path(paths.cache) / "updates"
+    assert first.stat().st_mode & 0o777 == 0o700

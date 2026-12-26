@@ -749,7 +749,8 @@ class PortalHTTPServer(ThreadingHTTPServer):
             self.job.log(line)
 
     def token_ok(self, provided: str) -> bool:
-        return bool(provided) and hmac.compare_digest(str(provided), self.token)
+        return bool(provided) and hmac.compare_digest(
+            str(provided).encode("utf-8"), str(self.token).encode("utf-8"))
 
 
 class PortalRequestHandler(BaseHTTPRequestHandler):

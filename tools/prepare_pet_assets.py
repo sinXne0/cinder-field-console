@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -63,8 +64,9 @@ def main(argv: list[str]) -> int:
         return 2
     moods = manifest.get("moods") or []
     if not isinstance(moods, list) or any(
-            not isinstance(item, str) for item in moods):
-        print("invalid pet manifest: moods must be a list of names",
+            not isinstance(item, str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", item) for item in moods):
+        print("invalid pet manifest: moods must be safe names",
               file=sys.stderr)
         return 2
     required_dirs = [

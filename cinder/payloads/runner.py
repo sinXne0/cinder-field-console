@@ -163,6 +163,11 @@ class PayloadRunner:
             return code
         finally:
             try:
+                if proc.poll() is None:
+                    self._kill(proc)
+            except Exception:
+                pass
+            try:
                 proc.stdout.close()
             except OSError:
                 pass
@@ -224,11 +229,17 @@ class PayloadRunner:
                 return
         try:
             proc.wait(timeout=1.5)
+            return
         except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        except OSError:
             try:
-                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                proc.kill()
             except OSError:
-                try:
-                    proc.kill()
-                except OSError:
-                    pass
+                pass
+        try:
+            proc.wait(timeout=2.0)
+        except (OSError, subprocess.TimeoutExpired):
+            pass

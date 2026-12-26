@@ -78,6 +78,12 @@ class Paths:
         for path in (self.data, self.payloads_user, self.logs, self.cache, loot, ducky,
                      scripts, portals, portal_templates, themes, wordlists, pineap):
             path.mkdir(parents=True, exist_ok=True)
+        for path in (self.data, self.payloads_user, self.logs, loot, loot.parent,
+                     ducky, scripts, portals, portal_templates, wordlists, pineap):
+            try:
+                os.chmod(path, 0o700)
+            except OSError:
+                pass
 
 
 @dataclass
@@ -194,10 +200,20 @@ def _coerce(value, default, key: str = ""):
 def load_settings(paths: Paths) -> Settings:
     try:
         raw = json.loads(paths.settings.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return Settings()
     except (OSError, ValueError):
-        return Settings()
+        # An existing but unreadable/corrupt settings file must not silently
+        # fall back to open web access with the default passwordless flag.
+        fallback = Settings()
+        fallback.webui_passwordless = False
+        fallback._corrupt = True
+        return fallback
     if not isinstance(raw, dict):
-        return Settings()
+        fallback = Settings()
+        fallback.webui_passwordless = False
+        fallback._corrupt = True
+        return fallback
     defaults = Settings()
     # Migration: a provisioned/custom password must not silently become
     # open access when the new flag is absent from an older settings file.
@@ -226,10 +242,21 @@ def load_settings(paths: Paths) -> Settings:
 
 def save_settings(paths: Paths, settings: Settings) -> None:
     paths.ensure()
-    tmp = paths.settings.with_name(f".settings-{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(asdict(settings), indent=2) + "\n", encoding="utf-8")
+    fd, name = tempfile.mkstemp(prefix=".settings-", suffix=".tmp",
+                                dir=str(paths.settings.parent))
+    tmp = Path(name)
     try:
-        tmp.chmod(0o600)
-    except OSError:
-        pass
-    tmp.replace(paths.settings)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(asdict(settings), indent=2) + "\n")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, paths.settings)
+        tmp = None
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass

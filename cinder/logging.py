@@ -17,14 +17,24 @@ def _stamp() -> str:
 
 class SessionLog:
     def __init__(self, directory: Path, retention_days: int = 30):
-        directory.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(directory, 0o700)
+        except OSError:
+            pass
         self.directory = directory
         self.retention_days = retention_days
         name = _dt.datetime.now().strftime("session-%Y%m%d-%H%M%S.log")
         self.path = directory / name
         self.listener = None
         self.listeners = []
-        self._fh = open(self.path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115 - session lifetime
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                     0o600)
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
+        self._fh = os.fdopen(fd, "a", encoding="utf-8", buffering=1)
         self.event("session", "started", pid=os.getpid())
 
     def event(self, kind: str, message: str, **fields: object) -> None:

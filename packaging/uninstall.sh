@@ -44,10 +44,16 @@ else
     echo "kept /var/lib/cinder and /var/log/cinder (use --purge to remove)"
 fi
 
-for dm in lightdm gdm3 sddm xdm display-manager; do
-    systemctl unmask "$dm.service" 2>/dev/null || true
+# Restore launchers/units CINDER masked or disabled.
+for unit in lightdm.service gdm3.service sddm.service xdm.service \
+    display-manager.service czctl.service flipctl.service \
+    cz-ui-ensure.service getty@tty1.service APPLaunch.service; do
+    systemctl unmask "$unit" 2>/dev/null || true
 done
-systemctl unmask getty@tty1.service 2>/dev/null || true
+if [ -L /etc/systemd/user/APPLaunch.service ]; then
+    rm -f /etc/systemd/user/APPLaunch.service
+fi
+rm -f /etc/apt/apt.conf.d/99-cinder-lock
 
 echo "CINDER removed. Re-enable your display manager if needed:"
 echo "  systemctl unmask lightdm display-manager"

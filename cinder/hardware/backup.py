@@ -96,7 +96,10 @@ def export_backup(paths, include_secrets: bool = False) -> tuple[Path, int]:
     total = sum(len(blob) for blob in files.values())
     if total > MAX_BYTES:
         raise ValueError("backup exceeds size limit")
-    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    fd, tmp_name = tempfile.mkstemp(prefix=".backup-", suffix=".tmp",
+                                    dir=str(root))
+    os.close(fd)
+    tmp = Path(tmp_name)
     try:
         with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED,
                              compresslevel=6) as archive:

@@ -638,6 +638,16 @@ class ReconSettingsScreen(ListScreen):
             self.app.push(TextScreen(self.app, "Recon status",
                                      _status_lines(self.app), "Recon / Status"))
 
+    def on_removed(self) -> None:
+        pending = self.job
+        super().on_removed()
+        if (pending is not None and pending.done
+                and pending.result is not None
+                and pending.result is not self.app.recon_scanner):
+            with contextlib.suppress(Exception):
+                pending.result.stop()
+                self.app.recon_scanner = None
+
     def _start(self) -> None:
         self.start("Recon start", lambda job: _scan_start_work(self.app, job),
                    on_done=self._started, timeout=90)

@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import tempfile
 import urllib.parse
@@ -27,6 +28,8 @@ DEFAULT_URL = (
 )
 MAX_CATALOG_BYTES = 1024 * 1024
 MAX_PACK_BYTES = 256 * 1024 * 1024
+MAX_PACK_MEMBERS = 1024
+MAX_PACK_EXPANDED = 128 * 1024 * 1024
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 USER_AGENT = "CINDER-subghz-packs/1"
 
@@ -157,23 +160,29 @@ def pack_detail(pack: dict) -> str:
 def _temp_zip(data: bytes) -> Path:
     handle = tempfile.NamedTemporaryFile(prefix="cinder-pack-", suffix=".zip",
                                          delete=False)
+    try:
+        os.chmod(handle.name, 0o600)
+    except OSError:
+        pass
     with handle:
         handle.write(data)
     return Path(handle.name)
 
 
 def _extract(zip_path: Path, destination: Path) -> int:
-    total = 0
     count = 0
+    seen = 0
+    expanded = 0
     with zipfile.ZipFile(zip_path) as archive:
-        for member in archive.infolist():
+        infos = archive.infolist()
+        if len(infos) > MAX_PACK_MEMBERS:
+            raise PackError("pack has too many entries")
+        for member in infos:
             if member.is_dir():
                 continue
-            if member.file_size > MAX_PACK_BYTES:
-                continue
-            total += member.file_size
-            if total > MAX_PACK_BYTES * 2:
-                raise PackError("uncompressed pack exceeds the size limit")
+            seen += 1
+            if seen > MAX_PACK_MEMBERS:
+                raise PackError("pack has too many entries")
             relative = Path(member.filename)
             if relative.is_absolute() or ".." in relative.parts:
                 continue
@@ -182,8 +191,17 @@ def _extract(zip_path: Path, destination: Path) -> int:
                 continue
             target = destination / relative
             target.parent.mkdir(parents=True, exist_ok=True)
+            written = 0
             with archive.open(member) as src, open(target, "wb") as dst:
-                dst.write(src.read())
+                while True:
+                    chunk = src.read(65536)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    expanded += len(chunk)
+                    if written > 32 * 1024 * 1024 or expanded > MAX_PACK_EXPANDED:
+                        raise PackError("uncompressed pack exceeds the size limit")
+                    dst.write(chunk)
             count += 1
     return count
 
@@ -222,12 +240,14 @@ def install_pack(pack: dict, paths, job=None) -> dict:
         archive = _temp_zip(data)
         with zipfile.ZipFile(archive) as zf:
             members = [m for m in zf.infolist() if not m.is_dir()]
+            if len(members) > MAX_PACK_MEMBERS:
+                raise PackError("pack has too many entries")
             for member in members:
                 if member.file_size > 32 * 1024 * 1024:
                     failed += 1
                     continue
                 total += member.file_size
-                if total > 128 * 1024 * 1024:
+                if total > MAX_PACK_EXPANDED:
                     raise PackError("uncompressed pack exceeds the size limit")
                 relative = Path(member.filename)
                 if relative.is_absolute() or ".." in relative.parts:
@@ -236,7 +256,11 @@ def install_pack(pack: dict, paths, job=None) -> dict:
                 if suffix not in subghz._SUB_SUFFIXES + subghz._IQ_SUFFIXES:
                     continue
                 try:
-                    raw = zf.read(member)
+                    with zf.open(member) as src:
+                        raw = src.read(32 * 1024 * 1024 + 1)
+                    if len(raw) > 32 * 1024 * 1024:
+                        failed += 1
+                        continue
                     if suffix in subghz._SUB_SUFFIXES:
                         capture = subghz.parse_flipper_sub(
                             raw.decode("utf-8", errors="replace"),

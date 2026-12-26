@@ -93,7 +93,10 @@ def _du_total(paths: list[Path], timeout: float = 2.5) -> tuple[int, bool]:
 
 def storage_report(paths) -> list[dict]:
     data = Path(paths.data)
-    ota = update.download_dir(paths)
+    try:
+        ota = update.download_dir(paths)
+    except OSError:
+        ota = Path(paths.cache) / "updates"
     rows = [
         ("Loot", data / "loot"),
         ("Wardrive CSVs", data / "wardrive"),
@@ -295,7 +298,10 @@ def snapshot_lines(data: dict) -> list[str]:
 
 
 def prune_ota(paths) -> tuple[bool, str]:
-    dest = update.download_dir(paths)
+    try:
+        dest = update.download_dir(paths)
+    except OSError as exc:
+        return False, str(exc)
     try:
         removed = update.cleanup_downloads(dest, keep=1)
     except OSError as exc:

@@ -21,22 +21,42 @@ def resolve(name: str) -> list[str]:
     return [f"{name} -> {addr}" for addr in seen] or [f"!{name}: no addresses"]
 
 
+def _safe_target(value: str) -> str:
+    text = str(value or "").strip()
+    if (not text or text.startswith("-")
+            or any(ch.isspace() or ord(ch) < 32 for ch in text)):
+        return ""
+    return text
+
+
 def ping(target: str, count: int = 4, job=None) -> int:
     from ..jobs import stream_command
+    target = _safe_target(target)
     if tool("ping") is None:
         if job:
             job.log("!ping is not installed")
         return 127
-    return stream_command(job, ["ping", "-c", str(count), "-W", "2", target], timeout=count * 3 + 4)
+    if not target:
+        if job:
+            job.log("!invalid ping target")
+        return 2
+    return stream_command(job, ["ping", "-c", str(count), "-W", "2", "--", target],
+                          timeout=count * 3 + 4)
 
 
 def traceroute(target: str, job=None) -> int:
     from ..jobs import stream_command
+    target = _safe_target(target)
     if tool("traceroute") is None:
         if job:
             job.log("!traceroute is not installed")
         return 127
-    return stream_command(job, ["traceroute", "-w", "2", "-q", "1", "-m", "12", target],
+    if not target:
+        if job:
+            job.log("!invalid traceroute target")
+        return 2
+    return stream_command(job, ["traceroute", "-w", "2", "-q", "1", "-m", "12",
+                                "--", target],
                           timeout=50)
 
 
@@ -46,9 +66,15 @@ def http_head(url: str, job=None) -> int:
         if job:
             job.log("!curl is not installed")
         return 127
-    if not (url.startswith("http://") or url.startswith("https://")):
-        url = "https://" + url
-    return stream_command(job, ["curl", "-sS", "-I", "--max-time", "12", url], timeout=16)
+    value = str(url or "").strip()
+    if value.startswith("-"):
+        if job:
+            job.log("!invalid HTTP URL")
+        return 2
+    if not (value.startswith("http://") or value.startswith("https://")):
+        value = "https://" + value
+    return stream_command(job, ["curl", "-sS", "-I", "--max-time", "12", "--", value],
+                          timeout=16)
 
 
 def tcp_check(host: str, port: int, timeout: float = 3.0) -> tuple[bool, str]:

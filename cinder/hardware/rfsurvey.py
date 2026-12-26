@@ -76,23 +76,31 @@ class RfSurveyWeb:
         self._cert_dir = survey_dir(paths)
 
     def start(self) -> bool:
+        from .tls_server import SecureThreadingHTTPServer
         handler = _handler_for(self)
         cert = self._cert()
         if cert is not None:
             cert_path, key_path = cert
+            server = None
             try:
-                self.server = ThreadingHTTPServer(("0.0.0.0", 8444), handler)
                 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
                 ctx.load_cert_chain(cert_path, key_path)
-                self.server.socket = ctx.wrap_socket(self.server.socket,
-                                                     server_side=True)
+                server = SecureThreadingHTTPServer(
+                    ("0.0.0.0", 8444), handler, ctx)
+                self.server = server
                 self.port, self.scheme = 8444, "https"
-            except OSError as exc:
+            except (OSError, ssl.SSLError) as exc:
                 self.error = f"https: {exc}"
+                if server is not None:
+                    try:
+                        server.server_close()
+                    except OSError:
+                        pass
                 self.server = None
         if self.server is None:
             try:
-                self.server = ThreadingHTTPServer(("0.0.0.0", 8091), handler)
+                self.server = SecureThreadingHTTPServer(
+                    ("0.0.0.0", 8091), handler)
                 self.port, self.scheme = 8091, "http"
             except OSError as exc:
                 self.error = f"listen: {exc}"
@@ -180,7 +188,8 @@ def _handler_for(web: RfSurveyWeb):
         def _token_ok(self) -> bool:
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             supplied = str(query.get("token", [""])[0])
-            return bool(supplied) and hmac.compare_digest(supplied, web.token)
+            return bool(supplied) and hmac.compare_digest(
+                supplied.encode("utf-8"), str(web.token).encode("utf-8"))
 
         def _send(self, code: int, body: bytes | str, ctype: str = "text/html"):
             data = body.encode("utf-8") if isinstance(body, str) else body

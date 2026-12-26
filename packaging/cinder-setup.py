@@ -590,7 +590,7 @@ class Handler(BaseHTTPRequestHandler):
         expected = str(getattr(self.server, "token", "") or "")
         supplied = str((form.get("token") or [""])[0])
         if not expected or not supplied or not secrets.compare_digest(
-                supplied, expected):
+                supplied.encode("utf-8"), expected.encode("utf-8")):
             time.sleep(1.0)
             self._send(403, "<h1>Setup token invalid; reload the page.</h1>")
             return

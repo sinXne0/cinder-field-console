@@ -58,7 +58,10 @@ class FontBook:
                     continue
             else:
                 if size not in self._fallback:
-                    self._fallback[size] = ImageFont.load_default(size=size)
+                    try:
+                        self._fallback[size] = ImageFont.load_default(size=size)
+                    except TypeError:  # Pillow < 10.1 has no size parameter
+                        self._fallback[size] = ImageFont.load_default()
                 return self._fallback[size]
         self._cache[key] = font
         return font

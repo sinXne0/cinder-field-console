@@ -115,9 +115,9 @@ def _writable(path: Path) -> str:
 
 QUICK_START = [
     "# home",
-    "The dashboard is a grid of modules.",
-    "Arrows move, Enter opens, Esc opens",
-    "the session menu.",
+    "The dashboard is a category carousel.",
+    "Left/right picks a module card, up/down",
+    "changes category; Enter opens it.",
     "",
     "# inside a module",
     "up/down   move the selection",

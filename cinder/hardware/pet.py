@@ -449,6 +449,10 @@ class Pet:
         def _list(value) -> list:
             return list(value) if isinstance(value, list) else []
 
+        def _str_list(value) -> list[str]:
+            return [str(item) for item in _list(value)
+                    if isinstance(item, str) and item.strip()][:128]
+
         for key in ("hunger", "energy", "bond", "curiosity"):
             setattr(self, key, self._clamp(_float(state.get(key), getattr(self, key))))
         for key in ("level", "xp", "ember_bits", "training_wins", "drone_hits"):
@@ -458,11 +462,12 @@ class Pet:
         if isinstance(raw_food, dict):
             self.food_inventory = {str(k): max(0, _int(v))
                                    for k, v in raw_food.items() if k in FOOD}
-        self.unlocked_cosmetics = _list(state.get("unlocked_cosmetics"))
+        self.unlocked_cosmetics = _str_list(state.get("unlocked_cosmetics"))
         self.equipped_cosmetic = str(state.get("equipped_cosmetic", "none") or "none")
-        self.unlocked_drone_skins = _list(state.get("unlocked_drone_skins")) or ["ember"]
+        self.unlocked_drone_skins = _str_list(
+            state.get("unlocked_drone_skins")) or ["ember"]
         self.drone_skin = str(state.get("drone_skin", "ember") or "ember")
-        self.unlocked_badges = _list(state.get("unlocked_badges"))
+        self.unlocked_badges = _str_list(state.get("unlocked_badges"))
         raw_settings = state.get("settings")
         if isinstance(raw_settings, dict):
             self.settings.update(raw_settings)
@@ -483,9 +488,22 @@ class Pet:
         self.training_successes = max(0, _int(state.get("training_successes")))
         goal_progress = state.get("goal_progress")
         if isinstance(goal_progress, dict):
-            self.goal_progress.update(goal_progress)
-        self.completed_goals = _list(state.get("completed_goals"))
-        self.journal = _list(state.get("journal"))[-10:]
+            clean_progress = {}
+            for key, value in goal_progress.items():
+                if isinstance(key, str):
+                    clean_progress[key] = max(0, _int(value, 0))
+            self.goal_progress.update(clean_progress)
+        self.completed_goals = _str_list(state.get("completed_goals"))
+        journal = []
+        for entry in _list(state.get("journal")):
+            if not isinstance(entry, dict):
+                continue
+            category = entry.get("category")
+            if not isinstance(category, str):
+                continue
+            stamp = _float(entry.get("at"), 0.0)
+            journal.append({"at": stamp, "category": category[:64]})
+        self.journal = journal[-10:]
         self.rare_moments = max(0, _int(state.get("rare_moments")))
         self._napping = bool(state.get("napping", False))
         self._alert = False
@@ -1155,7 +1173,11 @@ class PetService:
             target = int(goal.get("target", 0) or 0)
             if not gid or gid in completed or target <= 0:
                 continue
-            if int(self.pet.goal_progress.get(gid, 0)) < target:
+            try:
+                progress = int(float(self.pet.goal_progress.get(gid, 0)))
+            except (TypeError, ValueError, OverflowError):
+                progress = 0
+            if progress < target:
                 continue
             completed.add(gid)
             self.pet.completed_goals.append(gid)
@@ -1177,10 +1199,13 @@ class PetService:
         if not self.pet.journal:
             lines.append("(empty)")
         for entry in reversed(self.pet.journal[-10:]):
+            if not isinstance(entry, dict):
+                continue
             try:
-                stamp = time.strftime("%m-%d %H:%M",
-                                      time.localtime(entry.get("at", 0)))
-            except (OSError, ValueError):
+                stamp = time.strftime(
+                    "%m-%d %H:%M",
+                    time.localtime(float(entry.get("at", 0) or 0)))
+            except (OSError, ValueError, OverflowError, TypeError):
                 stamp = "?"
             lines.append(f"{stamp}  {entry.get('category', '?')}")
         return lines
@@ -1192,7 +1217,10 @@ class PetService:
             gid = str(goal.get("id") or "")
             target = int(goal.get("target", 0) or 0)
             done = gid in completed
-            progress = int(self.pet.goal_progress.get(gid, 0))
+            try:
+                progress = int(float(self.pet.goal_progress.get(gid, 0)))
+            except (TypeError, ValueError, OverflowError):
+                progress = 0
             mark = "✓" if done else "·"
             lines.append(f"{mark} {goal.get('name', gid)}  {min(progress, target)}/{target}")
             if done:

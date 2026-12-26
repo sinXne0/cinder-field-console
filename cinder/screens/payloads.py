@@ -215,6 +215,7 @@ class PayloadDetailScreen(ListScreen):
             run_reason = p.error
         elif missing:
             run_reason = "missing " + ",".join(missing)
+        entry_ok = p.entry_file() is not None
         items = [
             MenuItem("Run", "confirmed" if p.risk == "active" else "passive",
                      status="available" if run_enabled else "unavailable",
@@ -222,10 +223,14 @@ class PayloadDetailScreen(ListScreen):
             MenuItem("Dry run", "no active helpers",
                      status="available" if run_enabled else "unavailable",
                      enabled=run_enabled, reason=run_reason, icon="shield"),
-            MenuItem("Inspect", "manifest + source", status="available", icon="logs"),
+            MenuItem("Inspect", "manifest + source",
+                     status="available" if entry_ok else "unavailable",
+                     enabled=entry_ok, reason="entry path is invalid", icon="logs"),
             MenuItem("Edit source", "main.py" if not builtin else "built-in",
-                     status="available" if not builtin else "unavailable",
-                     enabled=not builtin, reason="built-in payloads are read-only", icon="code"),
+                     status="available" if not builtin and entry_ok else "unavailable",
+                     enabled=not builtin and entry_ok,
+                     reason=("built-in payloads are read-only" if builtin
+                             else "entry path is invalid"), icon="code"),
             MenuItem("Edit manifest", "manifest.json" if not builtin else "built-in",
                      status="available" if not builtin else "unavailable",
                      enabled=not builtin, reason="built-in payloads are read-only", icon="settings"),
@@ -258,48 +263,106 @@ class PayloadDetailScreen(ListScreen):
         else:
             self._launch(dry_run, args)
 
+    def _arg_defs(self) -> list[dict]:
+        return [arg for arg in (self.payload.args or [])
+                if isinstance(arg, dict)
+                and isinstance(arg.get("name"), str)
+                and arg.get("name").strip()]
+
     def _arg_defaults(self) -> dict:
         out = {}
-        for arg in self.payload.args:
-            if isinstance(arg, dict) and arg.get("name"):
-                out[str(arg["name"])] = str(arg.get("default", ""))
+        for arg in self._arg_defs():
+            out[str(arg["name"])] = str(arg.get("default", "") or "")
         return out
 
+    @staticmethod
+    def _secret_arg(name: str, label: str) -> bool:
+        text = f"{name} {label}".lower()
+        return any(token in text for token in (
+            "pass", "secret", "token", "key", "cred", "auth"))
+
     def _prompt_arg(self, index: int, values: dict, done) -> None:
-        args = self.payload.args
+        args = self._arg_defs()
         if index >= len(args):
             done(values)
             return
-        arg = args[index]
+        arg = args[index] if isinstance(args[index], dict) else {}
         name = str(arg.get("name", f"arg{index}"))
         label = str(arg.get("label", name))
-        self.app.prompt(f"Argument {index + 1}/{len(args)}", label,
-                        str(arg.get("default", "")),
-                        lambda text: self._prompt_arg(index + 1, {**values, name: text}, done))
+        secret = self._secret_arg(name, label)
+        self.app.prompt(
+            f"Argument {index + 1}/{len(args)}", label,
+            "" if secret else str(arg.get("default", "") or ""),
+            lambda text: self._prompt_arg(
+                index + 1, {**values, name: text}, done),
+            secret=secret,
+            max_len=256)
+
+    @staticmethod
+    def _target_from_value(name: str, value: str) -> str:
+        from urllib.parse import urlparse
+        value = str(value or "").strip()
+        if not value:
+            return ""
+        if name in ("url", "query") or "://" in value:
+            if "://" in value:
+                host = urlparse(value).hostname or ""
+            elif name == "url":
+                host = urlparse("//" + value).hostname or ""
+            else:
+                host = ""
+            return host
+        if value.count(":") == 1:
+            head, tail = value.rsplit(":", 1)
+            if tail.isdigit() and head:
+                return head.strip("[]")
+        return value.strip("[]")
+
+    def _scope_target(self, values: dict) -> str:
+        names: list[str] = []
+        explicit = getattr(self.payload.manifest, "get", lambda *_: None)(
+            "target_arg")
+        if isinstance(explicit, str) and explicit.strip():
+            names.append(explicit.strip())
+        names += ["host", "target", "address", "url", "bssid", "client",
+                  "ip", "listener_ip", "query", "cidr"]
+        for name in names:
+            if name not in values:
+                continue
+            target = self._target_from_value(name, str(values.get(name) or ""))
+            if target:
+                # A bare CIDR prefix such as "24" is not a target by itself.
+                if name == "cidr" and target.isdigit():
+                    continue
+                return target
+        for key in ("bssid", "ip", "host", "address"):
+            value = str(self.target.get(key) or "").strip()
+            if value:
+                return value
+        return ""
 
     def _launch(self, dry_run: bool, values: dict) -> None:
         payload = self.payload
         if payload.risk == "active" and not dry_run:
-            target = ""
-            for name in ("host", "target", "address", "url"):
-                value = str(values.get(name) or "").strip()
-                if not value:
-                    continue
-                if name == "url" or "://" in value:
-                    from urllib.parse import urlparse
-                    target = urlparse(value if "://" in value else "//" + value).hostname or ""
-                elif value.count(":") == 1:
-                    target = value.rsplit(":", 1)[0]
-                else:
-                    target = value.strip("[]")
-                if target:
-                    break
+            target = self._scope_target(values)
             purpose = f"Run active payload '{payload.name}'."
             if target:
                 purpose += f" It may contact {target}."
             if self.target:
-                label = self.target.get("ssid") or self.target.get("bssid") or "selected target"
+                label = (self.target.get("ssid") or self.target.get("bssid")
+                         or "selected target")
                 purpose += f" Target context: {label}."
+            if not target:
+                reason = ("active payload has no target argument or selected "
+                          "target that the scope check can verify")
+                self.app.log.event("scope", "check", target="-",
+                                   allowed=False, reason=reason)
+                self.app.confirm(
+                    "Blocked by scope",
+                    f"{purpose}\n\n{reason}.\n\nRun it from a scanned "
+                    "target or supply host/target/bssid/url before running.",
+                    "Close", lambda: None, danger=True)
+                return
             self.app.require_active(target, purpose,
                                     lambda: self._execute(dry_run, values))
             return
@@ -311,7 +374,8 @@ class PayloadDetailScreen(ListScreen):
 
         def work(job):
             self.app.log.event("payload", "run", id=payload.id, dry_run=dry_run,
-                               active=payload.risk == "active", args=values,
+                               active=payload.risk == "active",
+                               args=sorted(str(key) for key in values),
                                target=self.target.get("bssid")
                                if self.target else None)
             code = runner.run(payload, job, dry_run=dry_run,
@@ -331,19 +395,27 @@ class PayloadDetailScreen(ListScreen):
         p = self.payload
         lines = ["# manifest", json.dumps(p.manifest, indent=2)]
         lines += ["", "# source"]
-        try:
-            source = (p.path / str(p.manifest.get("entry", "main.py"))).read_text(encoding="utf-8")
-            lines += source.splitlines()
-        except OSError as exc:
-            lines.append("!" + str(exc))
+        entry = p.entry_file()
+        if entry is None:
+            lines.append("!entry path escapes the payload folder")
+        else:
+            try:
+                source = entry.read_text(encoding="utf-8")
+                lines += source.splitlines()
+            except OSError as exc:
+                lines.append("!" + str(exc))
         lines += ["", "# requirements"] + (p.requires or ["none"])
         lines += ["", f"path {p.path}"]
         self.app.push(TextScreen(self.app, f"Inspect: {p.name}", lines, "Payloads / Inspect"))
 
     def _edit_source(self) -> None:
         p = self.payload
+        entry = p.entry_file()
+        if entry is None:
+            self.app.toast("entry path is invalid")
+            return
         try:
-            text = (p.path / str(p.manifest.get("entry", "main.py"))).read_text(encoding="utf-8")
+            text = entry.read_text(encoding="utf-8")
         except OSError as exc:
             self.app.toast(str(exc))
             return

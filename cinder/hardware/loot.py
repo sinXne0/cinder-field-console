@@ -146,14 +146,35 @@ def active_capture(app) -> str:
         ("nightrider_session", "Nightrider"),
         ("rfsurvey_session", "RF survey"),
         ("spectrum_session", "Wi-Fi Spectrum"),
+        ("rf_sensor_session", "RTL-433 sensors"),
+        ("people_radar", "People Radar"),
+        ("wifi_finder", "Wi-Fi Radar"),
+        ("tracker_monitor", "BLE tracker"),
+        ("lora_session", "LoRa"),
+        ("onslaught_session", "Onslaught"),
+        ("aftermath_session", "Aftermath"),
     ):
         obj = getattr(app, attr, None)
         if obj is not None and getattr(obj, "running", False):
             return label
+    for attr, label in (("gatt_session", "GATT session"),
+                        ("nfc_session", "NFC session")):
+        if getattr(app, attr, None) is not None:
+            return label
+    for attr, label in (("wids_monitor", "WIDS monitor"),
+                        ("strike_session", "Strike")):
+        obj = getattr(app, attr, None)
+        if obj is not None and getattr(obj, "running", True):
+            return label
     scanner = getattr(app, "recon_scanner", None)
-    if (scanner is not None and getattr(scanner, "running", False)
-            and getattr(scanner, "pcap_proc", None) is not None):
-        return "Recon PCAP"
+    if scanner is not None and getattr(scanner, "running", False):
+        if getattr(scanner, "pcap_proc", None) is not None:
+            return "Recon PCAP"
+        return "Recon"
+    jobs = getattr(app, "jobs", None) or []
+    for job in jobs:
+        if not getattr(job, "done", True):
+            return "running job"
     return ""
 
 

@@ -207,8 +207,8 @@ Environment for the recorded host run:
 | NumPy | 2.5.5 |
 | Command | `/tmp/opencode/cinder-test-venv/bin/python -m pytest -o addopts="" -q` |
 
-Result: **988 passed, 1 skipped** (0.82.0 second hardening audit; includes 47
-regression tests in `tests/test_hardening.py`).
+Result: **1019 passed, 1 skipped** (0.83.0 third hardening audit; includes 47
+tests in `tests/test_hardening.py` plus 29 in `tests/test_hardening_round3.py`).
 
 Static check:
 
@@ -217,7 +217,7 @@ Static check:
 # All checks passed!
 ```
 
-### What the 988 tests cover
+### What the 1019 tests cover
 
 | File | Tests | Covers |
 |---|---:|---|
@@ -275,6 +275,7 @@ Static check:
 | `tests/test_badusb.py` | 8 | DuckyScript key mapping, categorized scripts, vanished-script tolerance, dry-run parsing, upload validation, local webhook validation/storage, Payloads-module integration |
 | `tests/test_terminal.py` | 6 | PTY key encoding, typed Z/X/C/F letters, arrow passthrough, runaway-line cap, ANSI stripping, CRLF/UTF-8 buffering, scrollback keys |
 | `tests/test_hardening.py` | 47 | Audit regressions: config limits, BSSID scope, vault tamper/rollback and legacy-prefix gate, backup prevalidation/CRC/rollback, upload queue single-service/concurrency/malformed rows, upload target resolution and curl-config secrecy, GPS validation, unique recordings, retention freshness, BadUSB upload token gate, password-gated web terminal, dashboard POST/form guards, UI-thread job callbacks, off-host login forms, payload entry traversal and Hub catalog/provenance/scope guards, IPv6 parsing, export cleanup, Sub-GHz pack malformed JSONL, APNet rule preservation, KTOX rollback, Evil Portal/MITM recovery, plug/GATT/update cleanup, setup symlink refusal, health marker validation, crash state corruption, pet mood previews and WEP posture |
+| `tests/test_hardening_round3.py` | 29 | Third-audit regressions: privacy wrap/fit redaction, payload entry containment/target gating/args, network option injection, corrupt mission/tracker/radio/pet/upload state, theme size clamps, job timer cleanup, non-ASCII password compare, web Host/Origin/clickjacking, corrupt settings fail-closed, diagnostics/log permissions, Hub API active enforcement and wrappers, EAP/Kismet leases, ZeroDesk/qr symlink safety, calibration parsing, PMF bits, hashcat status lines, compact temp cleanup, BadUSB gadget teardown, monitor default-route exclusion, hits filtering and webterm reaping |
 | `tests/test_activity.py` | 6 | Multi-listener session logs, persistent activity feed, unread/read/clear state, noise filtering, Ctrl+N/Ctrl+K hotkeys, inline command search and loot/wardrive search |
 | `tests/test_health.py` | 5 | Bounded directory sizing, storage categories, host snapshot/lines, health screen construction and cleanup delegation |
 | `tests/test_upgrades.py` | 7 | Antenna labels, independent WiGLE/WDGWars queue retry, fix-before-record, session summary the new Mission Control/GPS/Adapter screens, and monitor-mode wardrive preference/fallback |

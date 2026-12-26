@@ -118,7 +118,7 @@ def parse(lines, target: str = "") -> Hits:
     current = {"client": "", "host": "", "port": 0, "protocol": ""}
 
     def allowed(client: str) -> bool:
-        return not target or not client or client == target
+        return not target or (bool(client) and client == target)
 
     def add_credential(user: str, password: str, protocol: str = "",
                        client: str = "", host: str = "", port: int = 0) -> None:
@@ -153,12 +153,15 @@ def parse(lines, target: str = "") -> Hits:
             if not isinstance(data, dict):
                 continue
             try:
-                port = int(data.get("port", 0) or 0)
-            except (TypeError, ValueError):
+                port = int(float(data.get("port", 0) or 0))
+            except (TypeError, ValueError, OverflowError):
                 port = 0
+            client = str(data.get("client", "") or "")
+            if not allowed(client):
+                continue
             add_credential(
                 str(data.get("user", "")), str(data.get("password", "")),
-                str(data.get("protocol", "")), str(data.get("client", "")),
+                str(data.get("protocol", "")), client,
                 str(data.get("host", "")), port)
             continue
         match = CONN_RE.search(line)

@@ -24,7 +24,11 @@ class UploadQueueScreen(ListScreen):
         for item in upload_queue.load(self.app.paths):
             wigle = "OK" if item.get("wigle_ok") else "pending"
             wdg = "OK" if item.get("wdg_ok") else "pending"
-            age = int(max(0, time.time() - float(item.get("added") or 0)))
+            try:
+                added = float(item.get("added") or 0)
+            except (TypeError, ValueError):
+                added = 0.0
+            age = int(max(0, time.time() - added))
             detail = f"WiGLE {wigle} · WDGWars {wdg} · {age // 60}m"
             status = "available" if item.get("wigle_ok") or item.get("wdg_ok") else "degraded"
             rows.append(MenuItem(str(item.get("file") or "?"), detail,

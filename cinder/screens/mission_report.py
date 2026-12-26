@@ -53,10 +53,8 @@ class MissionReportScreen(ListScreen):
         m = self.mission
         active = bool(m.get("active"))
         name = m.get("name") or "no mission"
-        started = ""
-        if m.get("started"):
-            started = dt.datetime.fromtimestamp(m["started"]).strftime(
-                "%Y-%m-%d %H:%M")
+        started = mission_report.format_timestamp(
+            m.get("started"), "%Y-%m-%d %H:%M", "")
         self.subtitle = (
             f"{name} · {'ACTIVE since ' + started if active else 'stopped' if started else 'ready'}"
             f" · {len(m.get('notes') or [])} notes")

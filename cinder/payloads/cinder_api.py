@@ -243,6 +243,33 @@ _RADIO_COMMANDS = {
 }
 
 
+def _effective_command(argv: list[str]) -> tuple[str, list[str]]:
+    """Return (basename, args) after skipping env/wrapper assignments."""
+    index = 0
+    while index < len(argv):
+        token = str(argv[index])
+        name = Path(token).name.lower()
+        if name == "env":
+            index += 1
+            while index < len(argv):
+                option = str(argv[index])
+                if option.startswith("-"):
+                    index += 1
+                    if option in ("-u", "--unset", "-C", "--chdir") and index < len(argv):
+                        index += 1
+                    continue
+                if "=" in option and not option.startswith("/"):
+                    index += 1
+                    continue
+                break
+            continue
+        if "=" in token and not token.startswith("/"):
+            index += 1
+            continue
+        return name, [str(arg) for arg in argv[index + 1:]]
+    return "", []
+
+
 def _command_scope(argv: list[str]) -> str:
     candidates = [str(arg) for arg in argv[:6] if arg]
     for arg in candidates:
@@ -306,22 +333,27 @@ def run(argv: list[str], timeout: float = 10.0, active: bool = False,
     if hub_managed():
         if not argv or not str(argv[0]):
             raise ScopeError("empty command")
-        program = Path(str(argv[0])).name.lower()
+        raw_args = [str(arg) for arg in argv[1:]]
+        if any(arg in ("-S", "--split-string") or arg.startswith("-S")
+               for arg in raw_args):
+            raise ScopeError(
+                "Hub payloads cannot use env split-string shell wrappers")
+        program, args = _effective_command(argv)
+        if not program or any(ch.isspace() for ch in program):
+            raise ScopeError("empty command")
         if program in _SHELL_COMMANDS:
-            if program in ("sh", "bash", "dash", "zsh", "ksh", "fish",
-                           "busybox") and any(
-                    str(arg) == "-c" or str(arg).startswith("-c")
-                    for arg in argv[1:]):
-                raise ScopeError("Hub payloads cannot run inline shell code")
-            if program in ("python", "python3", "perl", "ruby", "node") and any(
-                    str(arg) in ("-c", "-e") for arg in argv[1:]):
-                raise ScopeError("Hub payloads cannot run inline interpreter code")
+            raise ScopeError(
+                "Hub payloads cannot run inline shell or interpreter commands")
         inferred = _command_scope(argv)
         if scope is not None and scope != inferred:
             raise ScopeError(
                 f"scope override {scope!r} does not match command scope "
                 f"{inferred!r}")
         scope = inferred
+        if scope != "fs":
+            # Network and radio commands always need an explicit confirmed
+            # target, even when the caller forgets active=True.
+            active = True
     if scope is not None:
         require_scope_kind(scope)
     if active:
@@ -364,6 +396,12 @@ def http_get(url: str, timeout: float = 10.0, max_bytes: int = 65536,
         if final.scheme not in ("http", "https") or not final.hostname:
             raise ScopeError("response URL is invalid")
         require_scope(final.hostname)
+        try:
+            sock = response.fp.raw._sock  # type: ignore[union-attr]
+            peer = sock.getpeername()[0]
+            require_scope(str(ipaddress.ip_address(str(peer))))
+        except AttributeError:
+            pass
         body = response.read(max_bytes)
         return response.status, body.decode("utf-8", "replace")
 

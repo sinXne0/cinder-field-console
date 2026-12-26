@@ -30,6 +30,7 @@ class Job:
         self.cancel_event = threading.Event()
         self.started = time.monotonic()
         self.finished_at: float | None = None
+        self._watchdog: threading.Timer | None = None
         self._thread = threading.Thread(target=self._run, name=f"cinder-{label}", daemon=True)
 
     def start(self) -> "Job":
@@ -41,12 +42,16 @@ class Job:
             if self.timeout:
                 watchdog = threading.Timer(self.timeout, self._timeout)
                 watchdog.daemon = True
+                self._watchdog = watchdog
                 watchdog.start()
             self.result = self.fn(self)
         except Exception as exc:  # a broken adapter must not kill the UI
             self.error = f"{type(exc).__name__}: {exc}"
             self.log("!" + self.error)
         finally:
+            watchdog, self._watchdog = self._watchdog, None
+            if watchdog is not None:
+                watchdog.cancel()
             self.finished_at = time.monotonic()
             self.done = True
             if self.on_done is not None:
@@ -179,6 +184,8 @@ def stream_command(job: Job, argv: list[str], timeout: float = 30.0,
                 time.sleep(0.02)
         return proc.wait(timeout=2)
     finally:
+        if proc.poll() is None:
+            _kill(proc)
         try:
             proc.stdout.close()
         except OSError:
@@ -195,11 +202,17 @@ def _kill(proc: subprocess.Popen) -> None:
             return
     try:
         proc.wait(timeout=1.5)
+        return
     except subprocess.TimeoutExpired:
+        pass
+    try:
+        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except OSError:
         try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            proc.kill()
         except OSError:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+            pass
+    try:
+        proc.wait(timeout=2.0)
+    except (OSError, subprocess.TimeoutExpired):
+        pass

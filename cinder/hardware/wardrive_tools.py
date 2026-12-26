@@ -234,6 +234,10 @@ def compact_file(paths, name: str, dedupe: bool = True,
                                            newline="") as dst:
             header = _read_header(src)
             if not header:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
                 return False, "CSV has no header"
             dst.writelines(header)
             for line in src:

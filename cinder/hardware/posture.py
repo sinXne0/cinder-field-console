@@ -284,8 +284,14 @@ def _parse_rsn(ap: ApPosture, rsn_text: str, block: str) -> None:
         ap.security = "WPA2-EAP"
     caps = _rsn_caps(rsn_text, block)
     upper = rsn_text.upper()
-    required = bool(caps & 0x0040) or "MFP-REQUIRED" in upper
-    capable = bool(caps & 0x0080) or required or "MFP-CAPABLE" in upper
+    # RSN Capabilities: bit 6 (0x0040) is MFPC, bit 7 (0x0080) is MFPR.
+    # Prefer explicit iw text labels when they are present.
+    if "MFP-REQUIRED" in upper or "MFP-CAPABLE" in upper:
+        required = "MFP-REQUIRED" in upper
+        capable = required or "MFP-CAPABLE" in upper
+    else:
+        required = bool(caps & 0x0080)
+        capable = bool(caps & 0x0040) or required
     if required:
         ap.pmf = "required"
     elif capable or re.search(r"\bPMF\b", upper):

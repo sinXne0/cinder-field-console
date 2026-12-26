@@ -17,6 +17,7 @@ reports a hardware limitation unless a monitor-capable adapter is attached.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import subprocess
 import threading
@@ -264,6 +265,10 @@ def export_handshake(capture: Path, job) -> list[Path]:
         if rc == 0 and ("$WPAPSK$" in stdout or "WPA*01*" in stdout):
             out = capture.with_suffix(".john")
             out.write_text(stdout, encoding="utf-8")
+            try:
+                os.chmod(out, 0o600)
+            except OSError:
+                pass
             exports.append(out)
             job.log(f"+ john hash {out}")
     aircrack = _tool_path("aircrack-ng", "/usr/bin/aircrack-ng")
@@ -275,8 +280,17 @@ def export_handshake(capture: Path, job) -> list[Path]:
         if not out.exists() and prefix.exists():
             out = prefix
         if rc == 0 and out.exists() and out.stat().st_size:
+            try:
+                os.chmod(out, 0o600)
+            except OSError:
+                pass
             exports.append(out)
             job.log(f"+ hccapx {out}")
+    for path in exports:
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
     return exports
 
 
@@ -323,6 +337,10 @@ def _capture(target: Target, mode: str, out_dir: Path, job,
         return None
 
     out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(out_dir, 0o700)
+    except OSError:
+        pass
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     prefix = out_dir / f"scalpel-{stamp}-{target.bssid.replace(':', '')}"
     if mode == "active":
@@ -421,6 +439,12 @@ def _capture(target: Target, mode: str, out_dir: Path, job,
         job.progress(1.0, "no handshake")
         return None
 
+    for path in out_dir.glob(prefix.name + "*"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                os.chmod(path, 0o600)
+        except OSError:
+            pass
     export_handshake(found, job)
     job.log(f"+ raw capture {found}")
     job.progress(1.0, "handshake captured")

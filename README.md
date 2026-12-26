@@ -30,11 +30,12 @@ updates run while Cinder is idle.
 
 ![CINDER dashboard with static ember background](docs/screenshots/34-home-static.png)
 
-> **Current release: 0.82.0** — second whole-device audit hardening release.
-> Closes stale-screen/thread lifecycle leaks, scope and target-change races,
-> credential exposure in argv/files, OTA channel/rollback races, Hub
-> provenance/scope gaps, backup/health recovery paths, installer/uninstaller
-> leftovers and tooling crashes. See [CHANGELOG.md](CHANGELOG.md).
+> **Current release: 0.83.0** — third whole-device audit hardening release.
+> Hardens web Host/Origin validation, login concurrency limits, web terminal
+> process lifetime, payload scope/logging, privacy wrapping, corrupt-state
+> handling, BSSID scope, radio leases/permissions, default-route adapter
+> protection, WIDS bounds, parser crashes and HTTPS/TLS server handshakes.
+> See [CHANGELOG.md](CHANGELOG.md).
 
 ## What it is
 

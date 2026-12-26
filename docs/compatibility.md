@@ -1,14 +1,15 @@
 # Compatibility and hardware status
 
-This document describes **CINDER 0.82.0**. New in 0.82.0: second deep audit
-hardening — stale screen/thread cleanup on Recon/WIDS/RF Sensors/GATT/Sub-GHz,
-Strike target snapshot/scope lock and IPv6 parsing, Evil Portal/MITM recovery
-and filtering, private credential writes and curl configs, OTA channel
-validation and crash-loop health rollback, authenticated-vault legacy gating,
-backup corruption rollback, Hub provenance and catalog binding, hardened setup
-portal token/PSK/symlink handling, installer/uninstaller unit and config
-consistency, and malformed-input tooling guards. All fixes are host-tested; no
-physical-device run was performed in this audit pass.
+This document describes **CINDER 0.83.0**. New in 0.83.0: third deep audit
+hardening — web Host/Origin/DNS-rebinding and framing limits, concurrent login
+rate limits and session caps, terminal PTY/process lifetime safety, privacy
+redaction before text wrapping, payload entry containment/target gating/log
+redaction, corrupt-state recovery across mission/tracker/radio/pet/theme and
+settings files, SCALPEL BSSID scope and private handshakes, EAP/Kismet lease
+cleanup, default-route adapter protection, WIDS state bounds, parser fixes,
+bounded archive imports, TLS handshakes off the accept loop, and broader
+diagnostics/log redaction. All fixes are host-tested; no physical-device run
+was performed in this audit pass.
 
 Status words used everywhere in CINDER:
 

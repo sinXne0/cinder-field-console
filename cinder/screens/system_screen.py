@@ -271,7 +271,9 @@ class UpdatesScreen(ListScreen):
             return
         self.app.settings.update_url = value
         save_settings(self.app.paths, self.app.settings)
+        self.latest = None
         self._build()
+        self.app.invalidate()
         self.app.toast("update feed set")
 
     def _enable_auto_apply(self) -> None:

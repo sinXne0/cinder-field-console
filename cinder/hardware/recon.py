@@ -414,6 +414,9 @@ def _usb_candidates() -> list[str]:
         name = row.get("name") or ""
         if not name or row.get("type") == "monitor":
             continue
+        if row.get("default"):
+            # Never switch the management/default-route link into monitor.
+            continue
         # A USB path is the strongest signal, but some adapters expose their
         # monitor capability without a conventional "usb" sysfs path.  Include
         # either, and let ensure_monitor try airmon-ng / direct VIF creation.
@@ -736,7 +739,7 @@ class ReconScanner:
     # -- lifecycle ------------------------------------------------------
     def start(self) -> None:
         if self._capture is not None and self._capture.is_alive():
-            return
+            raise RuntimeError("previous recon capture is still stopping")
         held = radio.acquire("recon")
         if not held.ok:
             raise RuntimeError(f"radio busy with {held.holder}")
@@ -845,7 +848,7 @@ class ReconScanner:
         for index, name in enumerate(("_capture", "_hopper", "_stats")):
             thread = getattr(self, name)
             if thread is not None and thread is not threading.current_thread():
-                thread.join(timeout=4.0 if index == 1 else 2.5)
+                thread.join(timeout=6.0 if index == 0 else 4.0)
             if thread is None or not thread.is_alive():
                 setattr(self, name, None)
         if self._sock is not None:
@@ -854,6 +857,16 @@ class ReconScanner:
             except OSError:
                 pass
             self._sock = None
+        alive = [getattr(self, name) for name in ("_capture", "_hopper", "_stats")
+                 if getattr(self, name) is not None
+                 and getattr(self, name).is_alive()]
+        if alive:
+            # Keep the radio lease held until the worker actually exits so a
+            # stale monitor/nmcli process cannot race a new action.
+            with self._lock:
+                self.errors = (self.errors + [
+                    "capture worker is still stopping"])[-4:]
+            return
         if self.created_from:
             try:
                 run(["airmon-ng", "stop", self.iface], timeout=25)
@@ -1175,6 +1188,8 @@ class ManagedReconScanner(ReconScanner):
         run(["ip", "link", "set", self.iface, "up"], timeout=5)
 
     def _start_locked(self) -> None:
+        if self._capture is not None and self._capture.is_alive():
+            raise RuntimeError("previous recon capture is still stopping")
         self._prepare_iface()
         stop = threading.Event()
         self._stop = stop
@@ -1258,11 +1273,18 @@ class ManagedReconScanner(ReconScanner):
                             self.iface = row["name"]
                             break
                 self._prepare_iface()
-                time.sleep(1.0)
-                entries, error = self._iw_scan()
+                if stop is not None:
+                    if stop.wait(1.0):
+                        return 0
+                else:
+                    time.sleep(1.0)
+                entries, error = self._iw_scan(stop=stop)
 
         if len(entries) < 8:
-            rows = wifi.scan_networks(self.iface)
+            if stop is None:
+                rows = wifi.scan_networks(self.iface)
+            else:
+                rows = wifi.scan_networks(self.iface, stop=stop)
             seen = {entry.bssid.lower() for entry in entries}
             added = 0
             for row in rows:

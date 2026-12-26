@@ -183,7 +183,8 @@ class ScalpelTargetScreen(ListScreen):
                 "This switches a monitor-capable adapter and waits for a natural "
                 "WPA/WPA2 reconnect. It does not send deauth frames."
             )
-        self.app.require_active("", purpose, lambda: self._run(mode),
+        self.app.require_active(target.bssid, purpose,
+                                lambda: self._run(mode),
                                 confirm_key=confirm_key)
 
     def _run(self, mode: str) -> None:

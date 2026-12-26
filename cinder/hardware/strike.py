@@ -1142,7 +1142,8 @@ class StrikeDashboard:
                 query = urllib.parse.parse_qs(
                     urllib.parse.urlsplit(self.path).query)
                 return secrets.compare_digest(
-                    (query.get("token") or [""])[0], token)
+                    str((query.get("token") or [""])[0]).encode("utf-8"),
+                    str(token).encode("utf-8"))
 
             def do_GET(self):  # noqa: N802
                 path = urllib.parse.urlsplit(self.path).path

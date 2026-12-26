@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import subprocess
 import threading
 import time
@@ -49,8 +50,12 @@ def run(paths, iface: str, duration: int, job) -> bool:
     created = ""
     proc = None
     root = loot_root(paths) / dt.datetime.now().strftime("kismet-%Y%m%d-%H%M%S")
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(root, 0o700)
+        except OSError:
+            pass
         if not iface:
             iface, created, error = recon.ensure_monitor()
             if not iface:
@@ -95,7 +100,13 @@ def run(paths, iface: str, duration: int, job) -> bool:
                     pass
         if created:
             try:
-                recon.run(["airmon-ng", "stop", iface], timeout=25)
+                recon.restore_monitor_to_managed()
+            except Exception:
+                pass
+            try:
+                recon.run(["ip", "link", "set", created, "up"], timeout=8)
+                recon.run(["nmcli", "dev", "set", created, "managed", "yes"],
+                          timeout=8)
             except Exception:
                 pass
         radio.release("kismet")

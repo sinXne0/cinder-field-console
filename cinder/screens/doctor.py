@@ -128,11 +128,23 @@ class DoctorScreen(ListScreen):
         elif action == "Activity":
             self.app.open_activity()
         elif action == "Restart GPS":
-            _ok, message = __import__("cinder.hardware.wardrive",
-                                      fromlist=["wardrive"]).ensure_gpsd(
-                restart=True, source=getattr(self.app.settings, "gps_source", "auto"))
-            self.app.toast(str(message)[:64])
-            self.refresh()
+            def work(job):
+                from ..hardware import wardrive
+                job.log("# restarting gpsd")
+                ok, message = wardrive.ensure_gpsd(
+                    restart=True,
+                    source=getattr(self.app.settings, "gps_source", "auto"))
+                job.log(("+ " if ok else "! ") + str(message))
+                job.progress(1.0, "done" if ok else "failed")
+                return ok, message
+
+            def done(job):
+                result = job.result if isinstance(job.result, tuple) else (False, "")
+                message = result[1] if result[1] else (job.error or "gpsd failed")
+                self.app.toast(str(message)[:64])
+                self.refresh()
+
+            self.start("Restart GPS", work, on_done=done, timeout=30)
         elif action == "Open Web UI":
             try:
                 self.app.start_webui()

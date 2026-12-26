@@ -8,6 +8,8 @@ The queue accepts the files the Attack Lab already produces (``.pcap``,
 from __future__ import annotations
 
 import gzip
+import os
+import re
 import shutil
 import time
 from dataclasses import dataclass
@@ -153,13 +155,35 @@ def parse_aircrack(lines: list[str]) -> str:
     return ""
 
 
+_HASHCAT_STATUS = re.compile(
+    r"^(?:Progress|Recovered|Restore\.Point|Candidate\.Engine|Time\.|Speed|"
+    r"Status|Guess|Rejected|Hardware\.Mon|Session|Kernel|Iteration|"
+    r"Denominator|Threads|Temperature|Utilization|Queue|Started|Stopped|"
+    r"Estimated|Cracked|Hash\.Target|Dictionary|Input\.|Potfile|Segment|"
+    r"Bit|Salt|Brain|OpenCL|Device|Backend|Watchdog|Log|Build|Host|API|"
+    r"Version)", re.IGNORECASE)
+
+
 def parse_hashcat(lines: list[str]) -> str:
-    # hashcat -o writes "hash:password"; the status line says Cracked.
+    """Parse a hashcat result/potfile line, ignoring the status block."""
     for line in reversed(lines):
-        if ":" in line and "Status" not in line and "Time" not in line:
-            candidate = line.rsplit(":", 1)[-1].strip()
-            if candidate and "Recovered" not in candidate:
-                return candidate
+        text = str(line or "").strip()
+        if not text or ":" not in text:
+            continue
+        if text.startswith("[") or ".." in text:
+            continue
+        prefix, candidate = text.rsplit(":", 1)
+        prefix = prefix.strip()
+        candidate = candidate.strip()
+        if not prefix or not candidate:
+            continue
+        if _HASHCAT_STATUS.match(prefix):
+            continue
+        if "(" in candidate or "Running" in candidate or "Exhausted" in candidate:
+            continue
+        if "Recovered" in candidate:
+            continue
+        return candidate
     return ""
 
 
@@ -234,9 +258,8 @@ def crack(paths, capture: Path, wordlist: Path, job,
         key = parse_hashcat(lines)
         if not key and out_file.exists():
             try:
-                for row in out_file.read_text(encoding="utf-8", errors="replace").splitlines():
-                    if ":" in row:
-                        key = row.rsplit(":", 1)[-1].strip()
+                key = parse_hashcat(out_file.read_text(
+                    encoding="utf-8", errors="replace").splitlines())
             except OSError:
                 pass
     else:
@@ -261,6 +284,10 @@ def crack(paths, capture: Path, wordlist: Path, job,
                 f"key={key}\n",
                 encoding="utf-8",
             )
+            try:
+                os.chmod(target, 0o600)
+            except OSError:
+                pass
             job.log(f"+ saved {target}")
         except OSError as exc:
             job.log(f"!could not save key: {exc}")

@@ -217,25 +217,23 @@ def teardown_gadget(job=None) -> None:
             _write(GADGET_DIR / "UDC", "")
         except OSError:
             pass
-        for link in (GADGET_DIR / "configs" / "c.1").glob("*"):
-            try:
-                link.unlink()
-            except OSError:
-                pass
-        for directory in (
-            GADGET_DIR / "configs" / "c.1" / "strings" / "0x409",
-            GADGET_DIR / "configs" / "c.1",
-            GADGET_DIR / "strings" / "0x409",
-        ):
-            try:
-                directory.rmdir()
-            except OSError:
-                pass
-        for directory in (GADGET_DIR / "functions").glob("*"):
-            try:
-                directory.rmdir()
-            except OSError:
-                pass
+        for root, dirs, files in os.walk(GADGET_DIR, topdown=False,
+                                         followlinks=False):
+            root_path = Path(root)
+            for name in files:
+                try:
+                    (root_path / name).unlink()
+                except OSError:
+                    pass
+            for name in dirs:
+                child = root_path / name
+                try:
+                    if child.is_symlink():
+                        child.unlink()
+                    else:
+                        child.rmdir()
+                except OSError:
+                    pass
         try:
             GADGET_DIR.rmdir()
         except OSError:
@@ -460,10 +458,14 @@ def run_script(path: Path, paths: Paths, job, dry_run: bool = False) -> int:
             stripped = line.strip()
             if stripped.upper().startswith("REPEAT ") and previous is not None:
                 try:
-                    count = max(1, int(stripped.split()[1]))
+                    count = max(1, min(10000, int(stripped.split()[1])))
                 except (IndexError, ValueError):
                     count = 1
                 for _ in range(count):
+                    if job.cancel_event.is_set():
+                        job.log("!cancelled")
+                        result = 130
+                        return result
                     execute(previous, index)
             else:
                 execute(line, index)

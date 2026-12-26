@@ -59,13 +59,21 @@ class Canvas:
         self.draw.draw.draw_bitmap(
             (ix + offset[0], iy + offset[1]), mask, ink)
 
+    def _raw_width(self, text: str, size: int = theme.BODY_FONT,
+                   bold: bool = False, mono: bool = False) -> int:
+        return self.fonts.measure(str(text), size, bold, mono)[0]
+
     def text_width(self, text: str, size: int = theme.BODY_FONT, bold: bool = False,
                    mono: bool = False) -> int:
-        return self.fonts.measure(privacy.redact(text), size, bold, mono)[0]
+        return self._raw_width(privacy.redact(text), size, bold, mono)
 
     def fit(self, text: str, width: int, size: int = theme.BODY_FONT, bold: bool = False,
             ellipsis: str = "\u2026", mono: bool = False) -> str:
-        if self.text_width(text, size, bold, mono) <= width:
+        # Redact the whole string before splitting so a secret straddling the
+        # truncation boundary cannot leak through as an unmatched prefix.
+        text = privacy.redact(text)
+        measure = self._raw_width
+        if measure(text, size, bold, mono) <= width:
             return text
         # Find the longest prefix that fits with the ellipsis.  A binary search
         # avoids the old character-by-character loop, which measured O(n)
@@ -73,7 +81,7 @@ class Canvas:
         low, high, best = 0, len(text), -1
         while low <= high:
             mid = (low + high) // 2
-            if self.text_width(text[:mid] + ellipsis, size, bold, mono) <= width:
+            if measure(text[:mid] + ellipsis, size, bold, mono) <= width:
                 best = mid
                 low = mid + 1
             else:
@@ -85,8 +93,9 @@ class Canvas:
     def wrap(self, text: str, width: int, size: int = theme.BODY_FONT,
              bold: bool = False, mono: bool = False) -> list[str]:
         out: list[str] = []
-        measure = self.text_width
-        for paragraph in str(text).split("\n"):
+        measure = self._raw_width
+        text = privacy.redact(str(text))
+        for paragraph in text.split("\n"):
             words = paragraph.split(" ")
             line = ""
             for chunk in words:

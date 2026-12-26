@@ -12,6 +12,7 @@ import json
 import os
 import pwd
 import secrets
+import tempfile
 import socket
 import time
 from pathlib import Path
@@ -154,13 +155,35 @@ def new_qr(ttl: int = 180) -> tuple[str, int]:
     expires = int(time.time()) + max(30, ttl)
     path = qr_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"{key} {expires}\n", encoding="utf-8")
+    tmp = None
     try:
-        os.chmod(path, 0o600)
-        if os.geteuid() == 0 and name:
-            os.chown(path, uid, gid)
+        fd, temp_name = tempfile.mkstemp(prefix=".zerodesk-qr-",
+                                         dir=str(path.parent))
+        tmp = Path(temp_name)
+        try:
+            os.fchmod(fd, 0o600)
+            if os.geteuid() == 0 and name:
+                os.fchown(fd, uid, gid)
+            with os.fdopen(fd, "w", encoding="ascii") as handle:
+                fd = -1
+                handle.write(f"{key} {expires}\n")
+        finally:
+            if fd >= 0:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+        # os.replace replaces a symlink itself rather than following it.
+        os.replace(tmp, path)
+        tmp = None
     except OSError:
         pass
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     return f"http://{local_ip()}/q/{key}", expires
 
 

@@ -316,7 +316,8 @@ class Handler(BaseHTTPRequestHandler):
         query = urllib.parse.parse_qs(parsed.query)
         supplied = query.get("token", [""])[0] or self.headers.get("X-Cinder-Token", "")
         expected = _token()
-        return bool(expected) and secrets.compare_digest(str(supplied), expected)
+        return bool(expected) and secrets.compare_digest(
+            str(supplied).encode("utf-8"), str(expected).encode("utf-8"))
 
     def _send(self, code: int, body: str, content_type: str = "text/html; charset=utf-8"):
         data = body.encode("utf-8")

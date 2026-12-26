@@ -87,8 +87,10 @@ def serve_client(conn: socket.socket, addr, fb_path: str, fps: float) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bind", default="0.0.0.0")
+    parser.add_argument("--bind", default="127.0.0.1",
+                        help="bind address (use 0.0.0.0 only on a trusted LAN)")
     parser.add_argument("--port", type=int, default=8099)
+    parser.add_argument("--max-clients", type=int, default=2)
     parser.add_argument("--fb", default="/dev/fb0")
     parser.add_argument("--fps", type=float, default=5.0)
     args = parser.parse_args()
@@ -110,6 +112,12 @@ def main() -> int:
             try:
                 conn, addr = sock.accept()
             except socket.timeout:
+                continue
+            if len(threads) >= max(1, args.max_clients):
+                try:
+                    conn.close()
+                except OSError:
+                    pass
                 continue
             thread = threading.Thread(
                 target=serve_client, args=(conn, addr, args.fb, args.fps),

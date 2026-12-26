@@ -343,10 +343,15 @@ class Session:
 
     def stop(self) -> None:
         self._stop_requested = True
-        if self._thread is not None:
-            self._thread.join(timeout=10)
-        if self._thread is not None and self._thread.is_alive():
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=10)
+        if thread is not None and thread.is_alive():
+            # Keep ownership state until the worker actually exits; its
+            # finally block restarts bluetoothd and start() stays blocked.
             self.state = "error"
+            self.error = "BlueKey worker is still stopping"
+            return
         if self._bt_stopped:
             _run(["systemctl", "start", "bluetooth"], timeout=20)
             self._bt_stopped = False
@@ -465,10 +470,14 @@ def run_script(path: Path, paths: Paths, job) -> int:
             stripped = line.strip()
             if stripped.upper().startswith("REPEAT ") and previous is not None:
                 try:
-                    count = max(1, int(stripped.split()[1]))
+                    count = max(1, min(10000, int(stripped.split()[1])))
                 except (IndexError, ValueError):
                     count = 1
                 for _ in range(count):
+                    if job.cancel_event.is_set():
+                        job.log("!cancelled")
+                        result = 130
+                        return result
                     execute(previous, index)
             else:
                 execute(line, index)

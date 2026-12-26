@@ -60,13 +60,22 @@ class NetworkScreen(ListScreen):
         elif item.label == "Safety notes":
             self.app.push(TextScreen(self.app, "Safety notes", SAFETY, "Network / Safety"))
 
+    @staticmethod
+    def _safe_target(text: str) -> str:
+        value = str(text or "").strip()
+        if (not value or value.startswith("-")
+                or any(ch.isspace() or ord(ch) < 32 for ch in value)):
+            return ""
+        return value
+
     def _ping(self, target: str) -> None:
-        target = target.strip()
+        target = self._safe_target(target)
         if not target:
+            self.app.toast("Enter a hostname or IP (not an option)")
             return
         self.app.require_active(target, f"Send ICMP echo requests to {target}.",
                                 lambda: run_argv(self.app, f"Ping {target}",
-                                                 ["ping", "-c", "4", "-W", "2", target],
+                                                 ["ping", "-c", "4", "-W", "2", "--", target],
                                                  "Network / Ping", timeout=20))
 
     def _dns(self, target: str) -> None:
@@ -90,22 +99,38 @@ class NetworkScreen(ListScreen):
 
     def _http(self, text: str) -> None:
         text = text.strip()
-        if not text:
+        if not text or text.startswith("-"):
+            self.app.toast("Use http(s)://host")
             return
         url = text if "://" in text else "https://" + text
-        host = urllib.parse.urlparse(url).hostname or ""
+        try:
+            parsed = urllib.parse.urlparse(url)
+            port = parsed.port
+        except ValueError:
+            self.app.toast("Invalid URL")
+            return
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            self.app.toast("Use http:// or https:// with a hostname")
+            return
+        if port is not None and not 0 < port <= 65535:
+            self.app.toast("Invalid port")
+            return
+        host = parsed.hostname
         self.app.require_active(host, f"Send an HTTP HEAD request to {url}.",
                                 lambda: run_argv(self.app, "HTTP HEAD",
-                                                 ["curl", "-sS", "-I", "--max-time", "12", url],
+                                                 ["curl", "-sS", "-I", "--max-time", "12",
+                                                  "--", url],
                                                  "Network / HTTP", timeout=18))
 
     def _trace(self, target: str) -> None:
-        target = target.strip()
+        target = self._safe_target(target)
         if not target:
+            self.app.toast("Enter a hostname or IP (not an option)")
             return
         self.app.require_active(target, f"Trace the route to {target}.",
                                 lambda: run_argv(self.app, f"Traceroute {target}",
-                                                 ["traceroute", "-w", "2", "-q", "1", "-m", "12", target],
+                                                 ["traceroute", "-w", "2", "-q", "1",
+                                                  "-m", "12", "--", target],
                                                  "Network / Trace", timeout=60))
 
     def _scope(self, target: str) -> None:

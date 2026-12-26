@@ -169,8 +169,9 @@ class PeopleRadarScreen(ListScreen):
                 self.app.toast("radar stopped")
                 self.refresh()
             else:
-                self.app.confirm("People Radar", _START_TEXT, "Start",
-                                 self._start, danger=False, confirm_key="RADAR")
+                self.app.require_active(
+                    "", _START_TEXT, self._start, confirm_key="RADAR",
+                    confirm_label="Start")
         elif item.label == "Live radar":
             self.app.push(PeopleRadarLiveScreen(self.app))
         elif item.label == "Targets":

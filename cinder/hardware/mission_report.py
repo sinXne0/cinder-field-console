@@ -8,6 +8,7 @@ import html
 import json
 import math
 import os
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -32,12 +33,31 @@ def mission_path(paths) -> Path:
     return mission_dir(paths) / MISSION_FILE
 
 
+MAX_TIMESTAMP = 253402300799  # 9999-12-31 UTC
+
+
 def _safe_float(value, default: float = 0.0) -> float:
     try:
         number = float(value)
     except (TypeError, ValueError):
         return default
-    return number if math.isfinite(number) else default
+    if not math.isfinite(number) or number <= 0 or number > MAX_TIMESTAMP:
+        return default
+    return number
+
+
+def format_timestamp(value, fmt: str = "%Y-%m-%d %H:%M",
+                     default: str = "-") -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(number) or number <= 0 or number > MAX_TIMESTAMP:
+        return default
+    try:
+        return dt.datetime.fromtimestamp(number).strftime(fmt)
+    except (OverflowError, OSError, ValueError):
+        return default
 
 
 def _safe_notes(value) -> list[dict]:
@@ -75,13 +95,24 @@ def load(paths) -> dict:
 
 def save(paths, data: dict) -> Path:
     target = mission_path(paths)
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    fd, name = tempfile.mkstemp(prefix=".mission-", suffix=".tmp",
+                                dir=str(target.parent))
+    tmp = Path(name)
     try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    tmp.replace(target)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(data, indent=2) + "\n")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, target)
+        tmp = None
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     return target
 
 
@@ -207,19 +238,19 @@ def _markdown(ctx: dict) -> str:
         f"- Generated: {ctx['generated']}",
         f"- Cinder: {ctx['version']}",
         f"- Client/case: {m.get('client') or '-'}",
-        f"- Started: {dt.datetime.fromtimestamp(started).isoformat(timespec='seconds') if started else '-'}",
-        f"- Stopped: {dt.datetime.fromtimestamp(m['stopped']).isoformat(timespec='seconds') if m.get('stopped') else 'active'}",
+        f"- Started: {format_timestamp(started, '%Y-%m-%dT%H:%M:%S', '-')}",
+        f"- Stopped: {format_timestamp(m.get('stopped'), '%Y-%m-%dT%H:%M:%S', 'active')}",
         "",
         "## Notes",
         m.get("note") or "(none)",
         "",
     ]
     for note in m.get("notes") or []:
-        ts = note.get("ts")
-        lines.append(f"- {dt.datetime.fromtimestamp(ts).strftime('%Y-%m-%d %H:%M:%S') if ts else ''} {note.get('text', '')}")
+        ts = format_timestamp(note.get("ts"), "%Y-%m-%d %H:%M:%S", "")
+        lines.append(f"- {ts} {note.get('text', '')}")
     lines += ["", f"## Activity timeline ({len(ctx['timeline'])} events)", ""]
     for event in ctx["timeline"]:
-        ts = dt.datetime.fromtimestamp(event.get("ts", 0)).strftime("%Y-%m-%d %H:%M:%S")
+        ts = format_timestamp(event.get("ts", 0), "%Y-%m-%d %H:%M:%S", "?")
         detail = f" — {event.get('detail')}" if event.get("detail") else ""
         lines.append(f"- {ts} [{event.get('severity', 'info')}] **{event.get('title', '')}**{detail}")
     lines += ["", f"## Wardrive files ({len(ctx['wardrive'])})", ""]

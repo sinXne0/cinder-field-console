@@ -8,6 +8,7 @@ networks and clients you are authorized to test.
 from __future__ import annotations
 
 import datetime as dt
+import os
 import subprocess
 import threading
 import time
@@ -72,12 +73,21 @@ def run(paths, iface: str, ssid: str, channel: int, duration: int, job) -> bool:
         job.log(f"!radio busy with {held.holder}")
         return False
     root = loot_root(paths) / dt.datetime.now().strftime("eap-%Y%m%d-%H%M%S")
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
     output = root / "eap-credentials.txt"
     config = root / "hostapd-mana.conf"
-    config.write_text(build_config(iface, ssid, channel, output), encoding="utf-8")
     proc = None
     try:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(root, 0o700)
+        except OSError:
+            pass
+        config.write_text(build_config(iface, ssid, channel, output),
+                          encoding="utf-8")
+        try:
+            os.chmod(config, 0o600)
+        except OSError:
+            pass
         if tool("nmcli") is not None:
             run_cmd(["nmcli", "device", "set", iface, "managed", "no"], timeout=8)
         run_cmd(["ip", "link", "set", iface, "down"], timeout=6)
@@ -108,6 +118,10 @@ def run(paths, iface: str, ssid: str, channel: int, duration: int, job) -> bool:
             job.progress(min(1.0, 1 - remaining / limit), f"{int(remaining)}s left")
             time.sleep(0.3)
         if output.exists() and output.stat().st_size:
+            try:
+                os.chmod(output, 0o600)
+            except OSError:
+                pass
             try:
                 text = output.read_text(encoding="utf-8", errors="replace")
                 for line in text.splitlines()[-20:]:

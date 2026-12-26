@@ -150,7 +150,13 @@ class BackupScreen(ListScreen):
             return ok, message
 
         def done(job):
+            if job.error:
+                self.app.toast("restore failed: " + str(job.error)[:48])
+                return
             result = job.result
+            if result is None:
+                self.app.toast("restore failed")
+                return
             ok = bool(result[0]) if isinstance(result, tuple) else bool(result)
             message = result[1] if isinstance(result, tuple) else "restored"
             self.app.toast(str(message)[:64])

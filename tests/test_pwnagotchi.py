@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import time
-import tomllib
 from pathlib import Path
 from types import SimpleNamespace
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.9/3.10
+    try:
+        import tomli as tomllib  # type: ignore[no-redef]
+    except ModuleNotFoundError:
+        tomllib = None  # type: ignore[assignment]
 
 from cinder.config import Settings
 from cinder.hardware import pwnagotchi, radio
@@ -37,6 +44,9 @@ def test_packaged_runtime_is_available(tmp_path):
 
 
 def test_generated_config_is_valid_toml(tmp_path):
+    if tomllib is None:
+        import pytest
+        pytest.skip("tomllib/tomli is unavailable")
     service = _service(tmp_path)
     service.save_user(name='Cin"der', whitelist=["Home", "aa:bb:cc"],
                       deauth=False, associate=True, channels=[1, 6, 11])

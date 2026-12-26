@@ -110,9 +110,11 @@ def preferred_path(data_root) -> Path:
 def load_preferred(data_root) -> str:
     try:
         data = json.loads(preferred_path(data_root).read_text(encoding="utf-8"))
-        return str(data.get("monitor", "") or "")
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError):
         return ""
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("monitor", "") or "")
 
 
 def save_preferred(data_root, name: str) -> Path:
@@ -134,8 +136,7 @@ def monitor_iface(data_root=None) -> str:
     candidates.sort(key=lambda row: (not row["usb"], row["name"]))
     if candidates:
         return candidates[0]["name"]
-    candidates = [row for row in rows if row["monitor"]]
-    return candidates[0]["name"] if candidates else ""
+    return ""
 
 
 def ap_iface(data_root=None) -> str:

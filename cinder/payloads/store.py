@@ -90,8 +90,24 @@ def validate_manifest(manifest: dict, directory: Path | None = None) -> list[str
             or any(not isinstance(value, str) for value in requires)):
         problems.append("requires must be a list of strings")
     args = manifest.get("args")
-    if args is not None and not isinstance(args, list):
-        problems.append("args must be a list")
+    if args is not None:
+        if not isinstance(args, list):
+            problems.append("args must be a list")
+        else:
+            for index, arg in enumerate(args):
+                if not isinstance(arg, dict):
+                    problems.append(f"args[{index}] must be an object")
+                    continue
+                name = arg.get("name")
+                if not isinstance(name, str) or not name.strip():
+                    problems.append(f"args[{index}].name must be a non-empty string")
+                for key in ("label", "default", "placeholder"):
+                    if key in arg and not isinstance(arg.get(key), str):
+                        problems.append(f"args[{index}].{key} must be a string")
+    target_arg = manifest.get("target_arg")
+    if target_arg is not None and (
+            not isinstance(target_arg, str) or not target_arg.strip()):
+        problems.append("target_arg must be a non-empty string")
     entry_name = manifest.get("entry", "main.py")
     if (not isinstance(entry_name, str) or not entry_name.strip()
             or "\\" in entry_name or Path(entry_name).is_absolute()):
@@ -204,9 +220,30 @@ class Payload:
             return self.scopes
         return None
 
+    def entry_file(self) -> Path | None:
+        """Resolved entry file only if it stays inside the payload folder."""
+        return _contained_entry(self.path, self.manifest)
+
     @property
     def valid(self) -> bool:
         return not self.error and not self.manifest_error
+
+
+def _contained_entry(directory: Path, manifest: dict) -> Path | None:
+    raw = manifest.get("entry", "main.py") if isinstance(manifest, dict) else None
+    if (not isinstance(raw, str) or not raw.strip() or "\\" in raw):
+        return None
+    relative = Path(raw)
+    if relative.is_absolute() or ".." in relative.parts:
+        return None
+    try:
+        root = directory.resolve()
+        target = (directory / relative).resolve()
+    except OSError:
+        return None
+    if root not in target.parents:
+        return None
+    return target
 
 
 def _grants_path(paths: Paths) -> Path:
@@ -375,13 +412,18 @@ class PayloadStore:
             except (OSError, ValueError):
                 hub_meta = None
         problems = validate_manifest(manifest, directory)
-        source_path = directory / str(manifest.get("entry", "main.py"))
+        entry_path = _contained_entry(directory, manifest)
         source = ""
         error = ""
-        try:
-            source = source_path.read_text(encoding="utf-8")
-        except OSError:
-            error = f"entry file missing: {source_path.name}"
+        if entry_path is None:
+            error = "entry path escapes the payload folder"
+        elif not entry_path.is_file():
+            error = f"entry file missing: {entry_path.name}"
+        else:
+            try:
+                source = entry_path.read_text(encoding="utf-8")
+            except OSError as exc:
+                error = f"entry file unreadable: {exc}"
         pid = str(manifest.get("id", directory.name))
         grant = self.grants.get(pid)
         provenance = bool(pid in getattr(self, "_provenance", set())
@@ -443,8 +485,13 @@ class PayloadStore:
     def save_manifest(self, payload: Payload, data: dict) -> tuple[bool, str]:
         if payload.builtin:
             return False, "built-in payloads are read-only"
-        if data.get("risk") not in RISKS:
-            return False, "risk must be passive or active"
+        if not isinstance(data, dict):
+            return False, "manifest must be a JSON object"
+        if str(data.get("id") or "") != payload.id:
+            return False, "manifest id cannot be changed"
+        problems = validate_manifest(data, payload.path)
+        if problems:
+            return False, "; ".join(problems)
         try:
             (payload.path / "manifest.json").write_text(json.dumps(data, indent=2) + "\n",
                                                        encoding="utf-8")
@@ -512,6 +559,8 @@ class PayloadStore:
                     manifest = json.loads(zf.read(mf).decode("utf-8"))
                 except (ValueError, UnicodeDecodeError) as exc:
                     return False, f"zip manifest is invalid: {exc}"
+                if not isinstance(manifest, dict):
+                    return False, "zip manifest is not a JSON object"
                 slug = str(manifest.get("id", ""))
                 if not ID_RE.match(slug):
                     return False, "zip manifest id is invalid"
@@ -538,7 +587,8 @@ class PayloadStore:
             _normalise_tree(temp)
             temp.replace(dest)
             return True, f"imported {slug}"
-        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile,
+                NotImplementedError) as exc:
             return False, str(exc)
         finally:
             if temp.exists():

@@ -464,6 +464,15 @@ class WidsMonitor:
         if now - self._last_alert.get(key, 0.0) < ALERT_COOLDOWN:
             return
         self._last_alert[key] = now
+        if len(self._last_alert) > 512:
+            cutoff = now - max(ALERT_COOLDOWN * 2, 30.0)
+            for old_key, stamp in list(self._last_alert.items()):
+                if stamp < cutoff:
+                    self._last_alert.pop(old_key, None)
+            while len(self._last_alert) > 256:
+                oldest = min(self._last_alert,
+                             key=self._last_alert.get)
+                self._last_alert.pop(oldest, None)
         alert.ts = time.time()
         self.alerts.append(alert)
         if len(self.alerts) > 200:
@@ -539,6 +548,17 @@ class WidsMonitor:
                         bssid, ssid))
                 self._seen_aps[bssid] = {"ssid": ssid, "security": security,
                                          "channel": channel, "ts": now}
+                if len(self._seen_aps) > 2048:
+                    cutoff = now - 300.0
+                    for old_bssid, row in list(self._seen_aps.items()):
+                        if float(row.get("ts", 0.0)) < cutoff:
+                            self._seen_aps.pop(old_bssid, None)
+                    while len(self._seen_aps) > 1024:
+                        oldest = min(
+                            self._seen_aps,
+                            key=lambda key: float(
+                                self._seen_aps[key].get("ts", 0.0)))
+                        self._seen_aps.pop(oldest, None)
             elif kind == "probe_req":
                 self.probes += 1
 
