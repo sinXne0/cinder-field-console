@@ -62,6 +62,23 @@ def _state_path(paths) -> Path:
     return loot_dir(paths) / "state.json"
 
 
+def _proc_start(pid: int) -> str:
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        tail = raw.rsplit(")", 1)[1].split()
+        return tail[19] if len(tail) > 19 else ""
+    except (OSError, IndexError):
+        return ""
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
 def recover(paths, log=None) -> bool:
     """Clean up a session left behind by a crashed process."""
     path = _state_path(paths)
@@ -69,6 +86,12 @@ def recover(paths, log=None) -> bool:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
+    if not isinstance(data, dict):
+        return False
+    survivors = False
+    iface = str(data.get("iface", ""))
+    starts = data.get("proc_start") if isinstance(data.get("proc_start"), dict) else {}
+    tools = ("arpspoof", "tcpdump", "dsniff", "urlsnarf", "dnsspoof")
     for raw in data.get("pids") or []:
         try:
             pid = int(raw)
@@ -76,15 +99,30 @@ def recover(paths, log=None) -> bool:
         except (TypeError, ValueError, OSError):
             continue
         text = cmd.replace(b"\x00", b" ").decode("utf-8", "replace")
-        iface = str(data.get("iface", ""))
-        tools = ("arpspoof", "tcpdump", "dsniff", "urlsnarf", "dnsspoof")
         if not any(name in text for name in tools):
             continue
         if iface and iface not in text:
             continue
+        saved_start = str(starts.get(str(pid)) or "")
+        if saved_start and _proc_start(pid) != saved_start:
+            continue
         try:
             os.kill(pid, signal.SIGTERM)
         except OSError:
+            continue
+        deadline = time.monotonic() + 1.5
+        while time.monotonic() < deadline and _pid_alive(pid):
+            time.sleep(0.05)
+        if _pid_alive(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+            time.sleep(0.1)
+        if _pid_alive(pid):
+            survivors = True
+            if log is not None:
+                log(f"could not stop stale pid {pid}")
             continue
         if log is not None:
             log(f"stopped stale pid {pid}")
@@ -93,11 +131,12 @@ def recover(paths, log=None) -> bool:
         _write_forward(previous)
         if log is not None:
             log(f"restored ip_forward={previous}")
-    try:
-        path.unlink()
-    except OSError:
-        pass
-    return True
+    if not survivors:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+    return not survivors
 
 
 def _stamp() -> str:
@@ -369,11 +408,13 @@ def _traffic_loop(sess: "Session") -> None:
             line = raw.rstrip("\r\n")
             if not line:
                 continue
-            sess.traffic_lines.append(line)
-            sess.traffic_count += 1
+            with sess.traffic_lock:
+                sess.traffic_lines.append(line)
+                sess.traffic_count += 1
+                count = sess.traffic_count
             if handle is not None:
                 handle.write(line + "\n")
-                if sess.traffic_count % 25 == 0:
+                if count % 25 == 0:
                     handle.flush()
     except Exception:
         pass
@@ -416,7 +457,8 @@ class Feed:
                     self._handle.flush()
 
     def snapshot(self) -> list[str]:
-        return list(self.lines)
+        with self._lock:
+            return list(self.lines)
 
     def clear(self) -> None:
         with self._lock:
@@ -512,6 +554,7 @@ class Session:
     traffic_thread: object = field(default=None, repr=False)
     traffic_lines: deque = field(default_factory=lambda: deque(maxlen=400),
                                  repr=False)
+    traffic_lock: object = field(default_factory=threading.Lock, repr=False)
     traffic_count: int = 0
     traffic_saved: str = ""
 
@@ -573,12 +616,16 @@ def traffic_copy() -> list[str]:
     sess = _SESSION
     if sess is None:
         return []
-    return list(sess.traffic_lines)
+    with sess.traffic_lock:
+        return list(sess.traffic_lines)
 
 
 def traffic_total() -> int:
     sess = _SESSION
-    return sess.traffic_count if sess else 0
+    if sess is None:
+        return 0
+    with sess.traffic_lock:
+        return sess.traffic_count
 
 
 def traffic_active() -> bool:
@@ -591,7 +638,8 @@ def traffic_active() -> bool:
 def traffic_clear() -> None:
     sess = _SESSION
     if sess is not None:
-        sess.traffic_lines.clear()
+        with sess.traffic_lock:
+            sess.traffic_lines.clear()
 
 
 def harvest_copy() -> list[str]:
@@ -722,6 +770,10 @@ def _stop_proc(proc, timeout: float = 2.0) -> None:
     except Exception:
         try:
             proc.kill()
+        except Exception:
+            pass
+        try:
+            proc.wait(timeout=1.0)
         except Exception:
             pass
 
@@ -931,6 +983,11 @@ def start(paths, iface: str, target: str, gw: str,
                                                     encoding="utf-8")
                     os.chmod(sess.dns_hosts, 0o600)
                 except OSError as exc:
+                    if sess.cred_handle is not None:
+                        try:
+                            sess.cred_handle.close()
+                        except Exception:
+                            pass
                     handle.close()
                     _write_forward(previous)
                     raise MitmError(f"cannot write {sess.dns_hosts}: {exc}") from exc
@@ -948,10 +1005,9 @@ def start(paths, iface: str, target: str, gw: str,
             f"# dns       {_dns_summary(sess) or 'off'}",
             "",
         ]
-        handle.write("\n".join(header) + "\n")
-        handle.flush()
-
         try:
+            handle.write("\n".join(header) + "\n")
+            handle.flush()
             for argv in arpspoof_argv(iface, target, gw):
                 handle.write("$ " + " ".join(argv) + "\n")
                 handle.flush()
@@ -1056,8 +1112,6 @@ def start(paths, iface: str, target: str, gw: str,
             handle.write("# dnsspoof exited during startup\n")
             handle.flush()
 
-        _SESSION = sess
-        atexit.register(stop)
         pids = [proc.pid for proc in sess.procs]
         pids += [proc.pid for proc in sess.harvest_procs]
         if sess.proto_proc is not None:
@@ -1069,6 +1123,7 @@ def start(paths, iface: str, target: str, gw: str,
         state = {
             "pid": os.getpid(),
             "pids": pids,
+            "proc_start": {str(pid): _proc_start(pid) for pid in pids},
             "iface": iface,
             "target": target,
             "gateway": gw,
@@ -1079,10 +1134,16 @@ def start(paths, iface: str, target: str, gw: str,
         }
         try:
             state_path = _state_path(paths)
-            state_path.write_text(json.dumps(state), encoding="utf-8")
-            os.chmod(state_path, 0o600)
-        except OSError:
-            pass
+            tmp = state_path.with_name(
+                f".{state_path.name}.{os.getpid()}.tmp")
+            tmp.write_text(json.dumps(state), encoding="utf-8")
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, state_path)
+        except OSError as exc:
+            _teardown(sess, "cannot persist session state")
+            raise MitmError(f"cannot persist MITM recovery state: {exc}") from exc
+        _SESSION = sess
+        atexit.register(stop)
         handle.write("# running\n")
         handle.flush()
         if chain:

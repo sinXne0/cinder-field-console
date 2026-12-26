@@ -18,6 +18,7 @@ import subprocess
 import sys
 import stat
 import tarfile
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -101,6 +102,14 @@ def check(base_url: str, timeout: float = 10.0, verify: bool = True,
     for field in ("version", "artifact", "sha256"):
         if field not in manifest or not manifest[field]:
             raise ValueError(f"update manifest missing field {field!r}")
+    wanted = str(channel or "stable").lower()
+    offered = manifest.get("channel")
+    if offered is None:
+        if verify:
+            raise ValueError("update manifest missing field 'channel'")
+    elif str(offered).lower() != wanted:
+        raise ValueError(
+            f"update manifest is for channel {offered!r}, not {wanted!r}")
     return manifest
 
 
@@ -141,7 +150,7 @@ def release_notes_lines(manifest: dict) -> list[str]:
         f"artifact   {manifest.get('artifact', '-')}",
         f"sha256     {str(manifest.get('sha256', '-'))[:32]}",
     ]
-    for key in ("published", "date", "released"):
+    for key in ("build_date", "published", "date", "released"):
         if manifest.get(key):
             lines.append(f"{key:<10} {manifest[key]}")
             break
@@ -205,12 +214,9 @@ def download_dir(paths) -> Path:
     for candidate in candidates:
         if _private_staging_dir(candidate):
             return candidate
-    fallback = Path(paths.cache) / "updates"
-    try:
-        fallback.mkdir(parents=True, exist_ok=True, mode=0o700)
-    except OSError:
-        pass
-    return fallback
+    parent = Path(paths.cache)
+    parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return Path(tempfile.mkdtemp(prefix="updates-", dir=str(parent)))
 
 
 def _human_bytes(value: int) -> str:
@@ -222,15 +228,20 @@ def _human_bytes(value: int) -> str:
     return f"{value} B"
 
 
+_DOWNLOAD_LOCK = threading.RLock()
+
+
 def clean_partials(dest_dir: Path) -> list[Path]:
     removed: list[Path] = []
     try:
-        for path in dest_dir.glob("*.part"):
-            try:
-                path.unlink()
-                removed.append(path)
-            except OSError:
-                pass
+        patterns = ("*.part", ".cinder-dl-*.tmp")
+        for pattern in patterns:
+            for path in dest_dir.glob(pattern):
+                try:
+                    path.unlink()
+                    removed.append(path)
+                except OSError:
+                    pass
     except OSError:
         pass
     return removed
@@ -247,10 +258,11 @@ def preflight_download(dest_dir: Path,
                        needed: int = MIN_DOWNLOAD_FREE) -> tuple[bool, str]:
     """Prepare the download directory and check free space."""
     try:
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        clean_partials(dest_dir)
-        prune_downloads(dest_dir, keep=1)
-        free = shutil.disk_usage(dest_dir).free
+        with _DOWNLOAD_LOCK:
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            clean_partials(dest_dir)
+            prune_downloads(dest_dir, keep=1)
+            free = shutil.disk_usage(dest_dir).free
     except OSError as exc:
         return False, f"cannot prepare {dest_dir}: {exc}"
     if free < needed:
@@ -261,8 +273,10 @@ def preflight_download(dest_dir: Path,
 
 def archive_expanded_bytes(tarball: Path) -> int:
     with tarfile.open(tarball, "r:*") as tar:
-        total = sum(member.size for member in tar.getmembers()
-                    if member.isfile())
+        members = tar.getmembers()
+        if len(members) > MAX_UPDATE_MEMBERS:
+            raise ValueError("update archive has too many members")
+        total = sum(member.size for member in members if member.isfile())
     if total > MAX_UPDATE_BYTES:
         raise ValueError("update archive expands beyond the size limit")
     return total
@@ -325,22 +339,33 @@ def health_marker_path(paths) -> Path:
     return Path(paths.data) / "update-health.json"
 
 
-def write_health_marker(paths, backup: Path, version: str) -> Path:
+def write_health_marker(paths, backup: Path, version: str,
+                        root: Path | str = "/opt/cinder") -> Path:
     target = health_marker_path(paths)
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "version": str(version),
         "backup": str(backup),
-        "root": "/opt/cinder",
+        "root": str(root),
         "at": time.time(),
     }
-    tmp = target.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, target)
+    fd, name = tempfile.mkstemp(prefix=".update-health-", suffix=".tmp",
+                                dir=str(target.parent))
+    tmp = Path(name)
     try:
-        os.chmod(target, 0o600)
-    except OSError:
-        pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, indent=2) + "\n")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, target)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return target
 
 
@@ -373,34 +398,38 @@ def confirm_health(paths) -> bool:
 def download(base_url: str, artifact: str, sha256: str, dest_dir: Path,
              timeout: float = 180.0) -> Path:
     """Download the artifact to ``dest_dir`` and verify its checksum."""
-    dest_dir.mkdir(parents=True, exist_ok=True)
     # Only allow a plain filename, never a path, in the manifest.
     name = Path(artifact).name
     if not name or name != artifact:
         raise ValueError(f"invalid artifact name {artifact!r}")
-    target = dest_dir / name
-    tmp = target.with_suffix(target.suffix + ".part")
-    url = base_url.rstrip("/") + "/" + artifact
-    written = 0
-    try:
-        with request.urlopen(url, timeout=timeout) as resp, open(tmp, "wb") as fh:
-            while True:
-                chunk = resp.read(65536)
-                if not chunk:
-                    break
-                written += len(chunk)
-                if written > MAX_ARTIFACT_BYTES:
-                    raise ValueError(
-                        f"artifact exceeds the {MAX_ARTIFACT_BYTES} byte "
-                        "download limit")
-                fh.write(chunk)
-        if not verify_sha256(tmp, sha256):
-            raise ValueError("checksum mismatch; downloaded file was rejected")
-        tmp.replace(target)
-    except Exception:
-        tmp.unlink(missing_ok=True)
-        raise
-    return target
+    with _DOWNLOAD_LOCK:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        target = dest_dir / name
+        fd, tmp_name = tempfile.mkstemp(prefix=".cinder-dl-", suffix=".tmp",
+                                        dir=str(dest_dir))
+        os.close(fd)
+        tmp = Path(tmp_name)
+        url = base_url.rstrip("/") + "/" + artifact
+        written = 0
+        try:
+            with request.urlopen(url, timeout=timeout) as resp, open(tmp, "wb") as fh:
+                while True:
+                    chunk = resp.read(65536)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > MAX_ARTIFACT_BYTES:
+                        raise ValueError(
+                            f"artifact exceeds the {MAX_ARTIFACT_BYTES} byte "
+                            "download limit")
+                    fh.write(chunk)
+            if not verify_sha256(tmp, sha256):
+                raise ValueError("checksum mismatch; downloaded file was rejected")
+            os.replace(tmp, target)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            raise
+        return target
 
 
 def _safe_members(tar: tarfile.TarFile, root: Path) -> None:
@@ -500,6 +529,10 @@ def _apply_locked(tarball: Path, root: Path) -> Path:
     staging = _unique(root.parent / f".{root.name}-update-{_stamp()}")
     backup = _unique(root.parent / f"{root.name}-backup-{_stamp()}")
     staging.mkdir(parents=True)
+    try:
+        os.chmod(staging, 0o755)
+    except OSError:
+        pass
     try:
         _extract(tarball, staging)
         if not (staging / "cinder" / "version.py").is_file():
@@ -643,8 +676,16 @@ def post_apply(root: Path) -> list[str]:
          Path("/etc/systemd/system/cinder.service")),
         (root / "packaging" / "cinder-boot.service",
          Path("/etc/systemd/system/cinder-boot.service")),
+        (root / "packaging" / "cinder-clean.service",
+         Path("/etc/systemd/system/cinder-clean.service")),
         (root / "packaging" / "cinder-setup.service",
          Path("/etc/systemd/system/cinder-setup.service")),
+        (root / "packaging" / "cinder-raspyjack-guard.service",
+         Path("/etc/systemd/system/cinder-raspyjack-guard.service")),
+        (root / "packaging" / "cinder-raspyjack-guard.path",
+         Path("/etc/systemd/system/cinder-raspyjack-guard.path")),
+        (root / "packaging" / "cinder-zerodesk-install.service",
+         Path("/etc/systemd/system/cinder-zerodesk-install.service")),
         (root / "packaging" / "kali-desktop.service",
          Path("/etc/systemd/system/kali-desktop.service")),
         (root / "packaging" / "journald" / "cinder.conf",
@@ -659,11 +700,29 @@ def post_apply(root: Path) -> list[str]:
             (root / "packaging" / "modules-load.d" / "cinder-rtw88.conf",
              Path("/etc/modules-load.d/cinder-rtw88.conf")),
         )
+    def _atomic_copy(source: Path, target: Path,
+                     mode: int | None = None) -> None:
+        fd, name = tempfile.mkstemp(prefix=f".{target.name}-",
+                                    suffix=".tmp", dir=str(target.parent))
+        os.close(fd)
+        tmp = Path(name)
+        try:
+            shutil.copy2(source, tmp)
+            if mode is not None:
+                os.chmod(tmp, mode)
+            os.replace(tmp, target)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
     for source, target in pairs:
         if not source.is_file() or not target.parent.is_dir():
             continue
         try:
-            shutil.copy2(source, target)
+            _atomic_copy(source, target)
             messages.append(f"refreshed {target}")
         except OSError as exc:
             messages.append(f"could not refresh {target}: {exc}")
@@ -671,8 +730,7 @@ def post_apply(root: Path) -> list[str]:
     sudoers_target = Path("/etc/sudoers.d/zz-cinder-kali-nopasswd")
     if sudoers.is_file() and sudoers_target.parent.is_dir():
         try:
-            shutil.copy2(sudoers, sudoers_target)
-            sudoers_target.chmod(0o440)
+            _atomic_copy(sudoers, sudoers_target, mode=0o440)
             legacy = Path("/etc/sudoers.d/kali-user")
             if legacy.is_file():
                 legacy.chmod(0o440)
@@ -685,9 +743,18 @@ def post_apply(root: Path) -> list[str]:
                            timeout=30)
         except (OSError, subprocess.SubprocessError):
             pass
-        if Path("/etc/systemd/system/cinder-setup.service").is_file():
+        for unit in ("cinder-setup.service", "cinder-clean.service",
+                     "cinder-raspyjack-guard.path",
+                     "cinder-zerodesk-install.service"):
+            if Path("/etc/systemd/system", unit).is_file():
+                try:
+                    subprocess.run(["systemctl", "enable", unit],
+                                   check=False, timeout=30)
+                except (OSError, subprocess.SubprocessError):
+                    pass
+        if Path("/etc/systemd/journald.conf.d/cinder.conf").is_file():
             try:
-                subprocess.run(["systemctl", "enable", "cinder-setup.service"],
+                subprocess.run(["systemctl", "restart", "systemd-journald"],
                                check=False, timeout=30)
             except (OSError, subprocess.SubprocessError):
                 pass
@@ -717,17 +784,28 @@ def _load_auto_state(paths) -> dict:
 
 def _save_auto_state(paths, state: dict) -> None:
     target = auto_apply_state_path(paths)
+    tmp = None
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_suffix(".tmp")
-        tmp.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, target)
+        fd, name = tempfile.mkstemp(prefix=".update-auto-", suffix=".tmp",
+                                    dir=str(target.parent))
+        tmp = Path(name)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(state, indent=2) + "\n")
         try:
-            os.chmod(target, 0o600)
+            os.chmod(tmp, 0o600)
         except OSError:
             pass
+        os.replace(tmp, target)
+        tmp = None
     except OSError:
         pass
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _online(host: str, timeout: float = 1.5) -> bool:
@@ -747,6 +825,9 @@ def _charging() -> bool:
         return False
 
 
+_AUTO_LOCK = threading.Lock()
+
+
 def auto_apply_if_ready(paths, settings, root: Path = Path("/opt/cinder"),
                         log=None, charger=None, online=None,
                         now: float | None = None,
@@ -758,6 +839,20 @@ def auto_apply_if_ready(paths, settings, root: Path = Path("/opt/cinder"),
     install is backed up and verified before the health marker is written;
     a failed verification restores the backup automatically.
     """
+    if not _AUTO_LOCK.acquire(blocking=False):
+        return "already running"
+    try:
+        return _auto_apply_if_ready(paths, settings, root=root, log=log,
+                                    charger=charger, online=online, now=now,
+                                    force=force)
+    finally:
+        _AUTO_LOCK.release()
+
+
+def _auto_apply_if_ready(paths, settings, root: Path = Path("/opt/cinder"),
+                         log=None, charger=None, online=None,
+                         now: float | None = None,
+                         force: bool = False) -> str:
     if not getattr(settings, "ota_apply_on_charge", False):
         return "disabled"
     stamp_now = time.time() if now is None else float(now)
@@ -813,7 +908,7 @@ def auto_apply_if_ready(paths, settings, root: Path = Path("/opt/cinder"),
                     log.event("update", "post-apply", detail=str(line)[:160])
                 except Exception:  # noqa: BLE001
                     pass
-        write_health_marker(paths, backup, manifest["version"])
+        write_health_marker(paths, backup, manifest["version"], root=root)
         state["result"] = f"applied {manifest['version']}"
         state["applied"] = str(manifest.get("version", ""))
         _save_auto_state(paths, state)

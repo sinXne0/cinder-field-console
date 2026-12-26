@@ -19,6 +19,7 @@ import datetime as dt
 import json
 import os
 import threading
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -227,14 +228,25 @@ def load_settings(paths) -> LoraSettings:
 
 def save_settings(paths, settings: LoraSettings) -> Path:
     target = settings_path(paths)
-    target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        target.write_text(json.dumps(settings.as_dict(), indent=2) + "\n",
-                          encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, name = tempfile.mkstemp(prefix=".lora-", suffix=".tmp",
+                                    dir=str(target.parent))
+        tmp = Path(name)
         try:
-            os.chmod(target, 0o600)
-        except OSError:
-            pass
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps(settings.as_dict(), indent=2) + "\n")
+            try:
+                os.chmod(tmp, 0o600)
+            except OSError:
+                pass
+            os.replace(tmp, target)
+        finally:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
     except OSError:
         pass
     return target
@@ -981,9 +993,15 @@ class LoraSession:
         return airtime
 
     def start_beacon(self, minutes: int | None = None) -> None:
+        if minutes is not None:
+            try:
+                chosen = max(1, min(120, int(minutes)))
+            except (TypeError, ValueError):
+                chosen = self.settings.beacon_minutes
+            self.settings.beacon_minutes = chosen
         if self._beacon_thread is not None and self._beacon_thread.is_alive():
-            return
-        interval = max(60, int((minutes or self.settings.beacon_minutes) * 60))
+            self.stop_beacon()
+        interval = max(60, int(self.settings.beacon_minutes * 60))
         self.settings.auto_beacon = True
         save_settings(self.paths, self.settings)
         beacon_stop = threading.Event()

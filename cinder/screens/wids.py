@@ -154,7 +154,23 @@ class WidsScreen(ListScreen):
         self.set_items(items, keep=True)
 
     def _analyze(self, quiet: bool = False) -> None:
-        rows = wids.sim_rows() if self.app.radio_sim else posture.cached_postures()
+        if self.app.radio_sim:
+            self._finish_analyze(wids.sim_rows(), quiet)
+            return
+
+        def work(job):
+            job.log("# analyzing cached Wi-Fi scan")
+            rows = posture.cached_postures()
+            job.log(f"+ {len(rows)} APs")
+            job.progress(1.0, "done")
+            return rows
+
+        self.start("WIDS analyze", work,
+                   on_done=lambda rows: self._finish_analyze(rows, quiet),
+                   timeout=30)
+
+    def _finish_analyze(self, rows, quiet: bool = False) -> None:
+        rows = list(rows or [])
         baseline = wids.load_baseline(self.app.paths)
         if self.app.radio_sim and not baseline:
             baseline = wids.sim_baseline()
@@ -173,7 +189,19 @@ class WidsScreen(ListScreen):
         self.app.invalidate()
 
     def _save_baseline(self) -> None:
-        rows = wids.sim_rows() if self.app.radio_sim else posture.cached_postures()
+        if self.app.radio_sim:
+            self._finish_baseline(wids.sim_rows())
+            return
+
+        def work(job):
+            job.log("# reading cached Wi-Fi scan for baseline")
+            return posture.cached_postures()
+
+        self.start("WIDS baseline", work, on_done=self._finish_baseline,
+                   timeout=30)
+
+    def _finish_baseline(self, rows) -> None:
+        rows = list(rows or [])
         if not rows:
             self.app.toast("no scan data; run Wi-Fi scan first")
             return
@@ -187,6 +215,7 @@ class WidsScreen(ListScreen):
         self.app.toast(f"baseline saved: {count} APs")
         self._refresh_baseline()
         self._build()
+        self.app.invalidate()
 
     def _toggle_monitor(self) -> None:
         monitor = self._monitor()
@@ -218,6 +247,10 @@ class WidsScreen(ListScreen):
             job.log("# starting passive WIDS monitor")
             monitor = wids.WidsMonitor(baseline=baseline)
             monitor.start()
+            if getattr(job, "cancel_event", None) is not None and job.cancel_event.is_set():
+                monitor.stop()
+                job.log("!cancelled")
+                return None
             job.log(f"+ monitor interface {monitor.iface}")
             job.progress(1.0, "running")
             return monitor
@@ -225,6 +258,10 @@ class WidsScreen(ListScreen):
         self.start("WIDS monitor", work, on_done=self._started, timeout=35)
 
     def _started(self, monitor) -> None:
+        if monitor is None:
+            self._build()
+            self.app.invalidate()
+            return
         self.app.wids_monitor = monitor
         self._last_revision = -1
         self.app.log.event("wids", "monitor_start", ok=True)
@@ -261,12 +298,17 @@ class WidsScreen(ListScreen):
         return changed
 
     def on_removed(self) -> None:
+        pending = self.job
         monitor = self._monitor()
         if monitor is not None:
             with contextlib.suppress(OSError, RuntimeError):
                 monitor.stop()
             self.app.wids_monitor = None
         super().on_removed()
+        if (pending is not None and pending.done and pending.result is not None
+                and pending.result is not self.app.wids_monitor):
+            with contextlib.suppress(OSError, RuntimeError):
+                pending.result.stop()
 
     def on_activate(self, item: MenuItem) -> None:
         if item.label in ("Start monitor WIDS", "Stop monitor WIDS"):

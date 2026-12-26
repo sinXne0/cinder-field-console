@@ -9,14 +9,32 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
-systemctl disable --now cinder-setup.service 2>/dev/null || true
-systemctl disable --now cinder.service 2>/dev/null || true
-rm -f /etc/systemd/system/cinder-setup.service
-rm -f /etc/systemd/system/cinder.service
-# The headless Kali desktop exists for ZeroDesk's Linux Desktop window.
-systemctl disable --now kali-desktop.service 2>/dev/null || true
-rm -f /etc/systemd/system/kali-desktop.service
+for unit in \
+    cinder.service cinder-setup.service cinder-boot.service \
+    cinder-clean.service cinder-raspyjack-guard.service \
+    cinder-raspyjack-guard.path cinder-zerodesk-install.service \
+    kali-desktop.service
+do
+    systemctl disable --now "$unit" 2>/dev/null || true
+    rm -f "/etc/systemd/system/$unit"
+done
+rm -f /etc/systemd/system/multi-user.target.wants/cinder.service \
+      /etc/systemd/system/multi-user.target.wants/cinder-setup.service \
+      /etc/systemd/system/multi-user.target.wants/cinder-boot.service \
+      /etc/systemd/system/multi-user.target.wants/cinder-clean.service \
+      /etc/systemd/system/multi-user.target.wants/cinder-zerodesk-install.service \
+      /etc/systemd/system/paths.target.wants/cinder-raspyjack-guard.path \
+      /etc/systemd/system/multi-user.target.wants/kali-desktop.service
+# Remove CINDER-installed system configuration and the passwordless sudo rule.
+rm -f /etc/sudoers.d/zz-cinder-kali-nopasswd \
+      /etc/NetworkManager/conf.d/99-cinder-wifi.conf \
+      /etc/modprobe.d/cinder-rtw88.conf \
+      /etc/modules-load.d/cinder-rtw88.conf \
+      /etc/systemd/journald.conf.d/cinder.conf \
+      /etc/cinder-image
 systemctl daemon-reload
+systemctl restart systemd-journald 2>/dev/null || true
+systemctl reload NetworkManager 2>/dev/null || true
 rm -rf /opt/cinder
 
 if [ "$PURGE" -eq 1 ]; then

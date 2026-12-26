@@ -143,22 +143,27 @@ class Target:
             raise StrikeError("target is empty")
         explicit = "://" in raw
         if not explicit:
-            port_hint = ""
-            if not raw.startswith("[") and ":" in raw:
-                port_hint = raw.rsplit(":", 1)[1]
-            if port_hint.isdigit() and int(port_hint) not in (443, 8443):
-                raw = "http://" + raw
-            else:
+            if raw.startswith("["):
                 raw = "https://" + raw
+            elif raw.count(":") > 1:
+                # Bare IPv6 literal (no scheme or port).
+                raw = "https://[" + raw + "]"
+            else:
+                port_hint = raw.rsplit(":", 1)[1] if ":" in raw else ""
+                if port_hint.isdigit() and int(port_hint) not in (443, 8443):
+                    raw = "http://" + raw
+                else:
+                    raw = "https://" + raw
         parts = urllib.parse.urlsplit(raw)
         host = parts.hostname or ""
         if not host:
             raise StrikeError("target needs a hostname or IP")
         scheme = "https" if parts.scheme == "https" else "http"
         try:
-            port = parts.port or (443 if scheme == "https" else 80)
+            parsed_port = parts.port
         except ValueError as exc:
             raise StrikeError(f"invalid port: {exc}") from exc
+        port = (443 if scheme == "https" else 80) if parsed_port is None else parsed_port
         if not 1 <= port <= 65535:
             raise StrikeError("port must be 1-65535")
         return cls(raw=raw, scheme=scheme, host=host, port=port,
@@ -406,7 +411,10 @@ class StrikeSession:
     def start(self, target: Target, paths: Paths) -> None:
         if self.running:
             raise StrikeError("a Strike workflow is already running")
-        self.target = target
+        self.target = Target(raw=target.raw, scheme=target.scheme,
+                             host=target.host, port=target.port,
+                             explicit_scheme=target.explicit_scheme)
+        target = self.target
         self.paths = paths
         self.status = "running"
         self.phase = "Recon"
@@ -573,12 +581,15 @@ class StrikeSession:
             response = _fetch(url)
         except StrikeError as exc:
             if not target.explicit_scheme and target.scheme == "https":
-                alt = f"http://{target.host_display}:{target.port}/"
+                alt_port = 80 if target.port == 443 else target.port
+                suffix = "" if alt_port == 80 else f":{alt_port}"
+                alt = f"http://{target.host_display}{suffix}/"
                 self._log(f"! HTTPS failed: {exc}", "amber")
                 self._log(f"$ retry {alt}", "amber")
                 try:
                     response = _fetch(alt)
                     target.scheme = "http"
+                    target.port = alt_port
                     target.raw = alt.rstrip("/")
                     url = alt
                 except StrikeError as second:

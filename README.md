@@ -30,14 +30,11 @@ updates run while Cinder is idle.
 
 ![CINDER dashboard with static ember background](docs/screenshots/34-home-static.png)
 
-> **Current release: 0.81.0** — the whole-device hardening and reliability
-> release. Fixes the dashboard POST helper, gates the web terminal behind
-> password-protected sessions, token-gates the BadUSB upload page, hardens
-> scanner/thread stop lifecycles, wardrive queue/ledger/retention, RF survey
-> restarts, GPS validation, spectrum bins, plug/LAN cleanup, scope checks,
-> payload entry containment, authenticated vault envelopes, staged backups,
-> OTA staging/re-verification and UI-thread job callbacks. See
-> [CHANGELOG.md](CHANGELOG.md).
+> **Current release: 0.82.0** — second whole-device audit hardening release.
+> Closes stale-screen/thread lifecycle leaks, scope and target-change races,
+> credential exposure in argv/files, OTA channel/rollback races, Hub
+> provenance/scope gaps, backup/health recovery paths, installer/uninstaller
+> leftovers and tooling crashes. See [CHANGELOG.md](CHANGELOG.md).
 
 ## What it is
 
@@ -358,7 +355,8 @@ The installer:
 
 1. copies the application to `/opt/cinder`;
 2. creates `/var/lib/cinder` and `/var/log/cinder`;
-3. installs `cinder.service` and `cinder-setup.service`;
+3. installs and enables CINDER's systemd units (`cinder`, first-boot
+   `cinder-setup`, boot splash, clean, RaspyJack guard and ZeroDesk helper);
 4. masks the desktop display manager, `czctl` (Kali Cyberdeck Edition) and
    `getty@tty1`;
 5. enables CINDER on tty1;
@@ -376,7 +374,10 @@ sudo reboot
 CINDER comes up fullscreen on tty1. If the device has no saved Wi-Fi, the
 first-boot setup service starts a temporary access point:
 
-1. On a phone or laptop, join **`Cinder-Setup`** (password **`cinder-setup`**).
+1. On a phone or laptop, join **`Cinder-Setup`**. The WPA2 password is
+   generated per setup-service start and printed by
+   `journalctl -u cinder-setup` (the device's **Wi-Fi** screen is the simpler
+   path when you have the console in hand).
 2. Open **`http://192.168.4.1`**.
 3. Enter the Wi-Fi SSID, password and device name.
 4. In the same wizard, set the timezone, an optional web UI password and SSH
@@ -386,9 +387,9 @@ first-boot setup service starts a temporary access point:
    available, then finish.
 
 The device joins that network, applies the preferences, restarts CINDER and the
-setup AP turns off. If Wi-Fi is already configured, the setup service exits
-immediately. You can also configure Wi-Fi from the **Wi-Fi** screen on the
-device.
+setup AP turns off. If Wi-Fi is already configured, the setup service applies
+secure defaults and marks the device provisioned without starting the AP. You
+can also configure Wi-Fi from the **Wi-Fi** screen on the device.
 
 ### 5. Check the install
 
@@ -601,9 +602,10 @@ such as `/dev/sdX1`. Writing to the wrong disk destroys its data.
 5. Connect Wi-Fi from **Wi-Fi → Connect to network**, then open
    **System → Updates** to apply the latest OTA (0.66.0 or newer).
 
-If you prefer the old first-boot setup portal, join the **`Cinder-Setup`**
-access point with password **`cinder-setup`** and open
-**<http://192.168.4.1>**. The in-device Wi-Fi screen is the simpler path.
+If you prefer the first-boot setup portal, join the **`Cinder-Setup`** access
+point (the per-start WPA2 password is printed by
+`journalctl -u cinder-setup`) and open **<http://192.168.4.1>**. The in-device
+Wi-Fi screen is the simpler path.
 
 This is an experimental community image. Verify the checksum and keep a
 known-good card as a backup.
@@ -653,7 +655,8 @@ https://sinXne0.github.io/cinder-field-console/version.json
 `tools/make-release.sh` alone writes the same files under `build/release/` if
 you prefer to host them somewhere else:
 
-- `version.json` — version, artifact name and SHA-256
+- `version.json` / `version-beta.json` — stable/beta manifest with version,
+  channel, artifact name and SHA-256 (each with a detached `.sig`)
 - `cinder-<version>-source.tar.gz` — the application source
 - `cinder-<version>-source.tar.gz.sha256` — checksum
 

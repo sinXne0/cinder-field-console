@@ -1,5 +1,86 @@
 # Changelog
 
+## 0.82.0 — 2026-12-25
+
+Second whole-device audit hardening release. Cinder remains offline-first,
+local-only and scope/confirmation-gated; secrets stay private, credentials are
+never placed in process argv, and diagnostics/backups/reports stay redacted.
+
+### Offensive/RF hardware and screens
+
+- **Evil Portal/MITM recovery and capture filtering**: credential/journal files
+  are private and atomic, portal state is persisted for crash recovery (called
+  from `panic-stop`), stale redirect/NAT/ip_forward/interface state is cleaned
+  on start/recover, verification is serialized, only real form submissions are
+  captured (query strings and empty records skipped), MITM state/process start
+  times are verified during recovery with TERM/KILL waits and rollback on setup
+  or state-write failure.
+- **Sub-GHz/NFC/IR/LoRa/Strike/NFC safety**: Sub-GHz listeners use fresh stop
+  events and a radio lock, gpiomon stderr is discarded and children are reaped,
+  replay/save stops the listener, malformed pack JSONL and `.sub` oversized
+  files are rejected; NFC live-card sync only applies to running sessions; IR
+  malformed captures and large imports are guarded; LoRa beacons keep the
+  chosen interval; Strike snapshots the target at start, rejects target edits
+  while running/paused, fixes bare IPv6/port 0 parsing and HTTPS→HTTP port 80
+  fallback; APNet only removes rules it added; PineAP releases leases on config
+  failure and reaps killed children; KTOX rolls back partial starts.
+- **Screens and lifecycle**: WIDS/Recon/RF Sensors/GATT cancel-safe startup
+  stops orphans on exit, GATT publishes sessions on the UI thread, Wi-Fi
+  manual connect and Wi-Fi Radar respect simulator isolation, ZeroDesk sim no
+  longer redraws continuously, Vault picker pops the right screen, Sub-GHz
+  packs retry works, payload/tracker screens refresh on enter, WIDS
+  analyze/baseline run off the UI thread, jobs show non-zero/false/cancelled
+  status as error/cancelled and refresh after the 2000-line log cap, slash/`/?`
+  shortcuts normalize, Loot/Nightrider/SimInput key fixes, system restart
+  confirmation is no longer doubled, pet mood previews use mood assets, and
+  normal shutdown runs radio cleanup.
+- **Input/privacy/system facts**: privacy SSID registry is lock-protected;
+  system addresses include IPv6; storage reports use per-row deadlines.
+
+### Security, storage, setup and release
+
+- **Credentials and secrets**: wardrive WiGLE/WDGWars keys are written
+  atomically in 0700 dirs and passed to curl via private `--config` files, not
+  argv; diagnostics redacts JSON-quoted secrets, full Basic/Digest
+  Authorization values and numeric sensitive keys; crash temp files are
+  unique; vault accepts legacy `Salted__` only when metadata marks the entry
+  legacy, closing prefix-strip HMAC bypass; backup import catches
+  corrupt/unsupported members and rolls back mid-swap failures.
+- **Hub/payloads**: Hub installs bind the entry and digest to the verified
+  catalog object, production key path ignores env overrides as root, Hub
+  provenance fails closed to no scopes if grants/metadata are removed, grants
+  are locked/atomic, imports use unique temp dirs, Hub commands cannot spoof
+  scope overrides or run inline shell code, and payload environments no longer
+  inherit host secrets with an added `RLIMIT_NPROC`.
+- **OTA and health**: OTA manifests must match the selected channel, download
+  fallback uses one deterministic private directory, health markers are only
+  cleared by the post-start watchdog after a sustained-health check, marker
+  identity is rechecked before rollback/clear, malformed markers are removed,
+  rollback runs restored `post-update.sh` and refreshes all units/journald.
+- **Install/uninstall/tools**: install and image builder install the same unit
+  set and sudoers drop-in; uninstall removes units, masks/wants links,
+  sudoers, NetworkManager/modprobe/journald configs; tune preserves first
+  backups and writes settings atomically; setup portal uses a per-start WPA2
+  password and per-session CSRF token, refuses symlinked `authorized_keys`,
+  applies secure defaults when already connected and cleans the AP on
+  SIGTERM/timeout; OTA publishing preserves the other channel and referenced
+  artifact, runs `check-release.py` and Hub signature verification, and
+  notification tools follow beta manifests; release notes show `build_date`;
+  Hub/pack/pet tooling validates malformed JSON and swaps pet assets
+  atomically; CYD servers/flash-sd/panic-stop/crash/updater/Pillow floor are
+  hardened.
+
+### Tests
+
+- Host suite: **988 passed, 1 skipped**; `tests/test_hardening.py` now covers
+  47 regressions (vault legacy gate, Sub-GHz malformed packs, APNet rule
+  preservation, KTOX rollback, Strike IPv6/port validation, OTA channel
+  mismatch, diagnostics JSON/Basic/numeric redaction, backup CRC rejection,
+  setup symlink refusal, Hub catalog binding/provenance, wardrive curl config
+  secrecy, queue malformed rows, Hub SDK scope/shell guards, health marker
+  validation, crash state corruption, pet mood previews and more).
+  `ruff --select F,E9` passes.
+
 ## 0.81.0 — 2026-12-25
 
 Whole-device hardening and reliability release from a full audit of the web,

@@ -6,6 +6,7 @@ import json
 import stat
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 from cinder.app import App
@@ -495,14 +496,20 @@ def test_key_validators(monkeypatch, tmp_path):
 
     def fake_run(argv, timeout=8.0, input_text=None):
         calls.append(argv)
+        config = ""
+        if "--config" in argv:
+            config = Path(argv[argv.index("--config") + 1]).read_text(
+                encoding="utf-8")
         if "profile/user" in " ".join(argv):
-            valid = any("real-name:real-token" in part for part in argv)
+            assert not any("real-token" in part for part in argv)
+            valid = "real-name:real-token" in config
             if valid:
                 return 0, ('{"user": {"displayName": "Tester"}}\n'
                            "__HTTP__200"), ""
             return 0, '{"message": "no"}\n__HTTP__401', ""
         if "wdgwars.pl/api/me" in " ".join(argv):
-            valid = any("a" * 64 in part for part in argv)
+            assert not any("a" * 64 in part for part in argv)
+            valid = ("a" * 64) in config
             if valid:
                 return 0, '{"user": {"username": "Operator"}}\n__HTTP__200', ""
             return 0, '{"ok": false, "error": "Invalid API key"}\n__HTTP__401', ""

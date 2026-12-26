@@ -55,8 +55,18 @@ class PayloadRunner:
             job.log(f"!entry not found: {entry}")
             return 2
         data = self.paths.data / "payload-data" / payload.id
-        data.mkdir(parents=True, exist_ok=True)
-        env = os.environ.copy()
+        data.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(data, 0o700)
+        except OSError:
+            pass
+        # Start from a minimal environment so service secrets and unrelated
+        # host variables never leak into payloads.
+        env = {
+            "LANG": os.environ.get("LANG", "C.UTF-8"),
+            "LC_ALL": os.environ.get("LC_ALL", ""),
+            "TERM": os.environ.get("TERM", "dumb"),
+        }
         managed = payload.managed_scopes
         env.update({
             "CINDER_PAYLOAD_ID": payload.id,
@@ -187,6 +197,7 @@ class PayloadRunner:
             "--cpu=300",
             f"--fsize={64 * 1024 * 1024}",
             "--nofile=128",
+            "--nproc=64",
         ]
 
     def _limits(self) -> None:
@@ -199,6 +210,7 @@ class PayloadRunner:
             resource.setrlimit(resource.RLIMIT_CPU, (300, 300))
             resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024, 64 * 1024 * 1024))
             resource.setrlimit(resource.RLIMIT_NOFILE, (128, 128))
+            resource.setrlimit(resource.RLIMIT_NPROC, (64, 64))
         except (ValueError, OSError):
             pass
 

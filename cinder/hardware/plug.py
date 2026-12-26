@@ -13,6 +13,9 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
+import json
+import re
+import tempfile
 import os
 import subprocess
 import threading
@@ -33,6 +36,48 @@ PORT = 80
 MODES = {"ecm": "ECM (Linux/macOS)", "rndis": "RNDIS (Windows)"}
 STATE_LOCK = threading.Lock()
 SESSION: dict[str, object] = {}
+_IFACE_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,32}$")
+
+
+def _state_file(paths: Paths | None) -> Path:
+    root = (paths.data if paths is not None else Path("/var/lib/cinder")) / "plug"
+    return root / "state.json"
+
+
+def _save_state(paths: Paths) -> None:
+    target = _state_file(paths)
+    tmp = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, tmp = tempfile.mkstemp(
+            prefix=".state-", suffix=".tmp", dir=str(target.parent))
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({
+                "iface": str(SESSION.get("iface") or ""),
+                "wan": str(SESSION.get("wan") or ""),
+                "ip_forward": str(SESSION.get("ip_forward") or ""),
+            }) + "\n")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, target)
+        tmp = None
+    except OSError:
+        pass
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def _clear_state(paths: Paths | None) -> None:
+    try:
+        _state_file(paths).unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _run(argv: list[str], timeout: float = 10) -> tuple[int, str]:
@@ -389,6 +434,11 @@ def _start_capture(paths: Paths, iface: str) -> subprocess.Popen | None:
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     pcap = root / f"plug-{stamp}.pcap"
     try:
+        Path(pcap).touch(mode=0o600, exist_ok=True)
+        os.chmod(pcap, 0o600)
+    except OSError:
+        pass
+    try:
         proc = subprocess.Popen(
             ["tcpdump", "-i", iface, "-n", "-s", "0", "-U", "-w", str(pcap)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -471,9 +521,14 @@ def start(paths: Paths, mode: str = "ecm", portal: bool = False,
                     f"proxy={proxy} hid={hid}")
         if hid and job:
             job.log("# composite USB Ethernet + HID keyboard")
-        iface = _setup_gadget(mode, hid=hid)
+        try:
+            iface = _setup_gadget(mode, hid=hid)
+        except Exception:
+            SESSION.clear()
+            raise
         SESSION["iface"] = iface
         SESSION["hid"] = hid
+        _save_state(paths)
         if job:
             job.log(f"+ USB Ethernet {iface}")
         rc, text = _run(["ip", "addr", "replace", f"{ADDR}/{PREFIX}", "dev", iface])
@@ -519,6 +574,7 @@ def start(paths: Paths, mode: str = "ecm", portal: bool = False,
         if nat:
             detail = _enable_nat(iface)
             SESSION["nat_detail"] = detail
+            _save_state(paths)
             if job:
                 job.log(("+ " if "NAT via" in detail else "!") + detail)
         if hid and script is not None:
@@ -569,6 +625,8 @@ def _stop_locked(job=None) -> None:
     if iface:
         _run(["ip", "addr", "del", f"{ADDR}/{PREFIX}", "dev", iface], timeout=5)
     _teardown_gadget()
+    paths_arg = SESSION.get("paths")
+    _clear_state(paths_arg if isinstance(paths_arg, Paths) else None)
     SESSION.clear()
     if job:
         job.log("+ Cinder Plug stopped")
@@ -637,25 +695,56 @@ def stop_from_panic(paths: Paths | None = None) -> None:
         pass
 
 
+def _pid_matches(pid: int, token: str) -> bool:
+    if pid <= 1 or pid == os.getpid():
+        return False
+    try:
+        cmd = Path(f"/proc/{pid}/cmdline").read_bytes().replace(
+            b"\0", b" ").decode("utf-8", "replace").lower()
+    except OSError:
+        return False
+    return token in cmd
+
+
 def recover(paths: Paths | None = None) -> None:
     """Best-effort cleanup after a crash, without the in-process handles."""
     root = (paths.data if paths is not None else Path("/var/lib/cinder")) / "plug"
-    for name in ("dnsmasq.pid", "proxy.pid"):
+    state_file = _state_file(paths)
+    saved: dict = {}
+    try:
+        raw = json.loads(state_file.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            saved = raw
+    except (OSError, ValueError):
+        saved = {}
+    for name, token in (("dnsmasq.pid", "dnsmasq"), ("proxy.pid", "mitmdump")):
         pid_file = root / name
         try:
             pid = int(pid_file.read_text(encoding="ascii").strip())
-            os.kill(pid, 15)
+            if _pid_matches(pid, token) and (
+                    token != "dnsmasq" or "plug" in Path(
+                        f"/proc/{pid}/cmdline").read_bytes().decode(
+                            "utf-8", "replace")):
+                os.kill(pid, 15)
+            pid_file.unlink(missing_ok=True)
         except (OSError, ValueError):
             pass
     _run(["pkill", "-f", "mitmdump .*loot/plug/proxy-"], timeout=4)
     _run(["pkill", "-f", "tcpdump -i usb"], timeout=4)
     ifaces = _net_ifaces()
+    saved_iface = str(saved.get("iface") or "")
+    if _IFACE_RE.match(saved_iface) and saved_iface not in ifaces:
+        ifaces = [saved_iface] + ifaces
     for iface in ifaces:
-        _run(["ip", "addr", "del", f"{ADDR}/{PREFIX}", "dev", iface], timeout=4)
+        if _IFACE_RE.match(iface):
+            _run(["ip", "addr", "del", f"{ADDR}/{PREFIX}", "dev", iface], timeout=4)
     _teardown_gadget()
-    wan = _default_route_iface()
-    if wan:
+    saved_wan = str(saved.get("wan") or "")
+    wan = saved_wan if _IFACE_RE.match(saved_wan) else _default_route_iface()
+    if wan and _IFACE_RE.match(wan):
         for iface in ifaces or ["usb0"]:
+            if not _IFACE_RE.match(iface):
+                continue
             _run(["iptables", "-D", "FORWARD", "-i", iface, "-o", wan,
                   "-j", "ACCEPT"], timeout=4)
             _run(["iptables", "-D", "FORWARD", "-i", wan, "-o", iface,
@@ -663,3 +752,10 @@ def recover(paths: Paths | None = None) -> None:
                  timeout=4)
         _run(["iptables", "-t", "nat", "-D", "POSTROUTING", "-o", wan,
               "-j", "MASQUERADE"], timeout=4)
+    previous = str(saved.get("ip_forward") or "")
+    if previous in ("0", "1"):
+        _run(["sysctl", "-w", f"net.ipv4.ip_forward={previous}"], timeout=5)
+    try:
+        state_file.unlink(missing_ok=True)
+    except OSError:
+        pass

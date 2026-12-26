@@ -269,7 +269,8 @@ class WifiFinderTargetsScreen(ListScreen):
         self.refresh()
 
     def refresh(self) -> None:
-        rows = wifi.cached_networks()
+        rows = (wifi.sim_networks() if self.app.radio_sim
+                else wifi.cached_networks())
         items = []
         seen = set()
         for row in rows:
@@ -294,6 +295,10 @@ class WifiFinderTargetsScreen(ListScreen):
         return super().on_key(event)
 
     def _scan(self) -> None:
+        if self.app.radio_sim:
+            self.app.toast("virtual device: using simulator networks")
+            self.refresh()
+            return
         def work(job):
             session = getattr(self.app, "wifi_finder", None)
             iface = getattr(session, "iface", "") if session is not None else ""

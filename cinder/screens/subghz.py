@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import dataclasses
 import itertools
-import json
 from .. import theme
 from ..hardware import subghz, subghz_packs
 from ..ui.canvas import Canvas
@@ -247,6 +246,14 @@ class SubGhzListenScreen(Screen):
             self.app.toast(str(exc))
             return
         self.app.toast(f"saved {path.name}")
+        stop = getattr(self.session, "stop", None)
+        if callable(stop):
+            try:
+                stop()
+            except Exception:
+                pass
+        self._started = False
+        self._last_revision = None
         self.app.push(SubGhzCapturesScreen(self.app))
 
     # -- drawing ---------------------------------------------------------
@@ -572,16 +579,9 @@ class SubGhzCapturesScreen(ListScreen):
         store = self._store()
         items: list[MenuItem] = []
         total = len(store.list())
-        pack_rows = []
-        if store.packs_dir.is_dir():
-            for path in sorted(store.packs_dir.glob("*.jsonl")):
-                try:
-                    header = json.loads(path.read_text(
-                        encoding="utf-8").splitlines()[0])
-                except Exception:
-                    continue
-                total += int(header.get("count", 0))
-                pack_rows.append((path, header))
+        bundles = store.pack_bundles()
+        pack_rows = [(row["path"], row) for row in bundles]
+        total += sum(row["count"] for row in bundles)
         items.append(MenuItem(
             "Search all signals", f"{total} available · filter",
             status="available", icon="help", data={"search": True}))
@@ -1143,6 +1143,13 @@ class SubGhzPacksScreen(ListScreen):
             self.subtitle = "Set your pack catalog URL to start."
         else:
             self.subtitle = f"{len(self.packs)} packs · SHA-256 verified"
+
+    def refresh(self) -> None:
+        if subghz_packs.catalog_url(self.app.settings):
+            self._load()
+        else:
+            self._build()
+            self.app.invalidate()
 
     def _load(self) -> None:
         if self.loading:

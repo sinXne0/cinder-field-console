@@ -6,6 +6,8 @@ import json
 import os
 import re
 import shutil
+import tempfile
+import threading
 import time
 import zipfile
 from dataclasses import dataclass
@@ -77,6 +79,19 @@ def validate_manifest(manifest: dict, directory: Path | None = None) -> list[str
                 problems.append("unknown scope: " + ", ".join(unknown))
     if not isinstance(manifest.get("version", ""), str):
         problems.append("version must be a string")
+    if "timeout" in manifest:
+        timeout = manifest.get("timeout")
+        if (not isinstance(timeout, int) or isinstance(timeout, bool)
+                or timeout < 1 or timeout > 600):
+            problems.append("timeout must be an integer from 1 to 600")
+    requires = manifest.get("requires")
+    if requires is not None and (
+            not isinstance(requires, list)
+            or any(not isinstance(value, str) for value in requires)):
+        problems.append("requires must be a list of strings")
+    args = manifest.get("args")
+    if args is not None and not isinstance(args, list):
+        problems.append("args must be a list")
     entry_name = manifest.get("entry", "main.py")
     if (not isinstance(entry_name, str) or not entry_name.strip()
             or "\\" in entry_name or Path(entry_name).is_absolute()):
@@ -106,6 +121,7 @@ class Payload:
     manifest_error: str = ""
     hub_meta: dict | None = None
     grant: list[str] | None = None
+    hub_provenance: bool = False
 
     @property
     def id(self) -> str:
@@ -167,12 +183,16 @@ class Payload:
         value = meta.get("scopes")
         if isinstance(value, list):
             return [str(v) for v in value]
+        if self.hub_provenance or self.manifest.get("hub") is True:
+            # Hub provenance with missing metadata fails closed to no scopes.
+            return []
         value = self.manifest.get("scopes")
         return [str(v) for v in value] if isinstance(value, list) else []
 
     @property
     def hub(self) -> bool:
         return (self.grant is not None or bool(self.hub_meta)
+                or self.hub_provenance
                 or self.manifest.get("hub") is True)
 
     @property
@@ -193,12 +213,83 @@ def _grants_path(paths: Paths) -> Path:
     return Path(paths.data) / "hub-grants.json"
 
 
+_GRANTS_LOCK = threading.RLock()
+
+
+def _provenance_path(paths: Paths) -> Path:
+    return Path(paths.payloads_user) / ".hub-provenance.json"
+
+
+def load_provenance(paths: Paths) -> set[str]:
+    try:
+        raw = json.loads(_provenance_path(paths).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    rows = raw.get("ids") if isinstance(raw, dict) else raw
+    if not isinstance(rows, list):
+        return set()
+    return {str(value) for value in rows if isinstance(value, str)}
+
+
+def _save_provenance(paths: Paths, ids: set[str]) -> None:
+    target = _provenance_path(paths)
+    tmp = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, name = tempfile.mkstemp(prefix=".hub-prov-", suffix=".tmp",
+                                    dir=str(target.parent))
+        tmp = Path(name)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"ids": sorted(ids)}, indent=2) + "\n")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, target)
+        tmp = None
+    except OSError:
+        pass
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _write_grants(path: Paths, raw: dict) -> None:
+    target = _grants_path(path)
+    tmp = None
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, name = tempfile.mkstemp(prefix=".hub-grants-", suffix=".tmp",
+                                    dir=str(target.parent))
+        tmp = Path(name)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(raw, indent=2) + "\n")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, target)
+        tmp = None
+    except OSError:
+        raise
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 def load_grants(paths: Paths) -> dict[str, list[str]]:
     """Load root-owned Hub scope grants (outside the payload directory)."""
-    try:
-        raw = json.loads(_grants_path(paths).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    with _GRANTS_LOCK:
+        try:
+            raw = json.loads(_grants_path(paths).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
     if not isinstance(raw, dict):
         return {}
     result = {}
@@ -210,42 +301,35 @@ def load_grants(paths: Paths) -> dict[str, list[str]]:
 
 def record_grant(paths: Paths, payload_id: str, scopes,
                  version: str = "", catalog_sha256: str = "") -> None:
-    path = _grants_path(paths)
-    raw = load_grants(paths)
-    raw[str(payload_id)] = {
-        "scopes": [str(scope) for scope in (scopes or [])],
-        "version": str(version),
-        "catalog_sha256": str(catalog_sha256),
-        "updated": int(time.time()),
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
-    try:
-        os.chmod(tmp, 0o600)
-    except OSError:
-        pass
-    tmp.replace(path)
+    with _GRANTS_LOCK:
+        raw = load_grants(paths)
+        raw[str(payload_id)] = {
+            "scopes": [str(scope) for scope in (scopes or [])],
+            "version": str(version),
+            "catalog_sha256": str(catalog_sha256),
+            "updated": int(time.time()),
+        }
+        _write_grants(paths, raw)
+        ids = load_provenance(paths)
+        ids.add(str(payload_id))
+        _save_provenance(paths, ids)
 
 
 def revoke_grant(paths: Paths, payload_id: str) -> bool:
     """Remove a Hub scope grant when its payload is uninstalled."""
-    path = _grants_path(paths)
-    raw = load_grants(paths)
-    if str(payload_id) not in raw:
-        return False
-    raw.pop(str(payload_id), None)
-    try:
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+    with _GRANTS_LOCK:
+        raw = load_grants(paths)
+        if str(payload_id) not in raw:
+            return False
+        raw.pop(str(payload_id), None)
         try:
-            os.chmod(tmp, 0o600)
+            _write_grants(paths, raw)
         except OSError:
-            pass
-        tmp.replace(path)
-    except OSError:
-        return False
-    return True
+            return False
+        ids = load_provenance(paths)
+        ids.discard(str(payload_id))
+        _save_provenance(paths, ids)
+        return True
 
 
 class PayloadStore:
@@ -256,6 +340,8 @@ class PayloadStore:
 
     def scan(self) -> list[Payload]:
         rows: dict[str, Payload] = {}
+        provenance = load_provenance(self.paths)
+        self._provenance = provenance
         for root, builtin in ((self.paths.payloads_builtin, True),
                               (self.paths.payloads_user, False)):
             if not root.exists():
@@ -296,9 +382,12 @@ class PayloadStore:
             source = source_path.read_text(encoding="utf-8")
         except OSError:
             error = f"entry file missing: {source_path.name}"
-        grant = self.grants.get(str(manifest.get("id", directory.name)))
+        pid = str(manifest.get("id", directory.name))
+        grant = self.grants.get(pid)
+        provenance = bool(pid in getattr(self, "_provenance", set())
+                          or directory.name in getattr(self, "_provenance", set()))
         return Payload(directory, manifest, source, error, builtin,
-                       "; ".join(problems), hub_meta, grant)
+                       "; ".join(problems), hub_meta, grant, provenance)
 
     def validate(self, directory: Path) -> list[str]:
         try:
@@ -406,7 +495,8 @@ class PayloadStore:
         return True, f"imported {slug}"
 
     def _import_zip(self, src: Path) -> tuple[bool, str]:
-        temp = self.paths.payloads_user / f".import-{os.getpid()}-{int(time.time())}"
+        temp = Path(tempfile.mkdtemp(prefix=".import-",
+                                     dir=str(self.paths.payloads_user)))
         try:
             with zipfile.ZipFile(src) as zf:
                 names = zf.namelist()
@@ -428,7 +518,6 @@ class PayloadStore:
                 dest = self.paths.payloads_user / slug
                 if dest.exists():
                     return False, f"{slug} already exists"
-                temp.mkdir(parents=True)
                 total = 0
                 for name in names:
                     if not name.startswith(root) or name.endswith("/"):

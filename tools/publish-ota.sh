@@ -18,15 +18,23 @@ cd "$ROOT"
 VERSION=$(sed -n 's/^__version__ = "\(.*\)"/\1/p' cinder/version.py)
 [ -n "$VERSION" ] || { echo "publish-ota: no version in cinder/version.py" >&2; exit 1; }
 
+if ! python3 "$ROOT/tools/check-release.py" --quiet; then
+    echo "publish-ota: release metadata checks failed" >&2
+    exit 1
+fi
 if ! python3 "$ROOT/tools/hub_catalog.py" --stale; then
     echo "publish-ota: rebuild and sign hub/catalog.json first" >&2
+    exit 1
+fi
+if ! python3 "$ROOT/tools/hub_catalog.py" --verify-only; then
+    echo "publish-ota: hub/catalog.json signature check failed" >&2
     exit 1
 fi
 
 CHANNEL=${CINDER_RELEASE_CHANNEL:-stable}
 case "$CHANNEL" in
-    beta) MANIFEST="version-beta.json" ;;
-    stable) MANIFEST="version.json" ;;
+    beta) MANIFEST="version-beta.json"; OTHER_MANIFEST="version.json" ;;
+    stable) MANIFEST="version.json"; OTHER_MANIFEST="version-beta.json" ;;
     *) echo "publish-ota: channel must be stable or beta" >&2; exit 1 ;;
 esac
 CINDER_RELEASE_CHANNEL="$CHANNEL" "$ROOT/tools/make-release.sh"
@@ -47,7 +55,33 @@ else
     git -C "$TMP" rm -rf . >/dev/null 2>&1 || true
 fi
 
-find "$TMP" -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+# Publish only this channel's manifest and prune obsolete source archives.
+# The other channel's manifest, signature and referenced artifact stay live.
+rm -f "$TMP/$MANIFEST" "$TMP/$MANIFEST.sig"
+OTHER_ARTIFACT=""
+if [ -f "$TMP/$OTHER_MANIFEST" ]; then
+    OTHER_ARTIFACT=$(python3 - "$TMP/$OTHER_MANIFEST" <<'PY'
+import json
+import sys
+from pathlib import Path
+try:
+    data = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    data = {}
+print(str(data.get("artifact") or "") if isinstance(data, dict) else "")
+PY
+)
+fi
+for old in "$TMP"/cinder-*-source.tar.gz "$TMP"/cinder-*-source.tar.gz.sha256; do
+    [ -e "$old" ] || continue
+    base=$(basename "$old")
+    if [ -n "$OTHER_ARTIFACT" ] && {
+        [ "$base" = "$OTHER_ARTIFACT" ] || [ "$base" = "$OTHER_ARTIFACT.sha256" ];
+    }; then
+        continue
+    fi
+    rm -f "$old"
+done
 
 cp "$OUT/$MANIFEST" "$TMP/$MANIFEST"
 cp "$OUT/$MANIFEST.sig" "$TMP/$MANIFEST.sig"
@@ -66,8 +100,11 @@ cat >"$TMP/README.md" <<EOF
 
 This branch is the release feed for CINDER.
 
-- \`$MANIFEST\` — $CHANNEL version, artifact name and SHA-256
-- \`$MANIFEST.sig\` — detached signature made by the CINDER Hub key
+- \`version.json\` — stable channel manifest and artifact SHA-256
+- \`version.json.sig\` — detached signature for the stable manifest
+- \`version-beta.json\` — beta channel manifest and artifact SHA-256
+- \`version-beta.json.sig\` — detached signature for the beta manifest
+- current \`$MANIFEST\` — just published: $CHANNEL version $VERSION
 - \`$TARBALL\` — source archive for CINDER $VERSION
 - \`$TARBALL.sha256\` — checksum
 

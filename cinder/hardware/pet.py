@@ -824,6 +824,9 @@ class PetService:
                 now, self._anim_started, self.assets.frame_ms(name),
                 4, self._anim_loop)
             image = self.assets.action(name, index, size)
+            if image is None and name in (
+                    self.assets.manifest.get("moods") or []):
+                image = self.assets.mood(name, index, size)
             if image is not None:
                 return image
         mood = self.pet.mood or "idle"

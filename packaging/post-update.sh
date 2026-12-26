@@ -15,10 +15,29 @@ if [ "$(id -u)" -ne 0 ]; then
     exit 1
 fi
 
+atomic_install() {
+    src=$1
+    dst=$2
+    mode=${3:-0644}
+    dir=$(dirname "$dst")
+    install -d -m 0755 "$dir"
+    tmp=$(mktemp "$dir/.cinder-install.XXXXXX") || return 1
+    if install -m "$mode" "$src" "$tmp"; then
+        mv -f "$tmp" "$dst"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
 for pair in \
     "packaging/cinder.service:/etc/systemd/system/cinder.service" \
     "packaging/cinder-boot.service:/etc/systemd/system/cinder-boot.service" \
+    "packaging/cinder-clean.service:/etc/systemd/system/cinder-clean.service" \
     "packaging/cinder-setup.service:/etc/systemd/system/cinder-setup.service" \
+    "packaging/cinder-raspyjack-guard.service:/etc/systemd/system/cinder-raspyjack-guard.service" \
+    "packaging/cinder-raspyjack-guard.path:/etc/systemd/system/cinder-raspyjack-guard.path" \
+    "packaging/cinder-zerodesk-install.service:/etc/systemd/system/cinder-zerodesk-install.service" \
     "packaging/kali-desktop.service:/etc/systemd/system/kali-desktop.service" \
     "packaging/journald/cinder.conf:/etc/systemd/journald.conf.d/cinder.conf" \
     "packaging/networkmanager/99-cinder-wifi.conf:/etc/NetworkManager/conf.d/99-cinder-wifi.conf"
@@ -26,8 +45,7 @@ do
     src=${pair%%:*}
     dst=${pair#*:}
     if [ -f "$ROOT/$src" ]; then
-        install -d -m 0755 "$(dirname "$dst")"
-        install -m 0644 "$ROOT/$src" "$dst"
+        atomic_install "$ROOT/$src" "$dst" 0644
         echo "    refreshed $dst"
     fi
 done
@@ -42,8 +60,7 @@ if command -v modinfo >/dev/null 2>&1 && modinfo 88XXau >/dev/null 2>&1; then
         src=${pair%%:*}
         dst=${pair#*:}
         if [ -f "$ROOT/$src" ]; then
-            install -d -m 0755 "$(dirname "$dst")"
-            install -m 0644 "$ROOT/$src" "$dst"
+            atomic_install "$ROOT/$src" "$dst" 0644
             echo "    refreshed $dst"
         fi
     done
@@ -51,9 +68,8 @@ fi
 
 # The stock App Store validates sudo with `sudo -v`; keep it passwordless.
 if [ -f "$ROOT/packaging/sudoers/cinder-kali-nopasswd" ]; then
-    install -d -m 0755 /etc/sudoers.d
-    install -m 0440 "$ROOT/packaging/sudoers/cinder-kali-nopasswd" \
-        /etc/sudoers.d/zz-cinder-kali-nopasswd
+    atomic_install "$ROOT/packaging/sudoers/cinder-kali-nopasswd" \
+        /etc/sudoers.d/zz-cinder-kali-nopasswd 0440
     if [ -f /etc/sudoers.d/kali-user ]; then
         chmod 0440 /etc/sudoers.d/kali-user 2>/dev/null || true
     fi
@@ -68,6 +84,15 @@ if [ -x "$ROOT/packaging/kali-desktop.sh" ]; then
 fi
 
 systemctl daemon-reload
-systemctl enable cinder-setup.service 2>/dev/null || true
+for unit in cinder-setup.service cinder-clean.service \
+    cinder-raspyjack-guard.path cinder-zerodesk-install.service
+do
+    if [ -f "/etc/systemd/system/$unit" ]; then
+        systemctl enable "$unit" 2>/dev/null || true
+    fi
+done
+if [ -f /etc/systemd/journald.conf.d/cinder.conf ]; then
+    systemctl restart systemd-journald 2>/dev/null || true
+fi
 systemctl reload NetworkManager 2>/dev/null || true
 echo "==> post-update complete"

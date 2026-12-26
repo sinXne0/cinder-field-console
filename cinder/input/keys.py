@@ -206,6 +206,18 @@ def char_for(name: str, shift: bool) -> str:
     return BASE_CHAR.get(name, "")
 
 
+def normalize_symbol_event(event: KeyEvent) -> KeyEvent:
+    """Map slash key names and Sym-layer /? to logical shortcut keys."""
+    key = str(getattr(event, "key", "") or "")
+    if key == "slash":
+        logical = event.ch if event.ch in ("/", "?") else (
+            "?" if event.shift else "/")
+        return replace(event, key=logical, ch=event.ch or logical)
+    if key in ("sym:/", "sym:?"):
+        return replace(event, key=key[4:])
+    return event
+
+
 def arrow_alias(event: KeyEvent, allowed=None) -> KeyEvent:
     """Return the event with an unmodified Z/X/C/F letter mapped to an arrow."""
     if event.ctrl or event.alt or event.shift:

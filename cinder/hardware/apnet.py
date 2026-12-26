@@ -17,12 +17,13 @@ class NatState:
     rules: list[list[str]] = field(default_factory=list)
 
 
-def _ensure_rule(argv: list[str], timeout: float = 8) -> bool:
+def _ensure_rule(argv: list[str], timeout: float = 8) -> tuple[bool, bool]:
+    """Return (ok, newly_added); pre-existing rules are not ours to delete."""
     rc, _, _ = run(["iptables", "-C"] + argv, timeout=timeout)
     if rc == 0:
-        return True
+        return True, False
     rc, _, _ = run(["iptables", "-A"] + argv, timeout=timeout)
-    return rc == 0
+    return rc == 0, rc == 0
 
 
 def enable_nat(upstream: str, ap_iface: str, job) -> NatState:
@@ -49,8 +50,10 @@ def enable_nat(upstream: str, ap_iface: str, job) -> NatState:
          "--ctstate", "RELATED,ESTABLISHED", "-j", "ACCEPT"],
     ]
     for rule in rules:
-        if _ensure_rule(rule):
-            state.rules.append(rule)
+        ok, added = _ensure_rule(rule)
+        if ok:
+            if added:
+                state.rules.append(rule)
         else:
             job.log(f"!iptables failed: {' '.join(rule)}")
     state.enabled = True

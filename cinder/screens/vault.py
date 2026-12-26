@@ -142,6 +142,8 @@ class VaultLootPicker(ListScreen):
             job.progress(1.0, "done" if target else "failed")
             return target, message
 
+        holder = {}
+
         def done(job):
             if job.error:
                 self.app.toast("lock failed: " + job.error[:46])
@@ -151,8 +153,13 @@ class VaultLootPicker(ListScreen):
                                else (result, ""))
             self.app.toast(str(message)[:64])
             if target is not None:
-                self.app.pop()
+                output = holder.get("screen")
+                if output is not None and self.app.screen is output:
+                    self.app.pop()
+                if self.app.screen is self:
+                    self.app.pop()
                 self.parent.refresh()
 
-        run_job_output(self.app, "Lock loot file", work, self.breadcrumb,
-                       timeout=120, on_done=done)
+        holder["screen"] = run_job_output(
+            self.app, "Lock loot file", work, self.breadcrumb,
+            timeout=120, on_done=done)

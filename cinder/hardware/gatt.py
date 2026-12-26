@@ -13,6 +13,7 @@ import datetime as dt
 import json
 import os
 import struct
+import tempfile
 import sys
 import threading
 import time
@@ -368,8 +369,14 @@ def profile_dir(paths) -> Path:
 
 def profiles(paths) -> list[Path]:
     root = profile_dir(paths)
-    return sorted(root.glob("gatt-*.json"), key=lambda path: path.stat().st_mtime,
-                  reverse=True)
+    rows = []
+    for path in root.glob("gatt-*.json"):
+        try:
+            rows.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    rows.sort(key=lambda row: row[0], reverse=True)
+    return [row[1] for row in rows]
 
 
 def save_profile(paths, address: str, name: str, services: list[GattService],
@@ -378,6 +385,10 @@ def save_profile(paths, address: str, name: str, services: list[GattService],
     safe = address.replace(":", "").replace("/", "")[:24] or "device"
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
     path = root / f"gatt-{safe}-{stamp}.json"
+    suffix = 1
+    while path.exists():
+        suffix += 1
+        path = root / f"gatt-{safe}-{stamp}-{suffix}.json"
     payload = {
         "address": address,
         "name": name,
@@ -385,11 +396,23 @@ def save_profile(paths, address: str, name: str, services: list[GattService],
         "services": [service.as_dict() for service in services],
         "notifications": list(notifications or [])[-100:],
     }
-    path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    fd, temp_name = tempfile.mkstemp(prefix=".gatt-", suffix=".tmp",
+                                     dir=str(root))
+    tmp = Path(temp_name)
     try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, indent=2) + "\n")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return path
 
 

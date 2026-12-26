@@ -294,6 +294,9 @@ class WifiConnectScreen(ListScreen):
         self.app.invalidate()
 
     def _manual_ssid(self, text: str) -> None:
+        if self.app.radio_sim:
+            self.app.toast("virtual device: network changes disabled")
+            return
         ssid = text.strip()
         if not ssid:
             self.app.toast("SSID cannot be empty")
@@ -341,6 +344,9 @@ class WifiConnectScreen(ListScreen):
                         secret=True, max_len=63)
 
     def _join(self, ssid: str, password: str) -> None:
+        if self.app.radio_sim:
+            self.app.toast("virtual device: network changes disabled")
+            return
         def work(job):
             ok, message = wifi.connect_network(ssid, password)
             job.log(("+ " if ok else "!") + message)

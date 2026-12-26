@@ -74,8 +74,12 @@ def catalog_url(settings) -> str:
 
 
 def public_key_path() -> Path:
+    # Test/tooling override only for unprivileged callers; the device service
+    # runs as root and must trust only the bundled key.
     override = os.environ.get("CINDER_HUB_PUBKEY")
-    return Path(override) if override else PUBLIC_KEY
+    if override and os.geteuid() != 0:
+        return Path(override)
+    return PUBLIC_KEY
 
 
 def fetch_bytes(url: str, timeout: float = 30.0,
@@ -442,9 +446,30 @@ def _read_manifest(root: Path, entry: dict) -> dict:
     return manifest
 
 
-def install(paths, entry: dict, digest: str, fetch=None, job=None) -> tuple[bool, str]:
+def _catalog_entry_matches(catalog, entry: dict, digest: str) -> list[str]:
+    if not isinstance(catalog, dict):
+        return ["verified catalog is missing"]
+    problems = []
+    catalog_digest = str(catalog.get("_sha256") or "")
+    if not SHA256_RE.match(catalog_digest):
+        return ["catalog digest is missing"]
+    if str(digest) != catalog_digest:
+        return ["catalog digest does not match the verified catalog"]
+    rows = catalog.get("payloads")
+    if not isinstance(rows, list) or not any(
+            isinstance(row, dict) and row == entry for row in rows):
+        problems.append("entry is not in the verified catalog")
+    return problems
+
+
+def install(paths, entry: dict, digest: str, fetch=None, job=None,
+            catalog: dict | None = None) -> tuple[bool, str]:
     """Download, verify and atomically install one signed catalog entry."""
     problems = validate_entry(entry)
+    if catalog is not None:
+        problems += _catalog_entry_matches(catalog, entry, digest)
+    elif not SHA256_RE.match(str(digest)):
+        problems.append("catalog digest is invalid")
     if problems:
         return False, "; ".join(problems)
     requirements = preflight(paths, entry)

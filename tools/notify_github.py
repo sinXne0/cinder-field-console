@@ -171,6 +171,8 @@ def build_release_payload(event: dict) -> dict:
     body = str(release.get("body") or release.get("name") or "")
     url = str(release.get("html_url") or FEED)
     version = _version()
+    lowered = f"{tag} {name}".lower()
+    manifest = "version-beta.json" if "beta" in lowered else "version.json"
     note = mention()
     content = f"**Cinder release {tag or version}**"
     if note:
@@ -187,7 +189,7 @@ def build_release_payload(event: dict) -> dict:
             "fields": [
                 {"name": "Tag", "value": tag or version or "?", "inline": True},
                 {"name": "Version", "value": version or "?", "inline": True},
-                {"name": "Update feed", "value": f"{FEED}/version.json",
+                {"name": "Update feed", "value": f"{FEED}/{manifest}",
                  "inline": False},
             ],
             "footer": {"text": "GitHub release \u00b7 Cinder Field Console"},

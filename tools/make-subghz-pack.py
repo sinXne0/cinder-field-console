@@ -18,7 +18,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -34,9 +36,21 @@ def build(source: Path, output: Path, name: str, version: str) -> dict:
     if not files:
         raise SystemExit("no .sub/.raw/.iq/.bin/.complex files found")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-        for path in files:
-            archive.write(path, path.relative_to(source).as_posix())
+    fd, tmp = tempfile.mkstemp(prefix=".pack-", suffix=".zip",
+                               dir=str(output.parent))
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as archive:
+            for path in files:
+                archive.write(path, path.relative_to(source).as_posix())
+        os.replace(tmp, output)
+        tmp = None
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
     data = output.read_bytes()
     return {
         "name": name,
@@ -53,6 +67,8 @@ def merge_catalog(path: Path, entry: dict) -> None:
         catalog = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         catalog = {"packs": []}
+    if not isinstance(catalog, dict):
+        raise SystemExit(f"catalog is not a JSON object: {path}")
     packs = catalog.get("packs")
     if not isinstance(packs, list):
         packs = []
@@ -62,7 +78,20 @@ def merge_catalog(path: Path, entry: dict) -> None:
                      and row.get("version") == entry["version"])]
     packs.append(entry)
     catalog["packs"] = packs
-    path.write_text(json.dumps(catalog, indent=2) + "\n", encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".packs-", suffix=".tmp",
+                               dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(catalog, indent=2) + "\n")
+        os.replace(tmp, path)
+        tmp = None
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
 
 
 def main() -> int:

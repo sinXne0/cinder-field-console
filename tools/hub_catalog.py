@@ -105,6 +105,13 @@ def _entry(directory: Path, base: str) -> dict | None:
             "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
         })
+    try:
+        timeout = max(1, min(600, int(manifest.get("timeout", 60) or 60)))
+    except (TypeError, ValueError):
+        timeout = 60
+    requires = manifest.get("requires")
+    if not isinstance(requires, list):
+        requires = []
     entry = {
         "id": payload_id,
         "name": str(manifest.get("name", payload_id)),
@@ -113,8 +120,8 @@ def _entry(directory: Path, base: str) -> dict | None:
         "risk": str(manifest.get("risk", "passive")),
         "category": str(manifest.get("category", "custom")),
         "targets": [str(value) for value in manifest.get("targets") or []],
-        "requires": [str(value) for value in manifest.get("requires") or []],
-        "timeout": int(manifest.get("timeout", 60) or 60),
+        "requires": [str(value) for value in requires],
+        "timeout": timeout,
         "entry": str(manifest.get("entry", "main.py")),
         "manifest": "manifest.json",
         "scopes": _scopes(manifest, source),
@@ -206,9 +213,16 @@ def stale(output: Path, base: str) -> int:
     except (OSError, ValueError) as exc:
         print(f"stale: cannot read {output}: {exc}", file=sys.stderr)
         return 1
+    if not isinstance(committed, dict):
+        print(f"stale: {output} is not a JSON object", file=sys.stderr)
+        return 1
+    rows = committed.get("payloads")
+    if not isinstance(rows, list):
+        print(f"stale: {output} payloads is not a list", file=sys.stderr)
+        return 1
     current = build(base)
     old = {str(entry.get("id")): entry
-           for entry in committed.get("payloads") or []}
+           for entry in rows if isinstance(entry, dict)}
     new = {str(entry["id"]): entry for entry in current["payloads"]}
     added = sorted(new.keys() - old.keys())
     removed = sorted(old.keys() - new.keys())

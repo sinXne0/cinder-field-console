@@ -18,7 +18,10 @@ import os
 import pwd
 import re
 import secrets
+import signal
+import stat
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -31,7 +34,9 @@ ROOT = Path("/opt/cinder")
 SETTINGS = Path("/var/lib/cinder/settings.json")
 MARKER = Path("/var/lib/cinder/.provisioned")
 AP_NAME = "Cinder-Setup"
-AP_PSK = "cinder-setup"
+#: Per-process WPA2 passphrase; printed to the local journal at startup so the
+#: operator can join the temporary AP without a hardcoded public password.
+AP_PSK = secrets.token_urlsafe(12)
 AP_ADDR = "192.168.4.1"
 PORT = 80
 HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
@@ -214,18 +219,36 @@ def install_ssh_key(text: str) -> str:
         user = pwd.getpwuid(os.geteuid())
     home = Path(user.pw_dir)
     ssh_dir = home / ".ssh"
+    target = ssh_dir / "authorized_keys"
     try:
-        ssh_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try:
+            dir_stat = os.lstat(ssh_dir)
+        except FileNotFoundError:
+            ssh_dir.mkdir(mode=0o700, parents=True)
+        else:
+            if stat.S_ISLNK(dir_stat.st_mode) or not stat.S_ISDIR(dir_stat.st_mode):
+                return "SSH key not installed: unsafe .ssh directory"
         os.chmod(ssh_dir, 0o700)
-        target = ssh_dir / "authorized_keys"
-        existing = target.read_text(encoding="utf-8") if target.exists() else ""
-        if key not in existing.splitlines():
-            if existing and not existing.endswith("\n"):
-                existing += "\n"
-            target.write_text(existing + key + "\n", encoding="utf-8")
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        try:
+            fd = os.open(target, flags, 0o600)
+        except OSError as exc:
+            return f"SSH key not installed: unsafe authorized_keys ({exc})"
+        with os.fdopen(fd, "r+", encoding="utf-8") as handle:
+            st = os.fstat(handle.fileno())
+            if not stat.S_ISREG(st.st_mode):
+                return "SSH key not installed: authorized_keys is not a file"
+            existing = handle.read()
+            if key not in existing.splitlines():
+                if existing and not existing.endswith("\n"):
+                    existing += "\n"
+                handle.seek(0)
+                handle.write(existing + key + "\n")
+                handle.truncate()
         os.chmod(target, 0o600)
-        os.chown(ssh_dir, user.pw_uid, user.pw_gid)
-        os.chown(target, user.pw_uid, user.pw_gid)
+        os.chown(ssh_dir, user.pw_uid, user.pw_gid,
+                 follow_symlinks=False)
+        os.chown(target, user.pw_uid, user.pw_gid, follow_symlinks=False)
     except OSError as exc:
         return f"SSH key not installed: {exc}"
     return f"SSH key installed for {user.pw_name}"
@@ -239,14 +262,24 @@ def write_settings(updates: dict) -> str:
     except (OSError, ValueError):
         current = {}
     current.update(updates)
+    tmp = None
     try:
-        SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-        tmp = SETTINGS.with_suffix(".tmp")
-        tmp.write_text(json.dumps(current, indent=2) + "\n", encoding="utf-8")
+        SETTINGS.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".tmp",
+                                   dir=str(SETTINGS.parent))
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(current, indent=2) + "\n")
         os.chmod(tmp, 0o600)
-        tmp.replace(SETTINGS)
+        os.replace(tmp, SETTINGS)
+        tmp = None
     except OSError as exc:
         return f"Settings not saved: {exc}"
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
     return "Saved privacy and web UI preferences"
 
 
@@ -415,6 +448,7 @@ Wi-Fi <code>$ap</code> &middot; password <code>$psk</code><br>
 Then open <code>http://$addr</code> on this device.</div>
 $message
 <form method="post" action="/setup">
+<input type="hidden" name="token" value="$token">
 <h2>2. Connect to Wi-Fi</h2>
 <label for="ssid">Wi-Fi network</label>
 <input id="ssid" name="ssid" list="nets" required autocomplete="off"
@@ -490,11 +524,13 @@ def _timezone_options(current: str) -> str:
     return "".join(rows)
 
 
-def render_page(message: str = "", values: dict | None = None) -> str:
+def render_page(message: str = "", values: dict | None = None,
+                token: str = "") -> str:
     values = values or {}
     current = str(values.get("timezone") or timezone_now())
     return PAGE.substitute(
-        ap=AP_NAME, psk=AP_PSK, addr=AP_ADDR, message=message,
+        ap=AP_NAME, psk=html.escape(AP_PSK, quote=True), addr=AP_ADDR,
+        token=html.escape(str(token or ""), quote=True), message=message,
         ssid=html.escape(str(values.get("ssid") or ""), quote=True),
         hostname=html.escape(str(values.get("hostname") or "cinder"),
                             quote=True),
@@ -533,7 +569,9 @@ class Handler(BaseHTTPRequestHandler):
         options = "".join(
             f'<option value="{html.escape(net, quote=True)}"></option>'
             for net in nets)
-        self._send(200, render_page(values={"options": options}))
+        self._send(200, render_page(
+            values={"options": options},
+            token=getattr(self.server, "token", "")))
 
     def do_POST(self):  # noqa: N802
         path = urllib.parse.urlparse(self.path).path
@@ -547,8 +585,15 @@ class Handler(BaseHTTPRequestHandler):
         if length <= 0 or length > 16384:
             self._send(400, "<h1>Bad request</h1>")
             return
-        form = urllib.parse.parse_qs(
-            self.rfile.read(length).decode("utf-8", "replace"))
+        body = self.rfile.read(length).decode("utf-8", "replace")
+        form = urllib.parse.parse_qs(body)
+        expected = str(getattr(self.server, "token", "") or "")
+        supplied = str((form.get("token") or [""])[0])
+        if not expected or not supplied or not secrets.compare_digest(
+                supplied, expected):
+            time.sleep(1.0)
+            self._send(403, "<h1>Setup token invalid; reload the page.</h1>")
+            return
         values = {
             "ssid": (form.get("ssid") or [""])[0],
             "hostname": (form.get("hostname") or ["cinder"])[0],
@@ -578,11 +623,13 @@ class Handler(BaseHTTPRequestHandler):
             rows = "".join(f"<li>{html.escape(row)}</li>" for row in details)
             self._send(200, RESULT_PAGE.substitute(
                 ap=AP_NAME, message=html.escape(message), details=rows))
-            threading.Thread(target=self.server.shutdown, daemon=True).start()
+            stop_event = getattr(self.server, "stop_event", None)
+            if stop_event is not None:
+                stop_event.set()
             return
         body = render_page(
             message=f'<p class="bad">{html.escape(message)}</p>',
-            values=values)
+            values=values, token=expected)
         self._send(200, body)
 
 
@@ -596,21 +643,41 @@ def main() -> int:
         log("no Wi-Fi interface")
         return 0
     if active_client(iface):
-        MARKER.parent.mkdir(parents=True, exist_ok=True)
-        MARKER.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ") + "\n",
-                          encoding="utf-8")
-        log("Wi-Fi already connected; marked provisioned")
+        details = apply_preferences(
+            timezone_now(), "", "", False, True, True, False, False)
+        try:
+            MARKER.parent.mkdir(parents=True, exist_ok=True)
+            MARKER.write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ") + "\n",
+                              encoding="utf-8")
+        except OSError as exc:
+            log(f"provision marker not written: {exc}")
+        log("Wi-Fi already connected; applied secure defaults and marked "
+            "provisioned")
+        for row in details:
+            log(row)
         return 0
     if not start_hotspot(iface):
         return 1
+    log(f"setup AP {AP_NAME} password {AP_PSK}")
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.iface = iface
+    server.token = secrets.token_urlsafe(24)
+    server.stop_event = threading.Event()
+    server.timeout = 1.0
     SERVER = server
+
+    def _request_stop(_signum=None, _frame=None):
+        server.stop_event.set()
+
+    try:
+        signal.signal(signal.SIGTERM, _request_stop)
+        signal.signal(signal.SIGINT, _request_stop)
+    except (ValueError, OSError):
+        pass
     log(f"setup page http://{AP_ADDR}")
     try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass
+        while not server.stop_event.is_set():
+            server.handle_request()
     finally:
         server.server_close()
         run(["nmcli", "connection", "down", AP_NAME])

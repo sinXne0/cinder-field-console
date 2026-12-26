@@ -107,8 +107,8 @@ def storage_report(paths) -> list[dict]:
         ("OTA downloads", ota),
     ]
     report = []
-    deadline = time.monotonic() + 4.0
     for name, path in rows:
+        deadline = time.monotonic() + 1.5
         size, files, complete = directory_bytes(path, deadline=deadline)
         report.append({
             "name": name, "path": str(path), "bytes": size,

@@ -58,8 +58,8 @@ def addresses() -> list[tuple[str, str]]:
         return result
     for line in out.splitlines():
         parts = line.split()
-        if len(parts) >= 4 and parts[2] == "inet":
-            result.append((parts[1], parts[3].split("/")[0]))
+        if len(parts) >= 4 and parts[2] in ("inet", "inet6"):
+            result.append((parts[1], parts[3]))
     return result
 
 

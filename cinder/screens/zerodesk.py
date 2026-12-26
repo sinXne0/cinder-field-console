@@ -41,6 +41,7 @@ class ZeroDeskScreen(Screen):
         self._new_qr()
 
     def _refresh_status(self) -> None:
+        self._last_status = time.monotonic()
         if self.app.sim:
             self.installed = True
             self.running = True
@@ -136,7 +137,9 @@ class ZeroDeskScreen(Screen):
                 and not (action == "Stop service" and not self.running)]
 
     def _activate(self, action: str) -> None:
-        if self.app.sim:
+        if self.app.sim and action in (
+                "Start service", "Stop service", "Restart service",
+                "Install / update"):
             self.app.toast("simulator: ZeroDesk service not touched")
             return
         if action in ("Start service", "Stop service", "Restart service"):

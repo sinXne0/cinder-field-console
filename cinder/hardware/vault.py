@@ -117,7 +117,8 @@ def encrypt_bytes(data: bytes, passphrase: str) -> bytes:
     return MAGIC + salt + tag + ciphertext
 
 
-def decrypt_bytes(data: bytes, passphrase: str) -> bytes:
+def decrypt_bytes(data: bytes, passphrase: str,
+                  allow_legacy: bool = False) -> bytes:
     if not passphrase:
         raise VaultError("passphrase required")
     raw = bytes(data)
@@ -133,11 +134,13 @@ def decrypt_bytes(data: bytes, passphrase: str) -> bytes:
         if not hmac.compare_digest(tag, expected):
             raise VaultError("wrong passphrase or corrupt file")
         return _openssl_decrypt(ciphertext, passphrase)
-    # Legacy 0.80.0 vault files used bare OpenSSL AES-CBC output.  Keep them
-    # readable without weakening newly written entries.
-    if raw.startswith(b"Salted__"):
+    # Legacy 0.80.0 vault files used bare OpenSSL AES-CBC output.  They are
+    # accepted only when the authenticated metadata explicitly marks the entry
+    # as a legacy one; otherwise stripping the envelope prefix would bypass
+    # the HMAC check.
+    if allow_legacy and raw.startswith(b"Salted__"):
         return _openssl_decrypt(raw, passphrase)
-    raise VaultError("not a Cinder vault file")
+    raise VaultError("wrong passphrase or corrupt file")
 
 
 def _vault_id(rel: str) -> str:
@@ -247,10 +250,12 @@ def unlock_entry(paths, entry_id: str, passphrase: str
         target = (base / rel).resolve()
         if base.resolve() not in target.parents or not rel:
             return None, "unsafe restore path"
+        legacy = not bool(data.get("authenticated", False))
     except (OSError, ValueError):
         return None, "invalid vault metadata"
     try:
-        plain = decrypt_bytes(blob.read_bytes(), passphrase)
+        plain = decrypt_bytes(blob.read_bytes(), passphrase,
+                              allow_legacy=legacy)
     except (VaultError, OSError) as exc:
         return None, str(exc)
     try:

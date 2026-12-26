@@ -22,6 +22,7 @@ import os
 import select
 import statistics
 import subprocess
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -635,7 +636,10 @@ def parse_flipper_sub(text: str, fallback_freq: float = DEFAULT_FREQ,
         key = key.strip()
         value = value.strip()
         if key == "RAW_Data":
-            raw_tokens.extend(value.replace(",", " ").split())
+            room = MAX_DURATIONS * 4 - len(raw_tokens)
+            if room > 0:
+                raw_tokens.extend(
+                    value.replace(",", " ").split()[:room])
         elif key:
             fields[key] = value
     try:
@@ -780,7 +784,8 @@ class SubGhzSession:
         self._ready = False
         self._started_at = 0.0
         self._duration = 0.0
-        self._stop = False
+        self._stop = threading.Event()
+        self._radio_lock = threading.RLock()
         self._thread = None
 
     @property
@@ -837,6 +842,9 @@ class SubGhzSession:
         a positive value is a bounded session kept for tests and one-shot use.
         """
         self.stop()
+        if self._thread is not None and self._thread.is_alive():
+            self.error = "previous listener is still stopping"
+            return
         if not self.ready:
             self.error = "probe the Cap CC1101 first"
             return
@@ -844,7 +852,8 @@ class SubGhzSession:
             requested = float(duration)
         except (TypeError, ValueError):
             requested = 0.0
-        self._stop = False
+        stop_event = threading.Event()
+        self._stop = stop_event
         self.status = "listening"
         self.error = ""
         # Clearing a held result should give the operator a moment to press
@@ -867,16 +876,17 @@ class SubGhzSession:
         self._started_at = time.monotonic()
         self._duration = (max(0.5, min(30.0, requested))
                           if requested > 0 else 0.0)
-        self._thread = _ListenThread(self, self._duration)
+        self._thread = _ListenThread(self, self._duration, stop_event)
         self._thread.start()
 
     def stop(self) -> None:
-        self._stop = True
+        self._stop.set()
         self.armed = False
         thread = self._thread
-        if thread is not None:
+        if thread is not None and thread is not threading.current_thread():
             thread.join(timeout=2.5)
-            self._thread = None
+            if not thread.is_alive():
+                self._thread = None
         self.status = "idle"
 
     def snapshot(self) -> dict:
@@ -938,16 +948,20 @@ class SubGhzSession:
     def replay(self, capture: Capture) -> None:
         if not self.ready:
             raise SubGhzError(self.error or "CC1101 is not ready; probe the cap")
-        self.radio.freq_mhz = capture.freq_mhz
-        self.radio.power_dbm = self.power_dbm
-        self.radio.transmit(capture.durations_us)
+        self.stop()
+        if self._thread is not None and self._thread.is_alive():
+            raise SubGhzError("listener is still stopping; retry replay")
+        with self._radio_lock:
+            self.radio.freq_mhz = capture.freq_mhz
+            self.radio.power_dbm = self.power_dbm
+            self.radio.transmit(capture.durations_us)
 
 
 class _ListenThread:
     """Collect gpiomon edge events and turn them into one OOK burst."""
 
-    def __init__(self, session: SubGhzSession, duration: float):
-        import threading
+    def __init__(self, session: SubGhzSession, duration: float,
+                 stop_event: threading.Event | None = None):
         self.session = session
         try:
             duration = float(duration)
@@ -956,6 +970,7 @@ class _ListenThread:
         # Zero means "until stop"; positive values are a bounded session.
         self.duration = (max(0.5, min(30.0, duration))
                          if duration > 0 else 0.0)
+        self.stop_event = stop_event or threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self) -> None:
@@ -964,13 +979,17 @@ class _ListenThread:
     def join(self, timeout: float | None = None) -> None:
         self.thread.join(timeout)
 
+    def is_alive(self) -> bool:
+        return self.thread.is_alive()
+
     def _run(self) -> None:
         session = self.session
         radio = session.radio
         try:
-            radio.configure(session.freq_mhz, session.power_dbm)
-            radio.start_rx()
-            session.rssi = radio.read_rssi()
+            with session._radio_lock:
+                radio.configure(session.freq_mhz, session.power_dbm)
+                radio.start_rx()
+                session.rssi = radio.read_rssi()
             gpiomon = tool("gpiomon")
             if gpiomon is None:
                 raise SubGhzError("gpiomon is not installed")
@@ -979,7 +998,7 @@ class _ListenThread:
             argv = [gpiomon, "-c", "gpiochip0", "-e", "both",
                     "-E", "monotonic", "-F", "%S %e", str(GDO0)]
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, text=True,
+                                    stderr=subprocess.DEVNULL, text=True,
                                     bufsize=1)
             deadline = (time.monotonic() + self.duration
                         if self.duration else None)
@@ -993,14 +1012,15 @@ class _ListenThread:
             peak_rssi = (session.rssi if session.rssi is not None else -120.0)
             peak_at = time.monotonic()
             try:
-                while (not session._stop
+                while (not self.stop_event.is_set()
                        and (deadline is None or time.monotonic() < deadline)):
                     now = time.monotonic()
                     interval = 0.02 if burst else 0.1
                     if now - last_rssi >= interval:
                         last_rssi = now
                         try:
-                            value = radio.read_rssi()
+                            with session._radio_lock:
+                                value = radio.read_rssi()
                             session.rssi = value
                             if not burst:
                                 noise_floor = (value if noise_floor is None
@@ -1079,9 +1099,15 @@ class _ListenThread:
                 except Exception:
                     try:
                         proc.kill()
+                        proc.wait(timeout=2.0)
                     except Exception:
                         pass
-            if session._stop:
+                try:
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+                except Exception:
+                    pass
+            if self.stop_event.is_set():
                 session.status = "idle"
             elif session.latest is None:
                 session.status = "no signal"
@@ -1095,7 +1121,8 @@ class _ListenThread:
             session.armed = False
         finally:
             try:
-                radio.stop()
+                with session._radio_lock:
+                    radio.stop()
             except Exception:
                 pass
 
@@ -1283,13 +1310,17 @@ class CaptureStore:
             try:
                 header = json.loads(path.read_text(
                     encoding="utf-8").splitlines()[0])
-            except Exception:
+                if not isinstance(header, dict):
+                    continue
+                count = int(header.get("count", 0) or 0)
+                created = float(header.get("created", 0.0) or 0.0)
+            except (OSError, ValueError, TypeError):
                 continue
             rows.append({
                 "path": path,
                 "name": str(header.get("name", path.stem)),
-                "count": int(header.get("count", 0)),
-                "created": float(header.get("created", 0.0)),
+                "count": max(0, count),
+                "created": created,
             })
         return rows
 
@@ -1425,6 +1456,8 @@ class CaptureStore:
         suffix = source.suffix.lower()
         try:
             if suffix in _SUB_SUFFIXES:
+                if source.stat().st_size > MAX_IMPORT_BYTES:
+                    return None, "too large"
                 capture = parse_flipper_sub(
                     source.read_text(encoding="utf-8", errors="replace"),
                     fallback_freq=freq_mhz)

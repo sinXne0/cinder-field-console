@@ -11,7 +11,8 @@ file:
 The webhook URL is never written to the repository or printed.
 
 Usage:
-    tools/notify_release.py             post the current release
+    tools/notify_release.py             post the current stable release
+    tools/notify_release.py --channel beta
     tools/notify_release.py --dry-run   print the JSON only
     tools/notify_release.py --test      post a connection test
 """
@@ -30,7 +31,9 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION_JSON = ROOT / "build" / "release" / "version.json"
+BETA_JSON = ROOT / "build" / "release" / "version-beta.json"
 CHANGELOG = ROOT / "CHANGELOG.md"
+MANIFESTS = {"stable": VERSION_JSON, "beta": BETA_JSON}
 FEED = "https://sinXne0.github.io/cinder-field-console"
 WEBHOOK_ENV = "CINDER_DISCORD_WEBHOOK"
 MENTION_ENVS = ("CINDER_DISCORD_MENTION", "DISCORD_MENTION")
@@ -90,13 +93,20 @@ def allowed_mentions(value: str) -> dict:
     return {"parse": []}
 
 
+def manifest_path(channel: str) -> Path:
+    key = str(channel or "stable").lower()
+    if key not in MANIFESTS:
+        raise SystemExit("notify_release: channel must be stable or beta")
+    return MANIFESTS[key]
+
+
 def load_release(path: Path = VERSION_JSON) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise SystemExit(f"notify_release: cannot read {path}: {exc}")
     if not isinstance(data, dict):
-        raise SystemExit("notify_release: version.json is not an object")
+        raise SystemExit(f"notify_release: {path.name} is not an object")
     return data
 
 
@@ -141,9 +151,11 @@ def build_payload(release: dict, section: str = "",
         fields.append({"name": "SHA-256", "value": f"`{sha}`", "inline": False})
     if artifact:
         fields.append({"name": "Artifact", "value": artifact, "inline": False})
+    manifest = "version-beta.json" if channel.lower() == "beta" else "version.json"
+    feed_url = f"{FEED}/{manifest}"
     fields.append({
         "name": "Update feed",
-        "value": f"{FEED}/version.json",
+        "value": feed_url,
         "inline": False,
     })
     content = None if test else f"**Cinder {version} released**"
@@ -155,7 +167,7 @@ def build_payload(release: dict, section: str = "",
         "allowed_mentions": allowed_mentions(note),
         "embeds": [{
             "title": title,
-            "url": FEED,
+            "url": feed_url,
             "description": description,
             "color": 0x36C9B2,
             "fields": fields,
@@ -193,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="post a connection test instead of the release")
     parser.add_argument("--dry-run", action="store_true",
                         help="print the JSON payload without posting")
+    parser.add_argument("--channel", choices=("stable", "beta"), default=None,
+                        help="release channel (default: CINDER_RELEASE_CHANNEL or stable)")
     args = parser.parse_args(argv)
 
     url = find_webhook()
@@ -209,7 +223,10 @@ def main(argv: list[str] | None = None) -> int:
         payload = build_payload({"version": "test", "channel": "test"},
                                 test=True)
     else:
-        release = load_release()
+        channel = (args.channel or os.environ.get("CINDER_RELEASE_CHANNEL")
+                   or "stable").lower()
+        release = load_release(manifest_path(channel))
+        release.setdefault("channel", channel)
         section = changelog_section(str(release.get("version", "")))
         payload = build_payload(release, section)
     if args.dry_run:

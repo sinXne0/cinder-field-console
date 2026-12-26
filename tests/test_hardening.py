@@ -1,4 +1,4 @@
-"""Regression tests for the 0.81.0 whole-device audit fixes."""
+"""Regression tests for the 0.81.0/0.82.0 whole-device audit fixes."""
 
 from __future__ import annotations
 
@@ -473,3 +473,486 @@ def test_posture_marks_privacy_only_networks_wep():
         "\tcapability: ESS Privacy ShortSlotTime (0x0411)\n"
         "\tSSID: OldNet\n")
     assert ap is not None and ap.security == "WEP"
+
+
+def test_loot_preview_reads_only_the_bounded_prefix(tmp_path, monkeypatch):
+    from cinder.hardware import loot
+    paths = _paths(tmp_path / "data")
+    base = loot.root(paths)
+    base.mkdir(parents=True)
+    big = base / "big.log"
+    big.write_text("A" * 200000, encoding="utf-8")
+
+    real_open = Path.open
+
+    def guarded_open(self, *args, **kwargs):
+        handle = real_open(self, *args, **kwargs)
+        if self == big:
+            original_read = handle.read
+
+            def limited(size=-1):
+                assert size != -1
+                return original_read(size)
+
+            handle.read = limited
+        return handle
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+    lines, binary = loot.preview(big, paths, max_bytes=256)
+    assert binary is False and lines and len(lines[0]) == 256
+
+
+def test_webui_stop_and_restart_keeps_remote_keys(tmp_path):
+    from cinder.input.keys import KeyEvent
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        app.push_initial()
+        ui = VirtualWebUI(app.paths, app, port=0, host="127.0.0.1")
+        ui.start()
+        ui.stop()
+        ui.start()
+        try:
+            assert ui.keys.feed(KeyEvent("a", "a")) is True
+            assert ui.keys.poll()
+        finally:
+            ui.stop()
+    finally:
+        app.shutdown()
+
+
+def test_web_delete_blocks_active_wardrive_file(tmp_path):
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        target = _csv(app.paths.data)
+        app.wardrive_session = SimpleNamespace(
+            running=True, status=lambda: {"file": target.name})
+        ui = VirtualWebUI(app.paths, app)
+        ok, message = ui.delete_nightrider_file(target.name)
+        assert ok is False and "active wardrive" in message
+        assert target.exists()
+    finally:
+        app.shutdown()
+
+
+def test_retention_skips_registered_active_recording(tmp_path, monkeypatch):
+    paths = _paths(tmp_path)
+    target = _csv(tmp_path, "wardrive-20260101-000000.csv")
+    old_time = time.time() - 5 * 86400
+    os.utime(target, (old_time, old_time))
+    wardrive.record_upload_result(paths, target, "wigle", True, "ok")
+    wardrive.record_upload_result(paths, target, "wdgwars", True, "ok")
+    monkeypatch.setattr(wardrive, "upload_key_status", lambda p: {
+        "wigle": True, "wdgwars": True, "wdgwars_valid": True})
+    wardrive.register_active(target)
+    try:
+        result = wardrive.apply_retention(
+            paths, Settings(wardrive_retention_days=1))
+        assert result["deleted"] == []
+        assert target.exists()
+    finally:
+        wardrive.unregister_active(target)
+
+
+def test_diagnostics_redacts_discord_webhook_urls():
+    from cinder.hardware import diagnostics
+    text = ("hook=https://discord.com/api/webhooks/123456789/"
+            "abcDEF_ghi-jklMNO")
+    redacted = diagnostics.redact_text(text)
+    assert "abcDEF_ghi" not in redacted
+    assert "discord.com/api/webhooks/<redacted>" in redacted
+
+
+def test_evilportal_private_permissions_and_recover(tmp_path, monkeypatch):
+    from cinder.hardware import apnet, evilportal
+    paths = _paths(tmp_path / "data")
+    store = evilportal.CredentialStore(
+        evilportal.loot_root(paths) / "test_creds.csv", "Test AP")
+    store.capture([("username", "alice"), ("password", "s3cret")], valid=False)
+    creds = store.path
+    assert creds.is_file()
+    assert creds.stat().st_mode & 0o777 == 0o600
+    assert creds.parent.stat().st_mode & 0o777 == 0o700
+
+    saved = evilportal.save_options(paths, evilportal.PortalOptions(
+        ap_name="Test AP"))
+    assert saved.stat().st_mode & 0o777 == 0o600
+
+    evilportal._save_state(paths, {
+        "iface": "wlan1", "gateway": "10.0.0.1", "redirect": True,
+        "port": 8888, "nat": {
+            "enabled": True, "upstream": "wlan0", "ap_iface": "wlan1",
+            "previous_forward": "0",
+            "rules": [["-t", "nat", "POSTROUTING", "-o", "wlan0",
+                       "-j", "MASQUERADE"]],
+        },
+    })
+    calls = []
+    monkeypatch.setattr(evilportal, "run_cmd",
+                        lambda argv, timeout=8: (calls.append(list(argv))
+                                                 or (0, "", "")))
+    monkeypatch.setattr(evilportal, "_restore_iface",
+                        lambda iface, job=None: calls.append(["restore", iface]))
+    monkeypatch.setattr(apnet, "run",
+                        lambda argv, timeout=8: (calls.append(list(argv))
+                                                 or (0, "", "")))
+    assert evilportal.recover(paths) is True
+    assert any("REDIRECT" in row and "--to-ports" in row and "8888" in row
+               for row in calls)
+    assert any("MASQUERADE" in row for row in calls)
+    assert any("ip_forward=0" in " ".join(row) for row in calls)
+    assert any(row[0] == "restore" and row[1] == "wlan1" for row in calls)
+    assert not evilportal._state_path(paths).exists()
+
+
+def test_plug_recover_uses_saved_nat_state(tmp_path, monkeypatch):
+    from cinder.hardware import plug
+    paths = _paths(tmp_path / "data")
+    state = plug._state_file(paths)
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(json.dumps({
+        "iface": "usb0", "wan": "wlan0", "ip_forward": "0"}),
+        encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(plug, "_run",
+                        lambda argv, timeout=10: (calls.append(list(argv))
+                                                  or (0, "")))
+    monkeypatch.setattr(plug, "_net_ifaces", lambda: ["usb0"])
+    monkeypatch.setattr(plug, "_teardown_gadget", lambda: None)
+    plug.recover(paths)
+    joined = [" ".join(row) for row in calls]
+    assert any("FORWARD -i usb0 -o wlan0" in row for row in joined)
+    assert any("POSTROUTING -o wlan0" in row and "-D" in row for row in joined)
+    assert any("ip_forward=0" in row for row in joined)
+    assert not state.exists()
+
+
+def test_gatt_profiles_get_unique_private_files(tmp_path):
+    from cinder.hardware import gatt
+    paths = _paths(tmp_path / "data")
+    services = gatt.sim_services()
+    first = gatt.save_profile(paths, "AA:BB:CC:DD:EE:FF", "Tag", services)
+    second = gatt.save_profile(paths, "AA:BB:CC:DD:EE:FF", "Tag", services)
+    assert first != second
+    for path in (first, second):
+        assert path.is_file()
+        assert path.stat().st_mode & 0o777 == 0o600
+    assert set(gatt.profiles(paths)) >= {first, second}
+
+
+def test_update_download_uses_no_shared_part_file(tmp_path, monkeypatch):
+    from cinder.hardware import update
+    dest = tmp_path / "ota"
+    dest.mkdir()
+    (dest / "old.part").write_bytes(b"partial")
+    (dest / ".cinder-dl-orphan.tmp").write_bytes(b"partial")
+    monkeypatch.setattr(update.shutil, "disk_usage",
+                        lambda path: SimpleNamespace(free=200 * 1024 * 1024))
+    ok, _msg = update.preflight_download(dest)
+    assert ok
+    assert not (dest / "old.part").exists()
+    assert not (dest / ".cinder-dl-orphan.tmp").exists()
+
+
+def test_vault_rejects_stripped_envelope_as_legacy(tmp_path):
+    if shutil.which("openssl") is None:
+        pytest.skip("openssl is required")
+    blob = vault.encrypt_bytes(b"secret payload", "pass phrase")
+    offset = blob.index(b"Salted__")
+    stripped = blob[offset:]
+    with pytest.raises(vault.VaultError):
+        vault.decrypt_bytes(stripped, "pass phrase")
+    assert vault.decrypt_bytes(stripped, "pass phrase",
+                               allow_legacy=True) == b"secret payload"
+
+
+def test_subghz_pack_bundles_ignores_malformed_jsonl(tmp_path):
+    paths = _paths(tmp_path / "data")
+    store = subghz.CaptureStore(paths)
+    store.packs_dir.mkdir(parents=True, exist_ok=True)
+    (store.packs_dir / "bad.jsonl").write_text("[]\n{}\n", encoding="utf-8")
+    assert store.pack_bundles() == []
+
+
+def test_apnet_disable_preserves_preexisting_rules(monkeypatch):
+    from cinder.hardware import apnet
+    calls = []
+
+    def fake_run(argv, timeout=8):
+        calls.append(list(argv))
+        return 0, "", ""
+
+    monkeypatch.setattr(apnet, "tool", lambda name: "/usr/sbin/iptables")
+    monkeypatch.setattr(apnet, "run", fake_run)
+    job = SimpleNamespace(log=lambda msg: None)
+    state = apnet.enable_nat("wlan0", "wlan1", job)
+    assert state.enabled is True
+    assert state.rules == []
+    apnet.disable_nat(state)
+    assert not any("-D" in row for row in calls)
+    assert any(row[0] == "sysctl" for row in calls)
+
+
+def test_ktox_partial_start_rolls_back_started_units(tmp_path, monkeypatch):
+    from cinder.hardware import ktox
+
+    class Job:
+        def __init__(self):
+            self.lines = []
+
+        def log(self, line):
+            self.lines.append(str(line))
+
+        def progress(self, *_args):
+            pass
+
+    calls = []
+
+    def fake_run(argv, timeout=8):
+        calls.append(list(argv))
+        if argv[:2] == ["systemctl", "start"] and argv[2] == "ktox-webui":
+            return 1, "", "failed"
+        return 0, "", ""
+
+    monkeypatch.setattr(ktox.radio, "busy", lambda: "")
+    monkeypatch.setattr(ktox, "unit_exists",
+                        lambda name: name in ("ktox-device", "ktox-webui"))
+    monkeypatch.setattr(ktox, "run", fake_run)
+    monkeypatch.setattr(ktox, "webui_running", lambda port=None: True)
+    assert ktox.start_services(ktox.Install(root=tmp_path), Job()) is False
+    assert any(row[:3] == ["systemctl", "stop", "ktox-device"]
+               for row in calls)
+
+
+def test_strike_rejects_zero_port_and_accepts_bare_ipv6():
+    from cinder.hardware import strike
+    target = strike.Target.parse("2001:db8::1")
+    assert target.host == "2001:db8::1"
+    assert target.port == 443
+    for raw in ("example.com:0", "http://example.com:0"):
+        with pytest.raises(strike.StrikeError):
+            strike.Target.parse(raw)
+
+
+def test_update_manifest_channel_mismatch_rejected(monkeypatch):
+    from cinder.hardware import update
+    manifest = {"version": "0.90.0", "artifact": "a.tar.gz",
+                "sha256": "a" * 64, "channel": "stable"}
+    monkeypatch.setattr(update, "_fetch_json", lambda url, timeout=10: manifest)
+    with pytest.raises(ValueError, match="channel"):
+        update.check("https://example.test/feed", verify=False, channel="beta")
+
+    no_channel = {"version": "0.90.0", "artifact": "a.tar.gz",
+                  "sha256": "a" * 64}
+    monkeypatch.setattr(update, "_fetch_bytes",
+                        lambda url, timeout=10, limit=1_000_000:
+                        json.dumps(no_channel).encode("utf-8"))
+    monkeypatch.setattr(update, "verify_manifest", lambda *a, **k: True)
+    with pytest.raises(ValueError, match="channel"):
+        update.check("https://example.test/feed", verify=True, channel="stable")
+
+
+def test_diagnostics_redacts_json_basic_and_numeric_secrets():
+    from cinder.hardware import diagnostics
+    text = ('{"token": "HUNTER2_SECRET", "webui_password_hash": "pbkdf2$abc"}\n'
+            'Authorization: Basic dXNlcjpwYXNz\n')
+    redacted = diagnostics.redact_text(text)
+    assert "HUNTER2_SECRET" not in redacted
+    assert "pbkdf2$abc" not in redacted
+    assert "dXNlcjpwYXNz" not in redacted
+    assert redacted.count("<redacted>") >= 3
+    assert diagnostics.redact_obj({"token": 12345, "user": "ok"}) == {
+        "token": "<redacted>", "user": "ok"}
+
+
+def test_backup_import_rejects_crc_corrupt_member(tmp_path):
+    archive_path = tmp_path / "corrupt.zip"
+    with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("manifest.json", json.dumps(
+            {"product": "cinder", "includes_secrets": False}))
+        archive.writestr("settings.json", json.dumps({"privacy_blur": True}))
+    raw = bytearray(archive_path.read_bytes())
+    marker = b'{"privacy_blur": true}'
+    index = raw.index(marker)
+    raw[index] ^= 0x01
+    archive_path.write_bytes(bytes(raw))
+    paths = SimpleNamespace(
+        data=tmp_path / "data", settings=tmp_path / "settings.json",
+        scope=tmp_path / "scope.json")
+    ok, message = backup.import_backup(paths, archive_path)
+    assert ok is False and "backup restore failed" in message
+
+
+def test_setup_wizard_refuses_symlinked_authorized_keys(tmp_path, monkeypatch):
+    import base64
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "cinder_setup_sec",
+        Path(__file__).resolve().parent.parent / "packaging" / "cinder-setup.py")
+    setup = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(setup)
+    home = tmp_path / "home"
+    (home / ".ssh").mkdir(parents=True)
+    victim = tmp_path / "victim"
+    victim.write_text("unchanged\n", encoding="utf-8")
+    (home / ".ssh" / "authorized_keys").symlink_to(victim)
+    monkeypatch.setattr(setup.pwd, "getpwnam", lambda name: SimpleNamespace(
+        pw_dir=str(home), pw_uid=os.getuid(), pw_gid=os.getgid(),
+        pw_name="kali"))
+    key = "ssh-ed25519 " + base64.b64encode(b"x" * 32).decode("ascii")
+    message = setup.install_ssh_key(key + " tester@example")
+    assert "not installed" in message
+    assert victim.read_text(encoding="utf-8") == "unchanged\n"
+
+
+def test_hub_install_requires_entry_in_verified_catalog(tmp_path):
+    entry = {
+        "id": "hub-demo", "name": "Hub Demo", "version": "1.0.0",
+        "risk": "passive", "entry": "main.py", "manifest": "manifest.json",
+        "scopes": [], "files": [
+            {"path": "main.py", "url": "https://example.test/main.py",
+             "size": 1, "sha256": "b" * 64},
+            {"path": "manifest.json", "url": "https://example.test/m",
+             "size": 1, "sha256": "c" * 64},
+        ],
+    }
+    paths = SimpleNamespace(
+        data=tmp_path / "data", payloads_user=tmp_path / "data" / "payloads",
+        payloads_builtin=tmp_path / "builtin")
+    paths.payloads_user.mkdir(parents=True)
+    digest = "a" * 64
+    catalog = {"_sha256": digest, "payloads": []}
+    ok, message = hub.install(paths, entry, digest, catalog=catalog)
+    assert ok is False and "verified catalog" in message
+
+
+def test_store_hub_provenance_fails_closed(tmp_path):
+    from cinder.payloads.store import PayloadStore, record_grant
+    paths = SimpleNamespace(
+        data=tmp_path / "data", payloads_user=tmp_path / "data" / "payloads",
+        payloads_builtin=tmp_path / "builtin")
+    paths.payloads_user.mkdir(parents=True)
+    paths.payloads_builtin.mkdir(parents=True)
+    directory = paths.payloads_user / "prov-demo"
+    directory.mkdir()
+    manifest = {
+        "id": "prov-demo", "name": "Provenance demo", "version": "1.0.0",
+        "description": "test", "risk": "passive", "entry": "main.py",
+        "scopes": ["net", "fs"],
+    }
+    (directory / "manifest.json").write_text(json.dumps(manifest),
+                                             encoding="utf-8")
+    (directory / "main.py").write_text("print('ok')\n", encoding="utf-8")
+    (directory / "hub-meta.json").write_text(json.dumps({
+        "hub": True, "id": "prov-demo", "scopes": ["net", "fs"]}),
+        encoding="utf-8")
+    record_grant(paths, "prov-demo", ["net", "fs"], "1.0.0", "a" * 64)
+    (directory / "hub-meta.json").unlink()
+    (paths.data / "hub-grants.json").unlink()
+    payload = PayloadStore(paths).scan()[0]
+    assert payload.hub is True
+    assert payload.managed_scopes == []
+
+
+def test_wardrive_upload_keeps_token_out_of_curl_argv(tmp_path, monkeypatch):
+    paths = _paths(tmp_path)
+    target = _csv(tmp_path)
+    wardrive.save_credentials(paths, "api-name", "api-token")
+    assert ((Path(paths.data) / "wardrive").stat().st_mode & 0o777) == 0o700
+    seen = {}
+
+    def fake_run(argv, timeout=8.0, input_text=None):
+        seen["argv"] = list(argv)
+        config = argv[argv.index("--config") + 1]
+        seen["config"] = Path(config).read_text(encoding="utf-8")
+        seen["config_path"] = Path(config)
+        assert "api-token" not in " ".join(argv)
+        return 0, '{"success": true, "message": "ok"}', ""
+
+    monkeypatch.setattr(wardrive, "run", fake_run)
+    monkeypatch.setattr(wardrive, "tool", lambda name: "/usr/bin/curl")
+    ok, _message = wardrive.upload(paths, target)
+    assert ok
+    assert "api-name:api-token" in seen["config"]
+    assert not seen["config_path"].exists()
+
+
+def test_upload_queue_malformed_fields_do_not_abort_batch(
+        tmp_path, monkeypatch):
+    paths = _paths(tmp_path)
+    first = _csv(tmp_path, "wardrive-20260101-000001.csv")
+    second = _csv(tmp_path, "wardrive-20260101-000002.csv")
+    upload_queue.save(paths, [
+        {"file": first.name, "attempts": "bad", "last_ts": "bad"},
+        {"file": second.name, "attempts": None, "last_ts": "oops"},
+    ])
+    monkeypatch.setattr(wardrive, "upload_key_status", lambda p: {
+        "wigle": True, "wdgwars": False, "wdgwars_valid": False})
+    monkeypatch.setattr(wardrive, "upload",
+                        lambda p, t, job=None: (True, "accepted"))
+    rows = upload_queue.process_pending(paths, force=False)
+    assert {row["file"] for row in rows} == {first.name, second.name}
+    assert all(row["state"] == "done" for row in rows)
+    assert upload_queue.load(paths) == []
+
+
+def test_cinder_api_hub_blocks_scope_override_and_inline_shell(monkeypatch):
+    from cinder.payloads import cinder_api
+    monkeypatch.setenv("CINDER_SCOPES", json.dumps(["fs"]))
+    monkeypatch.setenv("CINDER_DRY_RUN", "1")
+    with pytest.raises(cinder_api.ScopeError, match="scope override"):
+        cinder_api.run(["true"], scope="net")
+    with pytest.raises(cinder_api.ScopeError, match="inline shell"):
+        cinder_api.run(["sh", "-c", "echo hi"], scope="fs")
+
+
+def test_cinder_health_clears_malformed_marker(tmp_path):
+    import subprocess
+    import sys
+    root = tmp_path / "opt" / "cinder"
+    root.mkdir(parents=True)
+    state = tmp_path / "update-health.json"
+    state.write_text("{}", encoding="utf-8")
+    script = Path(__file__).resolve().parent.parent / "bin" / "cinder-health"
+    env = dict(os.environ)
+    env.update({
+        "CINDER_HEALTH_ROOT": str(root),
+        "CINDER_HEALTH_STATE": str(state),
+        "CINDER_HEALTH_WAIT": "0",
+        "CINDER_HEALTH_HEALTHY": "0",
+        "CINDER_HEALTH_DRY_RUN": "1",
+    })
+    result = subprocess.run([sys.executable, str(script)], env=env,
+                            capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0
+    assert not state.exists()
+
+
+def test_crash_recovery_ignores_non_dict_seen_state(tmp_path):
+    from cinder import crash
+    paths = SimpleNamespace(logs=tmp_path / "logs")
+    crash_dir = tmp_path / "logs" / "crash"
+    crash_dir.mkdir(parents=True)
+    (crash_dir / "seen.json").write_text("[]", encoding="utf-8")
+    report = crash_dir / "crash-20260101-000000.txt"
+    report.write_text("boom\n", encoding="utf-8")
+    assert crash.check_recovery(paths) == report
+
+
+def test_pet_mood_preview_uses_mood_asset(tmp_path):
+    from cinder.app import App
+    from cinder.hardware.pet import PetService
+    app = App(sim=True, data_dir=tmp_path / "data")
+    try:
+        service = PetService(app.paths)
+        moods = service.assets.manifest.get("moods") or []
+        assert "curious" in moods
+        if service.assets.mood("curious", 0, 144) is None:
+            pytest.skip("pet mood assets are not installed")
+        service.play_preview("mood", "curious")
+        image = service.visual(now=service._anim_started, size=144)
+        idle = service.assets.mood("idle", 0, 144)
+        assert image is not None
+        assert idle is None or image.tobytes() != idle.tobytes()
+    finally:
+        app.shutdown()

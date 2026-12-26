@@ -267,7 +267,7 @@ class UpdatesScreen(ListScreen):
     def _set_url(self, text: str) -> None:
         value = text.strip().rstrip("/")
         if value and not value.startswith("https://"):
-            self.app.toast("Use an http(s) URL")
+            self.app.toast("Use an https:// URL")
             return
         self.app.settings.update_url = value
         save_settings(self.app.paths, self.app.settings)
@@ -367,7 +367,7 @@ class UpdatesScreen(ListScreen):
                 job.log("+ " + line)
             try:
                 marker = update.write_health_marker(
-                    self.app.paths, backup, manifest["version"])
+                    self.app.paths, backup, manifest["version"], root=root)
                 job.log(f"+ health marker: {marker}")
             except OSError as exc:
                 job.log("! health marker failed: " + str(exc))
@@ -403,6 +403,7 @@ class UpdatesScreen(ListScreen):
                 return False
             for line in update.post_apply(Path("/opt/cinder")):
                 job.log("+ " + line)
+            update.clear_health_marker(self.app.paths)
             job.log("+ restored; restart CINDER to complete")
             self.app.log.event("update", "rollback", ok=True,
                                detail=backup.name)
@@ -421,7 +422,9 @@ class UpdatesScreen(ListScreen):
         if ok:
             self.app.confirm("Restart CINDER", "Update applied. Restart the interface now "
                              "to run the new version?", "Restart",
-                             lambda: self.app.system_action("restart"), danger=True)
+                             lambda: self.app.system_action("restart",
+                                                            confirm=False),
+                             danger=True)
         else:
             self.app.toast("update failed")
 

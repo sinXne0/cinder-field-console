@@ -138,7 +138,7 @@ class NightriderScreen(Screen):
         if key == "esc":
             self.app.back()
             return True
-        if key in ("s", "enter", " "):
+        if key in ("s", "enter", "space", " "):
             self._toggle()
             return True
         if key == "q":

@@ -195,16 +195,24 @@ class RfSensorsScreen(ListScreen):
             session = rfsensors.SensorSession(freq=self.freq)
             session.start(job)
             time.sleep(0.4)
+            if getattr(job, "cancel_event", None) is not None and job.cancel_event.is_set():
+                session.stop()
+                job.log("!cancelled")
+                return None
             if session.state == "error":
                 raise rfsensors.RfSensorError(session.error or "rtl_433 failed")
-            self.app.rf_sensor_session = session
-            self.app.log.event("rfsensors", "start", freq=self.freq, ok=True)
             job.progress(1.0, "running")
             return session
 
         self.start("rtl_433 start", work, on_done=self._started, timeout=20)
 
     def _started(self, session) -> None:
+        if session is None:
+            self._build()
+            self.app.invalidate()
+            return
+        self.app.rf_sensor_session = session
+        self.app.log.event("rfsensors", "start", freq=self.freq, ok=True)
         self._last_revision = -1
         self._poll(session)
         self.app.toast(f"rtl_433 capturing {self.freq}")
@@ -254,12 +262,17 @@ class RfSensorsScreen(ListScreen):
         return changed
 
     def on_removed(self) -> None:
+        pending = self.job
         session = self._session()
         if session is not None:
             self.app.rf_sensor_session = None
             with contextlib.suppress(OSError, RuntimeError):
                 session.stop()
         super().on_removed()
+        if (pending is not None and pending.done and pending.result is not None
+                and pending.result is not self.app.rf_sensor_session):
+            with contextlib.suppress(OSError, RuntimeError):
+                pending.result.stop()
 
     def on_activate(self, item: MenuItem) -> None:
         if item.label in ("Start rtl_433", "Stop capture"):

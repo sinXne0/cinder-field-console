@@ -1119,9 +1119,11 @@ class App:
         """
         if self._poller is not None or (self.sim and not self.host_radio):
             return
-        self._poll_stop.clear()
+        poll_stop = threading.Event()
+        self._poll_stop = poll_stop
         self._poller = threading.Thread(
-            target=self._poll_system, name="cinder-sysmon", daemon=True)
+            target=self._poll_system, args=(poll_stop,),
+            name="cinder-sysmon", daemon=True)
         self._poller.start()
         if not self.sim:
             from .hardware import appstore, cappower
@@ -1136,19 +1138,22 @@ class App:
                 appstore.ensure_passwordless_sudo()
             except Exception:
                 pass
-            self._gps_stop.clear()
+            gps_stop = threading.Event()
+            self._gps_stop = gps_stop
             self._gps_thread = threading.Thread(
-                target=self._gps_hotplug_loop, name="cinder-gps-hotplug",
-                daemon=True)
+                target=self._gps_hotplug_loop, args=(gps_stop,),
+                name="cinder-gps-hotplug", daemon=True)
             self._gps_thread.start()
             from .hardware import upload_queue
-            self._upload_stop.clear()
+            upload_stop = threading.Event()
+            self._upload_stop = upload_stop
             self._upload_thread = upload_queue.start_worker(
-                self.paths, self.log, self._upload_stop)[1]
-            self._wifi_stop.clear()
+                self.paths, self.log, upload_stop)[1]
+            wifi_stop = threading.Event()
+            self._wifi_stop = wifi_stop
             self._wifi_thread = threading.Thread(
-                target=self._wifi_autoconnect_loop, name="cinder-wifi-autoconnect",
-                daemon=True)
+                target=self._wifi_autoconnect_loop, args=(wifi_stop,),
+                name="cinder-wifi-autoconnect", daemon=True)
             self._wifi_thread.start()
 
     def _gps_hotplug_once(self, last_devices: tuple[str, ...] | None
@@ -1184,16 +1189,17 @@ class App:
                 self.log.event("gps", "reconnected", detail=message)
         return devices
 
-    def _gps_hotplug_loop(self) -> None:
+    def _gps_hotplug_loop(self, stop=None) -> None:
         """Start/rebind gpsd when a USB or cap GPS appears."""
+        stop = stop or self._gps_stop
         last_devices: tuple[str, ...] | None = None
-        while not self._gps_stop.is_set():
+        while not stop.is_set():
             try:
                 if getattr(self, "suspended_app", None) is None:
                     last_devices = self._gps_hotplug_once(last_devices)
             except Exception:
                 pass
-            if self._gps_stop.wait(2.0):
+            if stop.wait(2.0):
                 break
 
     def _wifi_radio_busy(self) -> bool:
@@ -1204,12 +1210,13 @@ class App:
         scanner = getattr(self, "recon_scanner", None)
         return bool(scanner is not None and getattr(scanner, "running", False))
 
-    def _wifi_autoconnect_loop(self) -> None:
+    def _wifi_autoconnect_loop(self, stop=None) -> None:
         """Reconnect to previously used networks when they are visible again."""
         from .hardware import wifi
-        if self._wifi_stop.wait(12.0):
+        stop = stop or self._wifi_stop
+        if stop.wait(12.0):
             return
-        while not self._wifi_stop.is_set():
+        while not stop.is_set():
             try:
                 if (getattr(self, "suspended_app", None) is None
                         and not wifi.current_connection()
@@ -1219,7 +1226,7 @@ class App:
                         self.log.event("wifi", "reconnected", detail=message)
             except Exception:
                 pass
-            if self._wifi_stop.wait(30.0):
+            if stop.wait(30.0):
                 break
 
     def stop_poller(self) -> None:
@@ -1233,32 +1240,36 @@ class App:
         gps_thread, self._gps_thread = self._gps_thread, None
         if gps_thread is not None and gps_thread is not threading.current_thread():
             gps_thread.join(timeout=1.0)
-        self._upload_thread = None
+        upload_thread, self._upload_thread = self._upload_thread, None
+        if upload_thread is not None and upload_thread is not threading.current_thread():
+            upload_thread.join(timeout=1.5)
         wifi_thread, self._wifi_thread = self._wifi_thread, None
         if wifi_thread is not None and wifi_thread is not threading.current_thread():
             wifi_thread.join(timeout=1.0)
 
-    def _poll_fb_owner(self) -> None:
+    def _poll_fb_owner(self, stop=None) -> None:
         """Check for a foreign fullscreen app and publish the result."""
-        if self.suspended_app is not None or self._poll_stop.is_set():
+        active_stop = stop if stop is not None else self._poll_stop
+        if self.suspended_app is not None or active_stop.is_set():
             # Cinder launched this app itself; the main loop tracks its exit.
             return
         external = self._external_fb_pid()
-        if self._poll_stop.is_set() or external == self.external_fb_pid:
+        if active_stop.is_set() or external == self.external_fb_pid:
             return
         self.external_fb_pid = external
         self.log.event("app", "fb_owner", pid=external or 0)
         self.dirty = True
 
-    def _poll_system(self) -> None:
+    def _poll_system(self, stop=None) -> None:
+        stop = stop or self._poll_stop
         last_fb = 0.0
-        while not self._poll_stop.wait(0.2):
+        while not stop.wait(0.2):
             try:
                 now = time.monotonic()
                 if now - last_fb >= 1.0:
                     last_fb = now
                     if not self.sim:
-                        self._poll_fb_owner()
+                        self._poll_fb_owner(stop)
                 if self.suspended_app is None and self.external_fb_pid is None \
                         and (not self.sim or self.host_radio):
                     # While another app owns the panel the old loop skipped
@@ -1518,6 +1529,32 @@ class App:
         except Exception:
             pass
         try:
+            from .hardware import mitm as mitm_hw
+            if mitm_hw.session() is not None:
+                mitm_hw.stop()
+        except Exception:
+            pass
+        try:
+            from .hardware import plug as plug_hw
+            if plug_hw.SESSION or plug_hw.active():
+                plug_hw.stop()
+        except Exception:
+            pass
+        try:
+            from .hardware import bluekey as bluekey_hw
+            session = getattr(bluekey_hw, "_SESSION", None)
+            if session is not None and getattr(session, "running", False):
+                bluekey_hw.stop_from_panic()
+        except Exception:
+            pass
+        if not self.sim or getattr(self, "host_radio", False):
+            try:
+                from .hardware import radio as radio_hw
+                radio_hw.cleanup(lambda msg: self.log.event(
+                    "radio", "cleanup", detail=msg))
+            except Exception:
+                pass
+        try:
             self.input.close()
         except Exception:
             pass
@@ -1530,7 +1567,7 @@ class App:
     # ------------------------------------------------------------------
     # system actions (explicit confirmation only)
     # ------------------------------------------------------------------
-    def system_action(self, action: str) -> None:
+    def system_action(self, action: str, confirm: bool = True) -> None:
         if self.sim:
             self.toast(f"simulator: {action} requested")
             return
@@ -1547,6 +1584,9 @@ class App:
                 subprocess.Popen(["systemctl", "restart", "cinder.service"])
                 self.running = False
 
+        if not confirm:
+            do()
+            return
         self.confirm("System", f"{action} the device now?", action.title(), do, danger=True)
 
     def storage_text(self) -> str:

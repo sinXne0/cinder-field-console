@@ -76,7 +76,7 @@ def write_crash_report(paths, exc: BaseException | None = None,
         "",
         "API keys, passwords and credential files are redacted.",
     ]
-    tmp = target.with_suffix(".tmp")
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
     try:
         os.chmod(tmp, 0o600)
@@ -101,14 +101,15 @@ def check_recovery(paths, activity=None, log=None) -> Path | None:
     state_path = Path(paths.logs) / "crash" / "seen.json"
     try:
         seen = json.loads(state_path.read_text(encoding="utf-8"))
-        last_name = str(seen.get("last") or "")
+        last_name = (str(seen.get("last") or "")
+                     if isinstance(seen, dict) else "")
     except (OSError, ValueError):
         last_name = ""
     if latest.name == last_name:
         return None
     try:
         state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = state_path.with_suffix(".tmp")
+        tmp = state_path.with_name(f".seen.{os.getpid()}.tmp")
         tmp.write_text(json.dumps({"last": latest.name}) + "\n",
                        encoding="utf-8")
         os.replace(tmp, state_path)

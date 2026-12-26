@@ -12,7 +12,9 @@ from __future__ import annotations
 import csv
 import datetime as dt
 import html
+import hmac
 import json
+import os
 import secrets
 import socket
 import ssl
@@ -115,7 +117,11 @@ class RfSurveyWeb:
     def _cert(self) -> tuple[Path, Path] | None:
         if tool("openssl") is None:
             return None
-        self._cert_dir.mkdir(parents=True, exist_ok=True)
+        self._cert_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            os.chmod(self._cert_dir, 0o700)
+        except OSError:
+            pass
         cert = self._cert_dir / "survey-cert.pem"
         key = self._cert_dir / "survey-key.pem"
         if cert.exists() and key.exists():
@@ -127,6 +133,10 @@ class RfSurveyWeb:
             "-keyout", str(key), "-out", str(cert),
         ], timeout=30)
         if rc == 0 and cert.exists() and key.exists():
+            try:
+                os.chmod(key, 0o600)
+            except OSError:
+                pass
             return cert, key
         return None
 
@@ -169,7 +179,8 @@ def _handler_for(web: RfSurveyWeb):
 
         def _token_ok(self) -> bool:
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            return query.get("token", [""])[0] == web.token
+            supplied = str(query.get("token", [""])[0])
+            return bool(supplied) and hmac.compare_digest(supplied, web.token)
 
         def _send(self, code: int, body: bytes | str, ctype: str = "text/html"):
             data = body.encode("utf-8") if isinstance(body, str) else body
@@ -579,6 +590,10 @@ class RfSurveySession:
         try:
             summary.write_text(json.dumps(self.status(), indent=2) + "\n",
                                encoding="utf-8")
+            try:
+                os.chmod(summary, 0o600)
+            except OSError:
+                pass
         except OSError:
             pass
 
@@ -658,7 +673,8 @@ class RfSurveySession:
     def export(self, job=None) -> list[Path]:
         if self.file is None:
             return []
-        rows = list(self.samples)
+        with self._lock:
+            rows = list(self.samples)
         base = self.file.with_suffix("")
         csv_path = base.with_suffix(".csv")
         geo_path = base.with_suffix(".geojson")
@@ -689,6 +705,11 @@ class RfSurveySession:
         geo_path.write_text(json.dumps({"type": "FeatureCollection",
                                         "features": features}, indent=2) + "\n",
                             encoding="utf-8")
+        for output in (csv_path, geo_path):
+            try:
+                os.chmod(output, 0o600)
+            except OSError:
+                pass
         if job:
             job.log(f"+ CSV {csv_path}")
             job.log(f"+ GeoJSON {geo_path} ({len(features)} points)")

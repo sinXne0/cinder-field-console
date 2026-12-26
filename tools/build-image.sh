@@ -31,6 +31,7 @@ RTW88_MODPROBE="$ROOT/packaging/modprobe.d/cinder-rtw88.conf"
 RTW88_MODULES="$ROOT/packaging/modules-load.d/cinder-rtw88.conf"
 JOURNALD_CONF="$ROOT/packaging/journald/cinder.conf"
 NM_CONF="$ROOT/packaging/networkmanager/99-cinder-wifi.conf"
+SUDOERS="$ROOT/packaging/sudoers/cinder-kali-nopasswd"
 BOOT_CONFIG="$BUILD/config.txt"
 FSTAB="$BUILD/fstab"
 MAKE_XZ=0
@@ -64,6 +65,7 @@ done
 [ -f "$RTW88_MODULES" ] || { echo "Wi-Fi modules-load config not found: $RTW88_MODULES" >&2; exit 1; }
 [ -f "$JOURNALD_CONF" ] || { echo "journald config not found: $JOURNALD_CONF" >&2; exit 1; }
 [ -f "$NM_CONF" ] || { echo "NetworkManager config not found: $NM_CONF" >&2; exit 1; }
+[ -f "$SUDOERS" ] || { echo "sudoers drop-in not found: $SUDOERS" >&2; exit 1; }
 
 mkdir -p "$BUILD"
 echo "==> base    $BASE"
@@ -143,6 +145,9 @@ mkdir-p /etc/systemd/journald.conf.d
 upload $JOURNALD_CONF /etc/systemd/journald.conf.d/cinder.conf
 mkdir-p /etc/NetworkManager/conf.d
 upload $NM_CONF /etc/NetworkManager/conf.d/99-cinder-wifi.conf
+mkdir-p /etc/sudoers.d
+upload $SUDOERS /etc/sudoers.d/zz-cinder-kali-nopasswd
+chmod 0440 /etc/sudoers.d/zz-cinder-kali-nopasswd
 mkdir-p /boot/firmware
 mount /dev/sda1 /boot/firmware
 upload $BOOT_CONFIG /boot/firmware/config.txt

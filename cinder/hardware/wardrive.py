@@ -11,6 +11,7 @@ import contextlib
 import csv
 import datetime as dt
 import html
+import hmac
 import json
 import math
 import os
@@ -896,17 +897,43 @@ def load_credentials(paths) -> dict:
         return {}
 
 
-def save_credentials(paths, name: str, token: str, donate: bool = False) -> Path:
-    target = credentials_path(paths)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps({"name": name, "token": token,
-                                  "donate": bool(donate)}, indent=2) + "\n",
-                      encoding="utf-8")
+def _save_private_json(target: Path, payload: dict) -> Path:
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
-        os.chmod(target, 0o600)
+        os.chmod(target.parent, 0o700)
     except OSError:
         pass
+    tmp = None
+    try:
+        fd, name = tempfile.mkstemp(prefix=".secret-", suffix=".tmp",
+                                    dir=str(target.parent))
+        tmp = Path(name)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(payload, indent=2) + "\n")
+            handle.flush()
+            try:
+                os.fsync(handle.fileno())
+            except OSError:
+                pass
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, target)
+        tmp = None
+    finally:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     return target
+
+
+def save_credentials(paths, name: str, token: str, donate: bool = False) -> Path:
+    return _save_private_json(
+        credentials_path(paths),
+        {"name": name, "token": token, "donate": bool(donate)})
 
 
 def wdgwars_credentials_path(paths) -> Path:
@@ -923,15 +950,32 @@ def load_wdgwars_key(paths) -> str:
 
 
 def save_wdgwars_key(paths, key: str) -> Path:
-    target = wdgwars_credentials_path(paths)
-    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    target.write_text(json.dumps({"key": str(key).strip()}, indent=2) + "\n",
-                      encoding="utf-8")
+    return _save_private_json(wdgwars_credentials_path(paths),
+                              {"key": str(key).strip()})
+
+
+def _curl_quote(value: str) -> str:
+    return '"' + (str(value).replace("\\", "\\\\")
+                  .replace('"', '\\"').replace("\n", "\\n")
+                  .replace("\r", "\\r")) + '"'
+
+
+def _curl_config(options: list[tuple[str, str]]) -> Path:
+    """Write a private curl config file so secrets never appear in argv."""
+    fd, name = tempfile.mkstemp(prefix="cinder-curl-", suffix=".conf")
+    path = Path(name)
     try:
-        os.chmod(target, 0o600)
-    except OSError:
-        pass
-    return target
+        os.chmod(path, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            for key, value in options:
+                handle.write(f"{key} = {_curl_quote(value)}\n")
+    except Exception:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return path
 
 
 def upload_ledger_path(paths) -> Path:
@@ -1187,6 +1231,7 @@ def apply_retention(paths, settings, log=None, active_name: str = "") -> dict:
         queue_map = {}
     keys = upload_key_status(paths)
     active = str(active_name or "")
+    active_set = active_file_names()
     entries = []
     for path in paths_list:
         try:
@@ -1206,7 +1251,8 @@ def apply_retention(paths, settings, log=None, active_name: str = "") -> dict:
     remaining = list(entries)
     if cutoff > 0:
         for row in sorted(entries, key=lambda item: item["mtime"]):
-            if row["name"] == active or (now - row["mtime"] < 120):
+            if (row["name"] in active_set or row["name"] == active
+                    or (now - row["mtime"] < 120)):
                 result["skipped"] += 1
                 continue
             if not row["uploaded"] or row["mtime"] > cutoff:
@@ -1223,7 +1269,8 @@ def apply_retention(paths, settings, log=None, active_name: str = "") -> dict:
         for row in sorted(remaining, key=lambda item: item["mtime"]):
             if total <= limit:
                 break
-            if row["name"] == active or (now - row["mtime"] < 120):
+            if (row["name"] in active_set or row["name"] == active
+                    or (now - row["mtime"] < 120)):
                 result["skipped"] += 1
                 continue
             if not row["uploaded"]:
@@ -1342,6 +1389,29 @@ def _ble_row(device, fix: GpsFix) -> list[str]:
     ]
 
 
+_ACTIVE_LOCK = threading.RLock()
+_ACTIVE_FILES: set[str] = set()
+
+
+def register_active(path: Path | str | None) -> None:
+    name = Path(str(path or "")).name
+    if name:
+        with _ACTIVE_LOCK:
+            _ACTIVE_FILES.add(name)
+
+
+def unregister_active(path: Path | str | None) -> None:
+    name = Path(str(path or "")).name
+    if name:
+        with _ACTIVE_LOCK:
+            _ACTIVE_FILES.discard(name)
+
+
+def active_file_names() -> set[str]:
+    with _ACTIVE_LOCK:
+        return set(_ACTIVE_FILES)
+
+
 def create_recording_csv(paths, header: str, stamp: str = "") -> Path:
     """Atomically create a unique wardrive CSV (never overwrite an old one)."""
     root = wardrive_dir(paths)
@@ -1390,9 +1460,10 @@ class WardriveRecorder:
             "board=CM0,brand=M5Stack,star=Sol,body=3,subBody=0\n" +
             CSV_HEADER + "\n")
         self.file = create_recording_csv(self.paths, header)
+        register_active(self.file)
         stop = threading.Event()
         self._stop = stop
-        self._thread = threading.Thread(target=self._loop, args=(stop,),
+        self._thread = threading.Thread(target=self._run_loop, args=(stop,),
                                         name="cinder-wardrive", daemon=True)
         self._thread.start()
 
@@ -1403,6 +1474,12 @@ class WardriveRecorder:
             thread.join(timeout=4)
         if self._thread is thread and (thread is None or not thread.is_alive()):
             self._thread = None
+
+    def _run_loop(self, stop: threading.Event) -> None:
+        try:
+            self._loop(stop)
+        finally:
+            unregister_active(self.file)
 
     def _loop(self, stop: threading.Event) -> None:
         with self.file.open("a", encoding="utf-8", newline="") as fh:
@@ -1887,6 +1964,7 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
     size = target.stat().st_size
     parts = _split_csv_file(target, WIGLE_MAX_BYTES)
     count = len(parts)
+    curl_config = _curl_config([("user", f"{name}:{token}")])
     try:
         if job:
             job.log(f"$ upload {target.name} ({size} bytes)")
@@ -1906,7 +1984,7 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
                 job.log(f"$ upload {label}: {part.name} ({part_size} bytes)")
             argv = ["curl", "--progress-bar", "--show-error",
                     "--connect-timeout", "10", "--max-time", str(max_time),
-                    "-u", f"{name}:{token}",
+                    "--config", str(curl_config),
                     "-F", f"file=@{part};type=text/csv",
                     "-F", "donate=" + ("on" if creds.get("donate") else "off"),
                     WIGLE_URL]
@@ -1938,6 +2016,10 @@ def upload(paths, csv_path: Path | None, job=None) -> tuple[bool, str]:
         return True, (messages[-1] if messages else "upload accepted")
     finally:
         _remove_temp_parts(parts, target)
+        try:
+            curl_config.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 def _wifi_only_csv(path: Path) -> tuple[Path | None, bool]:
     """Return (file, temporary) containing only WIFI rows for WDGWars.
@@ -2100,6 +2182,7 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
         return False, "curl is not installed"
     count = len(parts)
     size = sum(part.stat().st_size for part in parts)
+    curl_config = _curl_config([("header", f"X-API-Key: {key}")])
     try:
         if job:
             job.log(f"$ upload wdgwars {target.name} "
@@ -2120,7 +2203,7 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
                 job.log(f"$ upload {label}: {part.name} ({part_size} bytes)")
             argv = ["curl", "--progress-bar", "--show-error",
                     "--connect-timeout", "10", "--max-time", str(max_time),
-                    "-H", f"X-API-Key: {key}",
+                    "--config", str(curl_config),
                     "-F", f"file=@{part};type=text/csv",
                     WDGWARS_URL]
             rc, text = _run_upload_argv(argv, stage_job, label, max_time + 10,
@@ -2155,6 +2238,10 @@ def upload_wdgwars(paths, csv_path: Path | None = None,
                 temp.unlink(missing_ok=True)
             except OSError:
                 pass
+        try:
+            curl_config.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _curl_http_json(argv: list[str], timeout: float = 20.0
@@ -2189,10 +2276,14 @@ def validate_wigle_key(paths, job=None) -> tuple[bool, str]:
         return False, "curl is not installed"
     if job:
         job.log("$ test WiGLE key (GET /api/v2/profile/user)")
-    argv = ["curl", "-sS", "--connect-timeout", "8", "--max-time", "20",
-            "-u", f"{name}:{token}",
-            "https://api.wigle.net/api/v2/profile/user"]
-    status, body, error = _curl_http_json(argv)
+    config = _curl_config([("user", f"{name}:{token}")])
+    try:
+        argv = ["curl", "-sS", "--connect-timeout", "8", "--max-time", "20",
+                "--config", str(config),
+                "https://api.wigle.net/api/v2/profile/user"]
+        status, body, error = _curl_http_json(argv)
+    finally:
+        config.unlink(missing_ok=True)
     detail = ""
     try:
         data = json.loads(body) if body else {}
@@ -2239,9 +2330,13 @@ def validate_wdgwars_key(paths, job=None) -> tuple[bool, str]:
         return False, "curl is not installed"
     if job:
         job.log("$ test WDGWars key (GET /api/me)")
-    argv = ["curl", "-sS", "--connect-timeout", "8", "--max-time", "20",
-            "-H", f"X-API-Key: {key}", "https://wdgwars.pl/api/me"]
-    status, body, error = _curl_http_json(argv)
+    config = _curl_config([("header", f"X-API-Key: {key}")])
+    try:
+        argv = ["curl", "-sS", "--connect-timeout", "8", "--max-time", "20",
+                "--config", str(config), "https://wdgwars.pl/api/me"]
+        status, body, error = _curl_http_json(argv)
+    finally:
+        config.unlink(missing_ok=True)
     detail = ""
     try:
         data = json.loads(body) if body else {}
@@ -2483,7 +2578,8 @@ def _handler_for(web: WardriveWeb):
 
         def _token_ok(self) -> bool:
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            return query.get("token", [""])[0] == web.token
+            supplied = str(query.get("token", [""])[0])
+            return bool(supplied) and hmac.compare_digest(supplied, web.token)
 
         def _send(self, code: int, body: str, ctype: str = "text/html") -> None:
             data = body.encode("utf-8")
@@ -2543,7 +2639,10 @@ def _handler_for(web: WardriveWeb):
             if not self._token_ok():
                 self._send(403, "<h1>token required</h1>")
                 return
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except (TypeError, ValueError):
+                length = 0
             body = self.rfile.read(max(0, min(length, 16384)))
             if path == "/gps/update":
                 try:

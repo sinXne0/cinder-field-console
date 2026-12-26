@@ -116,7 +116,8 @@ class NfcGhostScreen(Screen):
         self._pending_label = ""
         self._pending_text = ""
         self._saved_path = ""
-        if self.session is not None and self.session.card:
+        if (self.session is not None and self.session.card
+                and getattr(self.session, "running", False)):
             self.card = dict(self.session.card)
             self.source = "live"
         elif self.profiles:
@@ -131,7 +132,8 @@ class NfcGhostScreen(Screen):
     def on_enter(self) -> None:
         self._last = 0.0
         self.session = getattr(self.app, "nfc_session", None)
-        if self.session is not None and self.session.card:
+        if (self.session is not None and self.session.card
+                and getattr(self.session, "running", False)):
             self.card = dict(self.session.card)
             self.source = "live"
 
@@ -378,15 +380,16 @@ class NfcGhostScreen(Screen):
             status = self.session.snapshot()
         else:
             status = nfc.idle_status()
-        if status.get("card"):
+        if status.get("card") and status.get("running"):
             status["source"] = "live"
         else:
+            status["card"] = None
             status["source"] = self.source
         return status
 
     def _sync_card(self, status: dict) -> dict | None:
         card = status.get("card")
-        if card:
+        if card and status.get("running"):
             self.card = dict(card)
             self.source = "live"
             self.app.nfc_card = self.card

@@ -9,33 +9,50 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from cinder.config import Paths  # noqa: E402
-from cinder.hardware import bluekey, mitm, plug, radio  # noqa: E402
-
 
 def _log(message: str) -> None:
     print(f"panic-stop: {message}", file=sys.stderr)
 
 
-def main() -> int:
-    paths = Paths.resolve()
+def _paths():
     try:
-        mitm.recover(paths, _log)
+        from cinder.config import Paths
+        return Paths.resolve()
     except Exception as exc:
-        _log(f"mitm recover: {exc}")
+        _log(f"paths: {exc}")
+        return None
+
+
+def main() -> int:
+    paths = _paths()
     try:
+        from cinder.hardware import mitm
+        if paths is not None:
+            mitm.recover(paths, _log)
         mitm.stop()
     except Exception as exc:
         _log(f"mitm: {exc}")
     try:
+        from cinder.hardware import plug
         plug.recover(paths)
     except Exception as exc:
         _log(f"plug recover: {exc}")
     try:
+        from cinder.hardware import bluekey
         bluekey.stop_from_panic()
     except Exception as exc:
         _log(f"bluekey: {exc}")
-    radio.cleanup(_log)
+    try:
+        from cinder.hardware import radio
+        radio.cleanup(_log)
+    except Exception as exc:
+        _log(f"radio cleanup: {exc}")
+    if paths is not None:
+        try:
+            from cinder.hardware import evilportal
+            evilportal.recover(paths, _log)
+        except Exception as exc:
+            _log(f"evilportal recover: {exc}")
     return 0
 
 

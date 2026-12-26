@@ -44,7 +44,9 @@ class SimInput:
 
     def feed_name(self, name: str) -> None:
         if name in NAMED:
-            self.feed(KeyEvent(NAMED[name]))
+            logical = NAMED[name]
+            ch = " " if logical == "space" else ""
+            self.feed(KeyEvent(logical, ch))
             return
         if len(name) == 1:
             self.feed(KeyEvent(name, char_for(name, False)))

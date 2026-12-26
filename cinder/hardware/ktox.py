@@ -230,6 +230,16 @@ def start_services(install: Install | None, job) -> bool:
         job.log("!KTOX web services are not installed")
         job.log("!run: sudo bash install.sh (or scripts/install_m5_service.sh)")
         return False
+    started_units: list[str] = []
+
+    def rollback() -> None:
+        for started in reversed(started_units):
+            job.log(f"!rolling back {started}")
+            try:
+                run(["systemctl", "stop", started], timeout=20)
+            except Exception:
+                pass
+
     for name in units:
         job.log(f"$ systemctl start {name}")
         rc, out, err = run(["systemctl", "start", name], timeout=25)
@@ -238,7 +248,9 @@ def start_services(install: Install | None, job) -> bool:
                 job.log(line.rstrip())
         if rc != 0:
             job.log(f"!{name} failed to start")
+            rollback()
             return False
+        started_units.append(name)
     port = web_port()
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
@@ -248,6 +260,7 @@ def start_services(install: Install | None, job) -> bool:
         time.sleep(0.4)
     if not webui_running(port):
         job.log(f"!KTOX WebUI did not open on port {port}")
+        rollback()
         return False
     job.log(f"+ KTOX WebUI {primary_url()}")
     token = webui_token(install)

@@ -361,10 +361,19 @@ class OutputScreen(TextScreen):
         self.status = ""
         self.job = None
         self._last_progress = None
+        self._last_log_total = -1
 
     def _failed(self) -> bool:
         return (self.status == "error"
                 or any(line.startswith("!") for line in self.lines[-4:]))
+
+    @staticmethod
+    def _result_failed(result) -> bool:
+        if result is False:
+            return True
+        if isinstance(result, int) and not isinstance(result, bool):
+            return result != 0
+        return False
 
     def hints(self):
         hints = [("up/down", "Scroll"), ("esc", "Back")]
@@ -413,7 +422,9 @@ class OutputScreen(TextScreen):
         if self.job is not None:
             changed = False
             new = self.job.lines
-            if len(new) != len(self.lines):
+            total = getattr(self.job, "log_total", len(new))
+            if total != self._last_log_total or len(new) != len(self.lines):
+                self._last_log_total = total
                 self.set_lines(list(new))
                 changed = True
             progress_state = (round(float(self.job.progress_value), 3),
@@ -422,8 +433,16 @@ class OutputScreen(TextScreen):
                 self._last_progress = progress_state
                 changed = True
             if self.job.done:
+                job = self.job
                 self.running = False
-                self.status = "error" if self.job.error else "done"
+                if job.error:
+                    self.status = "error"
+                elif getattr(job, "cancelled", False):
+                    self.status = "cancelled"
+                elif self._result_failed(getattr(job, "result", None)):
+                    self.status = "error"
+                else:
+                    self.status = "done"
                 self.job = None
                 self._last_progress = None
                 return True
@@ -440,6 +459,7 @@ class OutputScreen(TextScreen):
             c.text((x1, bar_y - 11), c.fit(label, 130, theme.SMALL_FONT), theme.SMALL_FONT,
                    theme.ACCENT, anchor="ra")
         if self.status:
-            col = theme.RED if self.status == "error" else theme.ACID
+            col = (theme.RED if self.status == "error" else
+                   theme.AMBER if self.status == "cancelled" else theme.ACID)
             c.text((theme.WIDTH - theme.PAD, theme.CONTENT_BOTTOM - 10), self.status.upper(),
                    theme.SMALL_FONT, col, anchor="ra")

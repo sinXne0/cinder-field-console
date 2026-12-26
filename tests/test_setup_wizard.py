@@ -127,7 +127,8 @@ def test_render_page_shows_join_details_and_options(setup):
         "update_check": True, "options": "",
     })
     assert "Cinder-Setup" in body
-    assert "cinder-setup" in body
+    assert setup.AP_PSK in body
+    assert 'name="token"' in body
     assert "http://192.168.4.1" in body
     assert 'name="privacy"' in body
     assert 'name="webui_password"' in body

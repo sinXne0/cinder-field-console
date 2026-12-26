@@ -211,9 +211,19 @@ async function tick() {{
   document.getElementById('iface').textContent = s.iface ? ('interface ' + s.iface) : '';
   document.getElementById('errors').textContent = (s.errors || []).join(' · ');
   const tbody = document.getElementById('aps_table');
-  tbody.innerHTML = s.recent_aps.map(a =>
-    `<tr><td>${{a.ssid}}</td><td>${{a.bssid}}</td><td>${{a.channel}}</td>` +
-    `<td>${{a.security}}</td><td>${{a.dbm ?? '?'}}</td><td>${{a.clients}}</td></tr>`).join('');
+  tbody.textContent = '';
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => (
+    {{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
+  for (const a of (s.recent_aps || [])) {{
+    const row = document.createElement('tr');
+    for (const value of [a.ssid, a.bssid, a.channel, a.security,
+                         a.dbm ?? '?', a.clients]) {{
+      const cell = document.createElement('td');
+      cell.textContent = String(value ?? '');
+      row.appendChild(cell);
+    }}
+    tbody.appendChild(row);
+  }}
 }}
 tick(); setInterval(tick, 2500);
 </script></body></html>"""

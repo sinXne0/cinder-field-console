@@ -231,6 +231,9 @@ class TrackerKnownScreen(ListScreen):
         self.monitor = monitor
         self._build()
 
+    def on_enter(self) -> None:
+        self.refresh()
+
     def _build(self) -> None:
         rows = [row for row in self.monitor.devices.values() if row.known]
         items = [MenuItem(row.display, f"{row.kind}  {row.address}",

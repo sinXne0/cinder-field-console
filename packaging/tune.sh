@@ -28,7 +28,7 @@ else
     CFG=""
 fi
 if [ -n "$CFG" ]; then
-    cp -a "$CFG" "$CFG.cinder-bak" 2>/dev/null || true
+    [ -e "$CFG.cinder-bak" ] || cp -a "$CFG" "$CFG.cinder-bak" 2>/dev/null || true
     python3 - "$CFG" <<'PY'
 import re
 import sys
@@ -63,20 +63,42 @@ journalctl --vacuum-size=64M >/dev/null 2>&1 || true
 if [ -f /var/lib/cinder/settings.json ]; then
     python3 - <<'PY'
 import json
+import os
+import tempfile
 from pathlib import Path
 path = Path("/var/lib/cinder/settings.json")
 try:
     data = json.loads(path.read_text(encoding="utf-8"))
 except (OSError, ValueError):
     raise SystemExit(0)
-if int(data.get("log_retention_days", 30)) > 14:
-    data["log_retention_days"] = 14
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+if not isinstance(data, dict):
+    raise SystemExit(0)
+try:
+    if int(data.get("log_retention_days", 30)) <= 14:
+        raise SystemExit(0)
+except (TypeError, ValueError):
+    pass
+data["log_retention_days"] = 14
+tmp = None
+try:
+    fd, tmp = tempfile.mkstemp(prefix=".settings-", suffix=".tmp",
+                               dir=str(path.parent))
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, indent=2) + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, path)
+    tmp = None
+finally:
+    if tmp is not None:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 PY
 fi
 
 echo "==> 3/5 noatime on root"
-cp -a /etc/fstab /etc/fstab.cinder-bak 2>/dev/null || true
+[ -e /etc/fstab.cinder-bak ] || cp -a /etc/fstab /etc/fstab.cinder-bak 2>/dev/null || true
 python3 - <<'PY'
 from pathlib import Path
 path = Path("/etc/fstab")

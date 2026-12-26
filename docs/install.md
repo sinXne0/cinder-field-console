@@ -80,7 +80,8 @@ sudo ./packaging/uninstall.sh
 ## 1a. First boot wizard
 
 If the device has no saved Wi-Fi, `cinder-setup.service` starts a temporary
-**`Cinder-Setup`** access point (password **`cinder-setup`**). Join it from a
+**`Cinder-Setup`** access point. Its WPA2 password is generated for each
+service start and printed to `journalctl -u cinder-setup`; join it from a
 phone or laptop and open **`http://192.168.4.1`**.
 
 The wizard collects:
@@ -93,8 +94,9 @@ The wizard collects:
 - an optional release-feed update check.
 
 **Finish setup** joins the network, applies the preferences, restarts CINDER
-and turns the setup AP off. If Wi-Fi is already configured, the service exits
-without starting the AP.
+and turns the setup AP off. Setup forms carry a per-session token. If Wi-Fi is
+already configured, the service applies secure defaults and marks the device
+provisioned without starting the AP.
 
 ## 2. From a checkout, without installing
 

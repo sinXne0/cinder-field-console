@@ -20,6 +20,7 @@ class Job:
         self.timeout = timeout
         self.on_done = on_done
         self.lines: list[str] = []
+        self.log_total = 0
         self.result: object = None
         self.error: str = ""
         self.progress_value: float = 0.0
@@ -65,6 +66,7 @@ class Job:
 
     def log(self, line: str) -> None:
         self.lines.append(str(line))
+        self.log_total += 1
         if len(self.lines) > MAX_LINES:
             del self.lines[:len(self.lines) - MAX_LINES]
 

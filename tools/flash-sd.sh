@@ -26,6 +26,18 @@ if [ ! -b "$DEV" ]; then
     echo "not a block device: $DEV" >&2
     exit 1
 fi
+DEVNAME=$(basename "$DEV")
+if [ -e "/sys/class/block/$DEVNAME/partition" ]; then
+    echo "refusing partition device: $DEV (choose the whole disk)" >&2
+    exit 1
+fi
+if command -v lsblk >/dev/null 2>&1; then
+    DEVTYPE=$(lsblk -dno TYPE "$DEV" 2>/dev/null | tr -d '[:space:]')
+    if [ -n "$DEVTYPE" ] && [ "$DEVTYPE" != "disk" ]; then
+        echo "refusing non-disk block device: $DEV ($DEVTYPE)" >&2
+        exit 1
+    fi
+fi
 
 echo "image   $IMG"
 echo "target  $DEV"

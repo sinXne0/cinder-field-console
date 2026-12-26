@@ -67,11 +67,48 @@ def _unique(path: Path) -> Path:
     return path
 
 
+def _load_marker() -> tuple[dict | None, bool]:
+    """Return (marker, malformed).  Missing marker is (None, False)."""
+    try:
+        raw = STATE.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, False
+    except OSError:
+        return None, False
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None, True
+    if not isinstance(data, dict):
+        return None, True
+    if not str(data.get("backup") or "").strip():
+        return None, True
+    if not str(data.get("version") or "").strip():
+        return None, True
+    return data, False
+
+
+def _clear_state() -> None:
+    try:
+        STATE.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _marker_matches(expected: dict) -> bool:
+    current, malformed = _load_marker()
+    return not malformed and current == expected
+
+
 def _rollback(marker: dict) -> int:
+    if not _marker_matches(marker):
+        _log("health marker changed; leaving it for the newer update")
+        return 0
     backup = Path(str(marker.get("backup") or ""))
     if backup.parent != ROOT.parent or not backup.name.startswith(
             ROOT.name + "-backup-") or not backup.is_dir():
         _log(f"refusing invalid backup path {backup}")
+        _clear_state()
         return 1
     retired = _unique(ROOT.parent / f".{ROOT.name}-failed-{STAMP}")
     moved = False
@@ -90,12 +127,16 @@ def _rollback(marker: dict) -> int:
         return 1
     if retired.exists():
         shutil.rmtree(retired, ignore_errors=True)
-    try:
-        STATE.unlink(missing_ok=True)
-    except OSError:
-        pass
+    _clear_state()
     _log(f"restored {backup.name}")
     if not DRY_RUN:
+        restored_script = ROOT / "packaging" / "post-update.sh"
+        if restored_script.is_file():
+            try:
+                subprocess.run(["/bin/sh", str(restored_script), str(ROOT)],
+                               timeout=90, check=False)
+            except (OSError, subprocess.SubprocessError) as exc:
+                _log(f"post-update refresh failed: {exc}")
         try:
             subprocess.run(["systemctl", "restart", SERVICE],
                            timeout=30, check=False)
@@ -105,20 +146,27 @@ def _rollback(marker: dict) -> int:
 
 
 def main() -> int:
-    try:
-        marker = json.loads(STATE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    marker, malformed = _load_marker()
+    if malformed:
+        _log("removing malformed update-health marker")
+        _clear_state()
         return 0
-    if not isinstance(marker, dict):
+    if marker is None:
         return 0
     if WAIT:
         time.sleep(WAIT)
+    current, malformed = _load_marker()
+    if malformed:
+        _clear_state()
+        _log("removing malformed update-health marker")
+        return 0
+    if current != marker:
+        _log("health marker changed during grace period; skipping")
+        return 0
     if _service_healthy():
-        try:
-            STATE.unlink(missing_ok=True)
-        except OSError:
-            pass
-        _log(f"{SERVICE} healthy; update confirmed")
+        if _marker_matches(marker):
+            _clear_state()
+            _log(f"{SERVICE} healthy; update confirmed")
         return 0
     return _rollback(marker)
 

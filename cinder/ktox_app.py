@@ -357,10 +357,13 @@ def build_install_canvas(job: InstallJob | None, error: str = "") -> Image.Image
     return canvas
 
 
-def _force_exit_later(proc, seconds: float = 8.0) -> None:
+def _force_exit_later(proc, seconds: float = 8.0) -> threading.Event:
     """Last-resort watchdog: never leave Cinder paused forever."""
+    done = threading.Event()
+
     def _watch():
-        time.sleep(seconds)
+        if done.wait(seconds):
+            return
         try:
             if proc is not None and proc.poll() is None:
                 try:
@@ -373,6 +376,7 @@ def _force_exit_later(proc, seconds: float = 8.0) -> None:
         os._exit(0)
 
     threading.Thread(target=_watch, name="ktox-watchdog", daemon=True).start()
+    return done
 
 
 def _app_log(line: str) -> None:

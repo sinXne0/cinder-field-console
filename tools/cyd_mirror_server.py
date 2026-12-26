@@ -46,10 +46,12 @@ def read_fb(fd: int, length: int) -> bytes:
 def serve_client(conn: socket.socket, addr, fb_path: str, fps: float) -> None:
     print(f"cyd: connected {addr[0]}:{addr[1]}", flush=True)
     delay = 1.0 / max(0.5, fps)
-    fd = os.open(fb_path, os.O_RDONLY)
+    fd = -1
     last = b""
     last_sent = 0.0
     try:
+        fd = os.open(fb_path, os.O_RDONLY)
+        conn.settimeout(30.0)
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         while not _stop.is_set():
             frame = read_fb(fd, STRIDE * HEIGHT)
@@ -71,7 +73,11 @@ def serve_client(conn: socket.socket, addr, fb_path: str, fps: float) -> None:
     except OSError as exc:
         print(f"cyd: {addr[0]} stopped: {exc}", flush=True)
     finally:
-        os.close(fd)
+        if fd >= 0:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             conn.close()
         except OSError:

@@ -237,7 +237,13 @@ class GattDeviceScreen(ListScreen):
             session = gatt.connect(
                 self.device.address, self.device.address_type,
                 self.device.display, sim=self.app.radio_sim)
-            self.app.gatt_session = session
+            if getattr(job, "cancel_event", None) is not None and job.cancel_event.is_set():
+                try:
+                    gatt.disconnect(session)
+                except Exception:
+                    pass
+                job.log("!cancelled")
+                return None
             job.log(f"+ connected · {len(session.services)} services")
             job.progress(1.0, "connected")
             return session
@@ -245,7 +251,18 @@ class GattDeviceScreen(ListScreen):
         self.start("GATT connect", work, on_done=self._connected, timeout=30)
 
     def _connected(self, session) -> None:
+        if session is None:
+            self._build()
+            self.app.invalidate()
+            return
+        old = getattr(self.app, "gatt_session", None)
+        if old is not None and old is not session:
+            try:
+                gatt.disconnect(old)
+            except Exception:
+                pass
         self.session = session
+        self.app.gatt_session = session
         self._build()
         self.app.log.event("gatt", "connected", address=self.device.address,
                            ok=True)
@@ -276,6 +293,7 @@ class GattDeviceScreen(ListScreen):
         self.app.toast(f"saved {path.name}")
 
     def on_removed(self) -> None:
+        pending = self.job
         if self.session is not None:
             session = self.session
             self.session = None
@@ -283,6 +301,14 @@ class GattDeviceScreen(ListScreen):
             if getattr(self.app, "gatt_session", None) is session:
                 self.app.gatt_session = None
         super().on_removed()
+        if (pending is not None and pending.done and pending.result is not None
+                and pending.result is not self.session):
+            try:
+                gatt.disconnect(pending.result)
+            except Exception:
+                pass
+            if getattr(self.app, "gatt_session", None) is pending.result:
+                self.app.gatt_session = None
 
 
 class GattCharScreen(ListScreen):

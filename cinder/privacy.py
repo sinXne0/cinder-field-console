@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import threading
 
 #: Shaded block: reads as a blur/censor bar in the bundled DejaVu faces.
 MASK = "\u2592"
@@ -57,6 +58,7 @@ _ENABLED = False
 _HOSTNAMES = True
 _SSIDS: dict[str, None] = {}
 _SSID_RE: re.Pattern[str] | None = None
+_LOCK = threading.RLock()
 MAX_SSIDS = 256
 MIN_SSID = 3
 
@@ -82,10 +84,11 @@ def set_hostnames(value: bool) -> None:
 def reset() -> None:
     """Clear the toggle and the learned SSID registry (tests/reloads)."""
     global _ENABLED, _HOSTNAMES, _SSID_RE
-    _ENABLED = False
-    _HOSTNAMES = True
-    _SSIDS.clear()
-    _SSID_RE = None
+    with _LOCK:
+        _ENABLED = False
+        _HOSTNAMES = True
+        _SSIDS.clear()
+        _SSID_RE = None
 
 
 def register_ssid(value) -> None:
@@ -94,12 +97,13 @@ def register_ssid(value) -> None:
     text = str(value or "").strip()
     if len(text) < MIN_SSID or text in ("<hidden>", "<broadcast>"):
         return
-    if text not in _SSIDS:
-        _SSIDS[text] = None
-        # Keep the registry bounded: probe requests are attacker-controlled.
-        while len(_SSIDS) > MAX_SSIDS:
-            _SSIDS.pop(next(iter(_SSIDS)))
-        _SSID_RE = None
+    with _LOCK:
+        if text not in _SSIDS:
+            _SSIDS[text] = None
+            # Keep the registry bounded: probe requests are attacker-controlled.
+            while len(_SSIDS) > MAX_SSIDS:
+                _SSIDS.pop(next(iter(_SSIDS)))
+            _SSID_RE = None
 
 
 def register_networks(rows) -> None:
@@ -159,20 +163,21 @@ def _valid_host(token: str) -> bool:
 
 def _ssid_pattern() -> re.Pattern[str] | None:
     global _SSID_RE
-    if _SSID_RE is not None:
+    with _LOCK:
+        if _SSID_RE is not None:
+            return _SSID_RE
+        if not _SSIDS:
+            return None
+        parts = []
+        for ssid in sorted(_SSIDS, key=len, reverse=True)[:MAX_SSIDS]:
+            piece = re.escape(ssid)
+            if ssid[0].isalnum():
+                piece = r"(?<![A-Za-z0-9])" + piece
+            if ssid[-1].isalnum():
+                piece = piece + r"(?![A-Za-z0-9])"
+            parts.append(piece)
+        _SSID_RE = re.compile("|".join(parts), re.IGNORECASE)
         return _SSID_RE
-    if not _SSIDS:
-        return None
-    parts = []
-    for ssid in sorted(_SSIDS, key=len, reverse=True)[:MAX_SSIDS]:
-        piece = re.escape(ssid)
-        if ssid[0].isalnum():
-            piece = r"(?<![A-Za-z0-9])" + piece
-        if ssid[-1].isalnum():
-            piece = piece + r"(?![A-Za-z0-9])"
-        parts.append(piece)
-    _SSID_RE = re.compile("|".join(parts), re.IGNORECASE)
-    return _SSID_RE
 
 
 def _mark(spans: list[bool], start: int, end: int) -> None:

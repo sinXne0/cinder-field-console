@@ -10,7 +10,6 @@ host port and no Wi-Fi is available.
 
 from __future__ import annotations
 
-import glob
 import os
 import struct
 import time
@@ -54,8 +53,6 @@ def _candidates() -> list[str]:
     for info in list_ports.comports():
         if info.vid == 0x1A86 and info.pid == 0x7523:
             found.append(info.device)
-    for pattern in ("/dev/ttyUSB*", "/dev/ttyACM*"):
-        found.extend(sorted(glob.glob(pattern)))
     return list(dict.fromkeys(found))
 
 

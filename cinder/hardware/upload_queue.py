@@ -198,11 +198,29 @@ def _apply_state(target: dict, source: dict) -> None:
             target[key] = source[key]
 
 
+def _safe_attempts(item: dict) -> int:
+    try:
+        return max(0, int(item.get("attempts") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _safe_ts(item: dict) -> float:
+    try:
+        value = float(item.get("last_ts") or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if value >= 0 else 0.0
+
+
 def process_item(paths, item: dict, job=None,
                  force: bool = True) -> tuple[str, bool, str]:
+    attempts = _safe_attempts(item)
+    item["attempts"] = attempts
+    item["last_ts"] = _safe_ts(item)
     if not force:
-        attempts = int(item.get("attempts") or 0)
-        last = float(item.get("last_ts") or 0.0)
+        attempts = _safe_attempts(item)
+        last = _safe_ts(item)
         wait = min(300.0, 30.0 * max(1, attempts))
         if attempts and time.time() - last < wait:
             return "pending", False, "waiting for retry backoff"
@@ -270,7 +288,7 @@ def process_item(paths, item: dict, job=None,
                                               message, attempted=True)
                 if not ok:
                     all_ok = False
-    item["attempts"] = int(item.get("attempts") or 0) + 1
+    item["attempts"] = _safe_attempts(item) + 1
     item["last_ts"] = time.time()
     if not attempted_any and not item.get("wigle_ok") and not item.get("wdg_ok"):
         return "pending", False, "no upload keys configured"
@@ -290,12 +308,19 @@ def process_pending(paths, job=None, log=None, log_results: bool = False,
         items = load(paths)
         results: list[dict] = []
         for item in items:
-            state, ok, message = process_item(paths, item, job, force=force)
+            name = str(item.get("file") or "")
+            try:
+                state, ok, message = process_item(paths, item, job,
+                                                  force=force)
+            except Exception as exc:  # noqa: BLE001 - one bad row must not
+                # stop the rest of the queue from being processed.
+                state, ok, message = "pending", False, str(exc)[:180]
+                item["attempts"] = _safe_attempts(item) + 1
+                item["last_ts"] = time.time()
             result = dict(item)
             result["state"] = state
             result["summary"] = message
             results.append(result)
-            name = str(item.get("file") or "")
             with _LOCK:
                 current = _read_locked(paths)
                 match = next((row for row in current
@@ -321,28 +346,37 @@ def process_pending(paths, job=None, log=None, log_results: bool = False,
 
 
 def _auto_upload_item(paths, file_name: str, log=None) -> None:
-    items = load(paths)
-    item = next((row for row in items if row.get("file") == file_name), None)
-    if item is None:
+    if not _BATCH.acquire(blocking=False):
         return
     try:
-        state, ok, message = process_item(paths, item, force=True)
-    except Exception as exc:  # noqa: BLE001 - background worker boundary
-        state, ok, message = "pending", False, str(exc)
-    with _LOCK:
-        current = _read_locked(paths)
-        match = next((row for row in current
-                      if row.get("file") == file_name), None)
-        if state in ("done", "missing", "empty"):
-            kept = [row for row in current if row.get("file") != file_name]
-            if len(kept) != len(current):
-                _write_locked(paths, kept)
-        elif match is not None:
-            _apply_state(match, item)
-            _write_locked(paths, current)
-    if log is not None:
-        log.event("wardrive", "upload", file=file_name, ok=ok,
-                  detail=str(message)[:160])
+        items = load(paths)
+        item = next((row for row in items if row.get("file") == file_name),
+                    None)
+        if item is None:
+            return
+        try:
+            state, ok, message = process_item(paths, item, force=True)
+        except Exception as exc:  # noqa: BLE001 - background worker boundary
+            state, ok, message = "pending", False, str(exc)
+            item["attempts"] = _safe_attempts(item) + 1
+            item["last_ts"] = time.time()
+        with _LOCK:
+            current = _read_locked(paths)
+            match = next((row for row in current
+                          if row.get("file") == file_name), None)
+            if state in ("done", "missing", "empty"):
+                kept = [row for row in current
+                        if row.get("file") != file_name]
+                if len(kept) != len(current):
+                    _write_locked(paths, kept)
+            elif match is not None:
+                _apply_state(match, item)
+                _write_locked(paths, current)
+        if log is not None:
+            log.event("wardrive", "upload", file=file_name, ok=ok,
+                      detail=str(message)[:160])
+    finally:
+        _BATCH.release()
 
 
 def auto_queue_on_stop(paths, file_name: str, settings, log=None) -> str:

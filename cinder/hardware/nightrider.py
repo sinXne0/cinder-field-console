@@ -389,6 +389,7 @@ class NightriderRecorder:
             wardrive.CSV_HEADER + "\n")
         self.file = wardrive.create_recording_csv(
             self.paths, header, _stamp_name())
+        wardrive.register_active(self.file)
 
     def start(self, wait_for_fix: bool = False) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -398,7 +399,7 @@ class NightriderRecorder:
         if not self._wait_for_fix:
             self._create_file()
         self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._loop,
+        self._thread = threading.Thread(target=self._run_loop,
                                         args=(self._stop,),
                                         name="cinder-nightrider",
                                         daemon=True)
@@ -412,6 +413,12 @@ class NightriderRecorder:
             thread.join(timeout=4.0)
         if self._thread is thread and (thread is None or not thread.is_alive()):
             self._thread = None
+
+    def _run_loop(self, stop: threading.Event) -> None:
+        try:
+            self._loop(stop)
+        finally:
+            wardrive.unregister_active(self.file)
 
     def _loop(self, stop: threading.Event) -> None:
         if self.file is None:

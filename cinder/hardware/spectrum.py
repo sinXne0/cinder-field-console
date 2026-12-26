@@ -292,6 +292,7 @@ def parse_rtl_power_line(line: str, preset: str = "SDR") -> SpectrumRow | None:
     raw: list[float] = []
     bins: list[float] = []
     missing: list[int] = []
+    missing_set: set[int] = set()
     for index, value in enumerate(fields[6:]):
         text = value.strip()
         if not text or text == "-":
@@ -300,6 +301,7 @@ def parse_rtl_power_line(line: str, preset: str = "SDR") -> SpectrumRow | None:
             raw.append(NOISE_FLOOR)
             bins.append(0.0)
             missing.append(index)
+            missing_set.add(index)
             continue
         try:
             number = float(text)
@@ -309,12 +311,13 @@ def parse_rtl_power_line(line: str, preset: str = "SDR") -> SpectrumRow | None:
             raw.append(NOISE_FLOOR)
             bins.append(0.0)
             missing.append(index)
+            missing_set.add(index)
             continue
         raw.append(number)
         bins.append(normalise(number))
     if not raw or high <= low:
         return None
-    valid = [index for index in range(len(raw)) if index not in set(missing)]
+    valid = [index for index in range(len(raw)) if index not in missing_set]
     if not valid:
         return None
     values = tuple(raw)
@@ -408,8 +411,11 @@ class WifiSpectrum:
             return True, "simulator"
         if self.running():
             return True, "already running"
+        if (self._recover_thread is not None
+                and self._recover_thread.is_alive()):
+            return False, "previous monitor recovery is still stopping"
         self.error = ""
-        self._cancel.clear()
+        self._cancel = threading.Event()
         self._monitor_empty_since = 0.0
         self._monitor_reset_tried = False
         monitor_error = ""
@@ -567,23 +573,25 @@ class WifiSpectrum:
             return
         self._recovering = True
         thread = threading.Thread(target=self._recover_monitor,
+                                  args=(self._cancel,),
                                   name="cinder-spectrum-recover", daemon=True)
         self._recover_thread = thread
         thread.start()
 
-    def _recover_monitor(self) -> None:
+    def _recover_monitor(self, stop=None) -> None:
+        stop = stop or self._cancel
         try:
             iface = self.iface
             if self.monitor is not None:
                 self.monitor.stop()
                 self.monitor = None
-            if self._cancel.is_set() or not recon.reset_usb_device(iface):
+            if stop.is_set() or not recon.reset_usb_device(iface):
                 return
-            if self._cancel.is_set():
+            if stop.is_set():
                 return
             recon.ensure_driver_ready()
             mon, created, _error = recon.ensure_monitor()
-            if not mon or self._cancel.is_set():
+            if not mon or stop.is_set():
                 if mon:
                     try:
                         recon.restore_monitor_to_managed()
@@ -607,7 +615,7 @@ class WifiSpectrum:
                 except Exception:
                     pass
                 raise
-            if self._cancel.is_set():
+            if stop.is_set():
                 scanner.stop()
                 try:
                     recon.restore_monitor_to_managed()
@@ -768,7 +776,7 @@ class SdrSpectrum:
             pass
         finally:
             code = proc.poll()
-            if code not in (None, 0, -15):
+            if self.proc is proc and code not in (None, 0, -15):
                 self.error = f"rtl_power exited {code}"
 
     def sample(self, preset: str = "FM") -> SpectrumRow | None:

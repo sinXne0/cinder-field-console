@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 from .. import theme
-from ..input.keys import arrow_alias
+from ..input.keys import arrow_alias, normalize_symbol_event
 from ..ui.canvas import Canvas
 from ..ui.widgets import MenuItem, MenuList, draw_bottom_bar, draw_top_bar
 
@@ -42,6 +42,7 @@ class Screen:
 
     def normalize_key(self, event):
         """Apply the no-Fn arrow aliases unless this screen takes text."""
+        event = normalize_symbol_event(event)
         aliases = self.arrow_aliases
         if not aliases:
             return event

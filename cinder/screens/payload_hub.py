@@ -430,7 +430,8 @@ class HubEntryScreen(ListScreen):
         digest = str(self.catalog.get("_sha256", ""))
 
         def work(job):
-            ok, message = hub.install(self.app.paths, entry, digest, job=job)
+            ok, message = hub.install(self.app.paths, entry, digest, job=job,
+                                      catalog=self.catalog)
             return ok, message
 
         self.start(f"Install {entry.get('id')}", work,

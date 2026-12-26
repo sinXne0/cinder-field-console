@@ -226,7 +226,7 @@ def load_settings(paths: Paths) -> Settings:
 
 def save_settings(paths: Paths, settings: Settings) -> None:
     paths.ensure()
-    tmp = paths.settings.with_suffix(".tmp")
+    tmp = paths.settings.with_name(f".settings-{os.getpid()}.tmp")
     tmp.write_text(json.dumps(asdict(settings), indent=2) + "\n", encoding="utf-8")
     try:
         tmp.chmod(0o600)

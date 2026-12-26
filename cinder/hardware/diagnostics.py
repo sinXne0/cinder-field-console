@@ -21,10 +21,16 @@ from ..version import BUILD_DATE, CODENAME, __version__
 
 HEX64_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
 SECRET_KV_RE = re.compile(
-    r"(?i)\b(password|passwd|pass|token|secret|api[_-]?key|authorization|"
-    r"webui_password_hash)\b(\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;]+)")
+    r"""(?ix)(["']?)\b(password|passwd|pass|token|secret|api[_-]?key|authorization|"""
+    r"""webui_password_hash)\b\1(\s*[:=]\s*)"""
+    r"""("(?:\\.|[^"\\])*"|'[^']*'|[^\s,;]+)""")
+AUTH_SCHEME_RE = re.compile(
+    r"(?i)\b(authorization\s*[:=]\s*)(basic|digest|bearer|token)\s+"
+    r"[A-Za-z0-9._~+/=-]+")
 BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+")
 URL_USERINFO_RE = re.compile(r"(?i)\b(https?://)([^/@\s:]+):([^/@\s]+)@")
+WEBHOOK_RE = re.compile(
+    r"(?i)(https?://(?:discord|discordapp)\.com/api/webhooks/)\S+")
 SENSITIVE_KEYS = ("password", "passwd", "secret", "token", "api_key",
                   "api-key", "apikey", "authorization", "credential", "hash")
 
@@ -33,9 +39,12 @@ def redact_text(text) -> str:
     value = str(text or "")
     value = HEX64_RE.sub("<redacted-64hex>", value)
     value = BEARER_RE.sub("Bearer <redacted>", value)
+    value = AUTH_SCHEME_RE.sub(lambda m: f"{m.group(1)}<redacted>", value)
     value = URL_USERINFO_RE.sub(lambda m: f"{m.group(1)}<redacted>@", value)
-    value = SECRET_KV_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}<redacted>",
-                             value)
+    value = WEBHOOK_RE.sub(lambda m: m.group(1) + "<redacted>", value)
+    value = SECRET_KV_RE.sub(
+        lambda m: f"{m.group(1)}{m.group(2)}{m.group(1)}{m.group(3)}"
+                  "<redacted>", value)
     return value
 
 
@@ -48,7 +57,7 @@ def redact_obj(value):
     if isinstance(value, dict):
         out = {}
         for key, item in value.items():
-            if _sensitive_key(key) and not isinstance(item, (bool, int, float)):
+            if _sensitive_key(key) and not isinstance(item, bool):
                 out[str(key)] = "<redacted>"
             else:
                 out[str(key)] = redact_obj(item)
@@ -300,8 +309,9 @@ def collect(paths, app=None, log=None) -> Path:
         payloads["activity.json"] = redact_obj(activity)
     except Exception:  # noqa: BLE001
         payloads["activity.json"] = []
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
-        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED,
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED,
                              compresslevel=6) as archive:
             for name, data in payloads.items():
                 archive.writestr(name, json.dumps(data, indent=2) + "\n")
@@ -314,13 +324,17 @@ def collect(paths, app=None, log=None) -> Path:
                 "Contents: manifest, system health, tool versions, "
                 "capabilities, radio state, upload ledger/queue, settings, "
                 "recent activity and session log tails.\n"))
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, target)
     except Exception:
-        target.unlink(missing_ok=True)
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
         raise
-    try:
-        os.chmod(target, 0o600)
-    except OSError:
-        pass
     if log is not None:
         with contextlib.suppress(Exception):
             log.event("diagnostics", "export", ok=True, file=target.name)

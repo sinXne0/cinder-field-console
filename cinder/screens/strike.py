@@ -159,6 +159,9 @@ class StrikeScreen(ListScreen):
                                      "Network / Strike / Help"))
 
     def _set_target(self, text: str) -> None:
+        if self.session.running or self.session.paused:
+            self.app.toast("stop the workflow before changing the target")
+            return
         value = text.strip()
         if not value:
             self.app.toast("target is empty")

@@ -262,7 +262,8 @@ def _stop(proc, name: str, job) -> None:
         except (OSError, subprocess.TimeoutExpired):
             try:
                 proc.kill()
-            except OSError:
+                proc.wait(timeout=2)
+            except (OSError, subprocess.TimeoutExpired):
                 pass
     try:
         if proc.stdout is not None:
@@ -308,17 +309,24 @@ def run(paths, ssids: list[str], channel: int, duration: int,
     if not held.ok:
         job.log(f"!radio busy with {held.holder}")
         return False
-    root = loot_root(paths) / dt.datetime.now().strftime("pineap-%Y%m%d-%H%M%S")
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    hostapd_conf = root / "hostapd.conf"
-    dnsmasq_conf = root / "dnsmasq.conf"
-    hostapd_conf.write_text(build_hostapd(iface, ssids, channel, root, options),
-                            encoding="utf-8")
-    dnsmasq_conf.write_text(build_dnsmasq(iface, options.gateway, options.nat),
-                            encoding="utf-8")
     hostapd_proc = None
     dnsmasq_proc = None
     nat_state = apnet.NatState()
+    root = loot_root(paths) / dt.datetime.now().strftime("pineap-%Y%m%d-%H%M%S")
+    hostapd_conf = root / "hostapd.conf"
+    dnsmasq_conf = root / "dnsmasq.conf"
+    try:
+        root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        hostapd_conf.write_text(
+            build_hostapd(iface, ssids, channel, root, options),
+            encoding="utf-8")
+        dnsmasq_conf.write_text(
+            build_dnsmasq(iface, options.gateway, options.nat),
+            encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        job.log(f"!could not configure PineAP: {exc}")
+        radio.release("pineap")
+        return False
     try:
         if tool("nmcli") is not None:
             run_cmd(["nmcli", "device", "set", iface, "managed", "no"], timeout=8)

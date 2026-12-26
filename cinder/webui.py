@@ -250,17 +250,33 @@ def loot_archive(paths, max_bytes: int = 512 * 1024 * 1024) -> Path:
     root = Path(paths.data) / "loot"
     cache = Path(paths.cache)
     try:
-        cache.mkdir(parents=True, exist_ok=True)
+        cache.mkdir(parents=True, exist_ok=True, mode=0o700)
     except OSError:
         cache = Path(tempfile.gettempdir())
     fd, name = tempfile.mkstemp(prefix="cinder-loot-", suffix=".zip",
                                 dir=str(cache))
     os.close(fd)
     target = Path(name)
+    entries: list[str] = []
+    try:
+        _write_loot_archive(target, root, max_bytes, entries)
+    except Exception:
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+
+
+
+def _write_loot_archive(target: Path, root: Path, max_bytes: int,
+                        entries: list[str]) -> None:
     count = 0
     total = 0
     truncated = False
-    entries: list[str] = []
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED,
                          compresslevel=6) as zf:
         if root.is_dir():
@@ -301,7 +317,6 @@ def loot_archive(paths, max_bytes: int = 512 * 1024 * 1024) -> Path:
             "path\tbytes",
         ] + entries
         zf.writestr("MANIFEST.txt", "\n".join(manifest) + "\n")
-    return target
 
 
 class FrameMirror:
@@ -1118,6 +1133,8 @@ class VirtualWebUI:
     def start(self) -> bool:
         if self.running:
             return True
+        if self.keys.closed:
+            self.keys = VirtualKeys()
         try:
             self.app.display.add_mirror(self._sink)
         except AttributeError:
@@ -1197,6 +1214,13 @@ class VirtualWebUI:
             upload = dict(self._nr_upload)
         active = (live.get("file", "")
                   if session is not None and session.running else "")
+        wardrive_session = getattr(self.app, "wardrive_session", None)
+        if not active and wardrive_session is not None and getattr(
+                wardrive_session, "running", False):
+            try:
+                active = str(wardrive_session.status().get("file") or "")
+            except Exception:
+                active = ""
         from .hardware import upload_queue
         ledger = wardrive.load_upload_ledger(self.paths)
         queue_map = {str(item.get("file")): item
@@ -1523,12 +1547,16 @@ class VirtualWebUI:
             targets.append(target)
         if not targets:
             return False, "select a valid wardrive CSV"
-        session = getattr(self.app, "nightrider_session", None)
-        if session is not None and session.running:
-            active = str(session.status().get("file") or "")
-            for target in targets:
-                if target.name == active:
-                    return False, "stop Nightrider before deleting the active file"
+        for attr in ("nightrider_session", "wardrive_session"):
+            session = getattr(self.app, attr, None)
+            if session is not None and getattr(session, "running", False):
+                try:
+                    active = str(session.status().get("file") or "")
+                except Exception:
+                    active = ""
+                for target in targets:
+                    if active and target.name == active:
+                        return False, "stop the active wardrive before deleting it"
         deleted = []
         errors = []
         for target in targets:
@@ -1702,6 +1730,12 @@ class VirtualWebUI:
                 pass
             try:
                 server.server_close()
+            except Exception:
+                pass
+        thread, self.thread = self.thread, None
+        if thread is not None and thread is not threading.current_thread():
+            try:
+                thread.join(timeout=2.0)
             except Exception:
                 pass
         self._log("stop")

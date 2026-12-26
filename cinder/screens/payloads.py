@@ -159,6 +159,19 @@ class PayloadGroupScreen(ListScreen):
         self.rows = rows
         self.set_items([payload_item(p, app.sim) for p in rows], keep=False)
 
+    def on_enter(self) -> None:
+        self.refresh()
+
+    def refresh(self) -> None:
+        names = {p.id for p in self.rows}
+        current = {p.id: p for p in self.store.scan() if p.id in names}
+        rows = [current.get(p.id, p) for p in self.rows]
+        self.rows = [p for p in rows if p.id in current]
+        self.subtitle = f"{len(self.rows)} payloads in this group."
+        self.set_items([payload_item(p, self.app.sim) for p in self.rows],
+                       keep=True)
+        self.app.invalidate()
+
     def on_activate(self, item: MenuItem) -> None:
         self.app.push(PayloadDetailScreen(self.app, self.store, item.data))
 

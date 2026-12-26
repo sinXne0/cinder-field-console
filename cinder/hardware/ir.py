@@ -496,8 +496,10 @@ def import_library(text: str, name: str = "") -> tuple[bool, str]:
 
 def import_file(paths, path, name: str = "") -> tuple[bool, str]:
     try:
-        text = Path(path).expanduser().read_text(encoding="utf-8",
-                                                 errors="replace")
+        source = Path(path).expanduser()
+        if source.stat().st_size > 8 * 1024 * 1024:
+            return False, "IR library is too large"
+        text = source.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         return False, str(exc)
     label = name or Path(path).stem
@@ -827,6 +829,8 @@ def save_capture(paths, durations, carrier: int = 38000,
 def load_capture(path) -> dict:
     path = Path(path)
     raw = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError("IR capture is not a JSON object")
     durations = [(int(row[0]), float(row[1]))
                  for row in raw.get("durations_us", [])
                  if isinstance(row, (list, tuple)) and len(row) == 2]
@@ -851,7 +855,7 @@ def list_captures(paths) -> list[dict]:
     for path in files:
         try:
             rows.append(load_capture(path))
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, AttributeError):
             continue
     return rows
 

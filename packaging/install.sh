@@ -91,9 +91,15 @@ if command -v modinfo >/dev/null 2>&1; then
 fi
 
 echo "==> installing systemd units"
-install -m 0644 "$ROOT/packaging/cinder.service" /etc/systemd/system/cinder.service
-install -m 0644 "$ROOT/packaging/cinder-setup.service" \
-    /etc/systemd/system/cinder-setup.service
+for unit in \
+    cinder.service cinder-boot.service cinder-clean.service \
+    cinder-setup.service cinder-raspyjack-guard.service \
+    cinder-raspyjack-guard.path cinder-zerodesk-install.service
+do
+    if [ -f "$ROOT/packaging/$unit" ]; then
+        install -m 0644 "$ROOT/packaging/$unit" "/etc/systemd/system/$unit"
+    fi
+done
 
 # A desktop compositor would fight CINDER for the framebuffer.  Mask the units
 # as well as disabling them so a package update cannot re-enable a desktop and
@@ -120,7 +126,13 @@ systemctl mask --now getty@tty1.service 2>/dev/null || true
 
 systemctl daemon-reload
 systemctl enable cinder.service
-systemctl enable cinder-setup.service 2>/dev/null || true
+for unit in cinder-setup.service cinder-clean.service \
+    cinder-raspyjack-guard.path cinder-zerodesk-install.service
+do
+    if [ -f "/etc/systemd/system/$unit" ]; then
+        systemctl enable "$unit" 2>/dev/null || true
+    fi
+done
 # mDNS lets target hosts use cinder.local instead of a hardcoded IP.
 systemctl enable --now avahi-daemon 2>/dev/null || true
 

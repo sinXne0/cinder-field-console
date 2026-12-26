@@ -224,6 +224,11 @@ def require_active(target: str | None = None) -> None:
         require_scope(target)
 
 
+_SHELL_COMMANDS = {
+    "sh", "bash", "dash", "zsh", "ksh", "fish", "python", "python3",
+    "perl", "ruby", "node", "env", "xargs", "busybox",
+}
+
 _NET_COMMANDS = {
     "curl", "wget", "nmap", "ncat", "nc", "ssh", "sshpass", "ping", "ping6",
     "traceroute", "tcpdump", "tshark", "arp-scan", "nxc", "responder",
@@ -239,8 +244,10 @@ _RADIO_COMMANDS = {
 
 
 def _command_scope(argv: list[str]) -> str:
-    candidates = [str(arg) for arg in argv[:4] if arg]
+    candidates = [str(arg) for arg in argv[:6] if arg]
     for arg in candidates:
+        if not arg or "=" in arg and not arg.startswith(("/", ".")):
+            continue
         name = Path(arg).name.lower()
         if name in _NET_COMMANDS:
             return "net"
@@ -296,8 +303,25 @@ def run(argv: list[str], timeout: float = 10.0, active: bool = False,
     """
     if _stop:
         raise ActiveDenied("payload stop requested")
-    if hub_managed() and scope is None:
-        scope = _command_scope(argv)
+    if hub_managed():
+        if not argv or not str(argv[0]):
+            raise ScopeError("empty command")
+        program = Path(str(argv[0])).name.lower()
+        if program in _SHELL_COMMANDS:
+            if program in ("sh", "bash", "dash", "zsh", "ksh", "fish",
+                           "busybox") and any(
+                    str(arg) == "-c" or str(arg).startswith("-c")
+                    for arg in argv[1:]):
+                raise ScopeError("Hub payloads cannot run inline shell code")
+            if program in ("python", "python3", "perl", "ruby", "node") and any(
+                    str(arg) in ("-c", "-e") for arg in argv[1:]):
+                raise ScopeError("Hub payloads cannot run inline interpreter code")
+        inferred = _command_scope(argv)
+        if scope is not None and scope != inferred:
+            raise ScopeError(
+                f"scope override {scope!r} does not match command scope "
+                f"{inferred!r}")
+        scope = inferred
     if scope is not None:
         require_scope_kind(scope)
     if active:

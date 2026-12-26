@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import shutil
 import tempfile
 import zipfile
 from dataclasses import asdict
@@ -95,14 +96,23 @@ def export_backup(paths, include_secrets: bool = False) -> tuple[Path, int]:
     total = sum(len(blob) for blob in files.values())
     if total > MAX_BYTES:
         raise ValueError("backup exceeds size limit")
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED,
-                         compresslevel=6) as archive:
-        for name, blob in files.items():
-            archive.writestr(name, blob)
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
-        os.chmod(target, 0o600)
-    except OSError:
-        pass
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED,
+                             compresslevel=6) as archive:
+            for name, blob in files.items():
+                archive.writestr(name, blob)
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        os.replace(tmp, target)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return target, len(files)
 
 
@@ -130,7 +140,8 @@ def import_backup(paths, source, app=None) -> tuple[bool, str]:
             return False, "not a Cinder config backup (manifest missing)"
         try:
             manifest = json.loads(archive.read("manifest.json").decode())
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError,
+                zipfile.BadZipFile, NotImplementedError):
             return False, "invalid backup manifest"
         if not isinstance(manifest, dict) or str(
                 manifest.get("product") or "") != "cinder":
@@ -140,7 +151,8 @@ def import_backup(paths, source, app=None) -> tuple[bool, str]:
             nonlocal total
             try:
                 data = archive.read(name)
-            except (OSError, KeyError, RuntimeError) as exc:
+            except (OSError, KeyError, RuntimeError, zipfile.BadZipFile,
+                    NotImplementedError) as exc:
                 raise ValueError(f"cannot read {name}: {exc}") from exc
             actual = getattr(read_member, "_actual", 0) + len(data)
             read_member._actual = actual  # type: ignore[attr-defined]
@@ -216,12 +228,14 @@ def import_backup(paths, source, app=None) -> tuple[bool, str]:
                     continue
                 writes.append((target, data))
                 restored += 1
-        except (OSError, ValueError, TypeError) as exc:
+        except (OSError, ValueError, TypeError, zipfile.BadZipFile,
+                NotImplementedError) as exc:
             return False, f"backup restore failed: {exc}"
 
-        # Stage every file privately first, then swap them in.  A failure while
-        # reading/decoding therefore leaves live settings untouched.
-        staged: list[tuple[str, Path]] = []
+        # Stage every file privately first, then swap them in with rollback
+        # copies so a mid-swap failure restores the prior config set.
+        staged: list[tuple[Path, Path, Path | None]] = []
+        swapped: list[tuple[Path, Path, Path | None]] = []
         try:
             for target, data in writes:
                 target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -233,18 +247,51 @@ def import_backup(paths, source, app=None) -> tuple[bool, str]:
                     os.chmod(tmp, 0o600)
                 except OSError:
                     pass
-                staged.append((tmp, target))
-            for tmp, target in staged:
+                prior = None
+                if target.is_file():
+                    pfd, pname = tempfile.mkstemp(
+                        prefix=".restore-bak-", suffix=".tmp",
+                        dir=str(target.parent))
+                    os.close(pfd)
+                    prior = Path(pname)
+                    shutil.copy2(target, prior)
+                    try:
+                        os.chmod(prior, 0o600)
+                    except OSError:
+                        pass
+                staged.append((Path(tmp), target, prior))
+            for tmp, target, prior in staged:
                 os.replace(tmp, target)
+                swapped.append((tmp, target, prior))
+            for _tmp, _target, prior in swapped:
+                if prior is not None:
+                    try:
+                        prior.unlink(missing_ok=True)
+                    except OSError:
+                        pass
             staged.clear()
+            swapped.clear()
         except OSError as exc:
-            return False, f"backup restore failed: {exc}"
-        finally:
-            for tmp, _target in staged:
+            for _tmp, target, prior in reversed(swapped):
                 try:
-                    os.unlink(tmp)
+                    if prior is not None:
+                        os.replace(prior, target)
+                    else:
+                        target.unlink(missing_ok=True)
                 except OSError:
                     pass
+            return False, f"backup restore failed: {exc}"
+        finally:
+            for tmp, _target, prior in staged:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                if prior is not None:
+                    try:
+                        prior.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
     if app is not None:
         try:

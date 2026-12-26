@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 import datetime as dt
 import math
 import time
@@ -253,6 +255,18 @@ class ReconScreen(Screen):
         self._job = self.app.start_job(
             "Recon start", lambda job: _scan_start_work(self.app, job), timeout=90)
 
+    def on_removed(self) -> None:
+        job, self._job = self._job, None
+        self._starting = False
+        if job is not None and not job.done:
+            with contextlib.suppress(Exception):
+                job.cancel()
+        elif (job is not None and job.done and job.result is not None
+              and job.result is not self.app.recon_scanner):
+            with contextlib.suppress(Exception):
+                job.result.stop()
+                self.app.recon_scanner = None
+
     def _install(self, scanner) -> None:
         old = _scanner(self.app)
         if old is not None and old is not scanner:
@@ -361,7 +375,7 @@ def _monitor_alive(scanner, job, seconds: float = 5.0) -> bool:
     """Check that the monitor path is actually producing parsed 802.11 frames."""
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
-        if job.cancel_event.is_set():
+        if _cancelled(job):
             return False
         snap = scanner.snapshot()
         if snap.get("packets", 0) > 0:
@@ -377,7 +391,19 @@ def _monitor_alive(scanner, job, seconds: float = 5.0) -> bool:
     return False
 
 
+def _cancelled(job) -> bool:
+    event = getattr(job, "cancel_event", None)
+    return bool(event is not None and event.is_set())
+
+
 def _start_monitor_scan(app, job, mon, created):
+    if _cancelled(job):
+        if created:
+            try:
+                recon.restore_monitor_to_managed()
+            except Exception:
+                pass
+        return None
     scanner = recon.ReconScanner(mon, created_from=created, bands=_bands(app))
     try:
         scanner.start()
@@ -389,10 +415,27 @@ def _start_monitor_scan(app, job, mon, created):
             except Exception:
                 pass
         return None
+    if _cancelled(job):
+        try:
+            scanner.stop()
+        except Exception:
+            pass
+        if created:
+            try:
+                recon.restore_monitor_to_managed()
+            except Exception:
+                pass
+        return None
     job.log("+ hopping " + ", ".join(str(c) for c in scanner.channels))
     job.log("+ passive capture running; no frames are transmitted")
     job.log("+ waiting for the first 802.11 frames...")
     if _monitor_alive(scanner, job):
+        if _cancelled(job):
+            try:
+                scanner.stop()
+            except Exception:
+                pass
+            return None
         if getattr(app, "recon_pcap", False):
             scanner.start_pcap(app.paths, job)
         return scanner
@@ -409,27 +452,47 @@ def _scan_start_work(app, job):
         job.log("+ simulator recon started")
         return recon.sim_scanner()
 
+    if _cancelled(job):
+        return None
     recon.ensure_driver_ready()
+    if _cancelled(job):
+        return None
     mon, created, error = recon.ensure_monitor()
+    if _cancelled(job):
+        if mon and created:
+            try:
+                recon.restore_monitor_to_managed()
+            except Exception:
+                pass
+        return None
     if mon:
         job.log(f"+ monitor interface {mon}")
         scanner = _start_monitor_scan(app, job, mon, created)
         if scanner is not None:
             return scanner
-        if job.cancel_event.is_set():
+        if _cancelled(job):
             return None
         # The RTL8811AU can enumerate and enter monitor mode but stay deaf
         # until the USB device is rebound once.  Try that before giving up.
         base = created or mon
         job.log("+ monitor produced no usable frames; resetting USB adapter")
+        if _cancelled(job):
+            return None
         if recon.reset_usb_device(base):
             mon2, created2, _error2 = recon.ensure_monitor()
+            if _cancelled(job):
+                if mon2 and created2:
+                    try:
+                        recon.restore_monitor_to_managed()
+                    except Exception:
+                        pass
+                return None
             if mon2:
                 job.log(f"+ monitor interface {mon2} after USB reset")
                 scanner = _start_monitor_scan(app, job, mon2, created2)
                 if scanner is not None:
                     return scanner
-        if job.cancel_event.is_set():
+        if _cancelled(job):
             return None
         job.log("+ monitor still silent; using managed fallback")
 
@@ -443,11 +506,19 @@ def _scan_start_work(app, job):
         job.log("!" + (error or "no monitor or managed Wi-Fi interface"))
         return None
     job.log(f"+ no monitor adapter; using managed scan on {iface}")
+    if _cancelled(job):
+        return None
     scanner = recon.ManagedReconScanner(iface, bands=_bands(app))
     try:
         scanner.start()
     except Exception as exc:  # noqa: BLE001 - hardware failure
         job.log("!" + str(exc))
+        return None
+    if _cancelled(job):
+        try:
+            scanner.stop()
+        except Exception:
+            pass
         return None
     job.log("+ managed AP scan running; access points only")
     job.log("+ clients and probes need a monitor-capable USB adapter")

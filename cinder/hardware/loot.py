@@ -101,7 +101,8 @@ def preview(path: Path, paths, max_bytes: int = 64 * 1024,
     if not _within(path, base) or not path.is_file() or path.is_symlink():
         return ["!path is outside the loot folder"], True
     try:
-        data = path.read_bytes()[:max_bytes]
+        with path.open("rb") as handle:
+            data = handle.read(max_bytes)
     except OSError as exc:
         return [f"!{exc}"], True
     if not data:

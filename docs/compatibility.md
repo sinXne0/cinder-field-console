@@ -1,13 +1,13 @@
 # Compatibility and hardware status
 
-This document describes **CINDER 0.81.0**. New in 0.81.0: whole-device audit
-hardening — dashboard POST fix, password-gated web terminal, token-gated BadUSB
-upload page, scanner/thread stop safety, wardrive queue/ledger/retention and
-GPS validation, RF survey restart reset, spectrum positional bins, Plug/LAN
-process cleanup, scope-enforced BSSID actions, payload entry containment,
-authenticated vault envelope, staged backup validation, private OTA staging and
-re-check, UI-thread job callbacks, per-screen key aliases and beta-channel
-release tooling. All fixes are host-tested (962 passed, 1 skipped); no
+This document describes **CINDER 0.82.0**. New in 0.82.0: second deep audit
+hardening — stale screen/thread cleanup on Recon/WIDS/RF Sensors/GATT/Sub-GHz,
+Strike target snapshot/scope lock and IPv6 parsing, Evil Portal/MITM recovery
+and filtering, private credential writes and curl configs, OTA channel
+validation and crash-loop health rollback, authenticated-vault legacy gating,
+backup corruption rollback, Hub provenance and catalog binding, hardened setup
+portal token/PSK/symlink handling, installer/uninstaller unit and config
+consistency, and malformed-input tooling guards. All fixes are host-tested; no
 physical-device run was performed in this audit pass.
 
 Status words used everywhere in CINDER:
